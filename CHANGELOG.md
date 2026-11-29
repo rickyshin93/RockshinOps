@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.6
+
+- Refine typography and spacing across monitoring cards. At narrower window widths, detail cards use one column, crowded statistics stack, and the last overview card fills the row when it sits alone.
+- Keep dot-history charts evenly spaced as cards resize. Add subtle page and chart transitions that follow the system Reduce Motion setting.
+
+### 中文
+
+- 调整监控卡片的字号和间距。窗口较窄时，详情卡片改为单列，空间不足的统计项纵向排列，概览最后一张单独成行的卡片铺满整行。
+- 点阵历史图随卡片等比缩放，保持点距均匀。页面和图表动效遵循系统的「减少动态效果」设置。
+
 ## 0.3.5
 
 - Add Quick Cleanup for older caches, logs and temporary files. Search and review selected items before moving them to the system Trash. Downloads and Xcode build caches require manual selection.

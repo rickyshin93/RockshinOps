@@ -2,7 +2,7 @@
 
 ## Doing
 
-- 2026-11-28 — Preparing v0.3.5 with Quick Cleanup, trash review and verified permanent removal, plus tray and Calculator lifecycle fixes.
+- 2026-11-29 — Preparing v0.3.6 with compact metric cards, responsive detail grids, evenly spaced dot charts and reduced-motion-aware transitions. Go and frontend checks, browser fixtures and Apple Silicon packaging passed. The native app showed overview and process-detail charts, updated the tray while hidden, and reopened from the tray. Signed CI and release publication are pending.
 
 - v0.3.0 follow-up remains open for system clipboard permission prompts, installed upgrades, and interactive Windows/Linux desktop checks.
 
@@ -43,6 +43,8 @@
 - Windows/Linux interactive desktop acceptance beyond CI native collector smoke tests.
 
 ## Done
+
+- 2026-11-28 — Published [v0.3.5](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.3.5) with Quick Cleanup, a reviewed Trash workflow, and tray and Calculator lifecycle fixes. [Signed release CI passed for four targets](https://github.com/rickyshin93/RockshinOps/actions/runs/46034820861).
 
 - 2026-11-27 — Permanent trash cleanup verifies file contents after staging, preserves replaced staging paths and Linux restore metadata, discards cancelled reviews, and accounts for shared hard links. Bilingual browser and isolated Apple Silicon desktop checks passed, including tray updates and window reopening. Windows/Linux compiled. Evidence: `work/trash-followup-verify/`.
 

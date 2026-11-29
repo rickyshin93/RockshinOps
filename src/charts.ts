@@ -24,6 +24,8 @@ export function dots(history: Trend[], keys: TrendKey[], end: number, seconds: n
   const { columns, rows, radius } = geometry;
   const data = bucketHistory(history, keys, end, seconds, columns);
   const ceiling = max || Math.max(1, ...data.map(values => values?.reduce((a, b) => a + b, 0) || 0));
+  // One square cell per dot: the grid scales with its card instead of squeezing columns together.
+  const pitch = radius * 3;
   const circles: string[] = [];
   for (let x = 0; x < columns; x++) {
     const values = data[x];
@@ -32,10 +34,10 @@ export function dots(history: Trend[], keys: TrendKey[], end: number, seconds: n
       const level = (rows - y) / rows;
       const filled = values != null && total > 0 && level <= Math.max(1 / rows, total / ceiling);
       const secondary = filled && values!.length > 1 && level <= values![1]! / ceiling;
-      circles.push(`<circle cx="${((x + .5) / columns * 100).toFixed(3)}%" cy="${(y + .5) / rows * 100}%" r="${radius}" class="${filled ? secondary ? "dot-secondary" : "dot-active" : values ? "dot-idle" : "dot-empty"}"/>`);
+      circles.push(`<circle cx="${+((x + .5) * pitch).toFixed(2)}" cy="${+((y + .5) * pitch).toFixed(2)}" r="${radius}" class="${filled ? secondary ? "dot-secondary" : "dot-active" : values ? "dot-idle" : "dot-empty"}"/>`);
     }
   }
-  return `<div class="dot-chart"><svg role="img" aria-label="${e(label)}${t("。淡色空白列表示该时段尚无样本。")}">${circles.join("")}</svg></div>`;
+  return `<div class="dot-chart"><svg viewBox="0 0 ${+(columns * pitch).toFixed(2)} ${+(rows * pitch).toFixed(2)}" role="img" aria-label="${e(label)}${t("。淡色空白列表示该时段尚无样本。")}">${circles.join("")}</svg></div>`;
 }
 
 export function lineChart(history: Trend[], key: TrendKey, end: number, seconds: number, label: string, max = 100, secondary?: TrendKey, interval = 2): string {

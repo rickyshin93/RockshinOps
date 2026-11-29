@@ -80,6 +80,15 @@ function error(message: string, kind: "data" | "action" = "data") {
   el("connection-error").textContent = message;
   el("connection-error").hidden = !message;
 }
+let entranceTimer = 0;
+function playEntrance() {
+  const scroll = el("content-scroll");
+  scroll.removeAttribute("data-entering");
+  void scroll.offsetWidth;
+  scroll.setAttribute("data-entering", "");
+  clearTimeout(entranceTimer);
+  entranceTimer = window.setTimeout(() => scroll.removeAttribute("data-entering"), 900);
+}
 function render(filters = false) {
   renderFilters ||= filters;
   if (renderFrame) return;
@@ -125,6 +134,7 @@ function renderNow(filters = false) {
   if (el("content-scroll").dataset.page !== state.page) {
     el("content-scroll").dataset.page = state.page;
     el("content-scroll").parentElement!.dataset.page = state.page;
+    playEntrance();
   }
   if (state.page === "processes" || state.page === "connections") {
     state.tableWindow = tableWindow(activityScroll?.scrollTop ?? 0, activityScroll?.clientHeight || el("page-body").clientHeight);
