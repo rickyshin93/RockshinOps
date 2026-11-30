@@ -4,7 +4,6 @@
 
 ## Doing
 
-- Public macOS signing: [v0.3.10](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.3.10) opened on Apple Silicon with no project certificate installed. After granting permissions, it opened a system menu bar item and captured live menu bar previews. Verify that both permissions survive the in-app update to v0.3.11.
 - v0.3.0 onward: installed upgrades and clipboard permission prompts remain open. v0.2.16 still lacks an independent public-asset download check. Interactive Windows/Linux verification remains open.
 - Calculator: verify the packaged header and narrow keypad layout, leading-zero input, and Calculator-specific desktop lifecycle.
 - Devices and Sensors: validate installed lifecycle and other Mac hardware, including Intel. Wi-Fi Location prompts and scans after granting permission, Bluetooth actions and audio output writes still need real-device checks.
@@ -24,6 +23,8 @@
 - Windows/Linux interactive desktop acceptance beyond CI native collector smoke tests.
 
 ## Done
+
+- 2026-11-30 — Published [v0.3.10](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.3.10) and [v0.3.11](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.3.11) with pinned public macOS self-signing. On Apple Silicon macOS 15.7.7 with no project certificate installed, the in-app update preserved Accessibility and Screen Recording, verified by opening a system menu bar item and capturing fresh icon previews after relaunch. Native tray metrics kept updating with the window closed, and the tray reopened it in the same process. Intel macOS signing and packaging passed CI.
 
 - 2026-11-30 — Published [v0.3.8](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.3.8) and [v0.3.9](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.3.9) with smaller menu-bar layout previews and manual version checks for locally signed builds. On Apple Silicon, v0.3.8 detected v0.3.9 without staging an install. The v0.3.7 → v0.3.8 → v0.3.9 upgrades retained both macOS grants. The v0.3.9 tray kept updating while the main window was hidden and reopened it in the same process.
 
