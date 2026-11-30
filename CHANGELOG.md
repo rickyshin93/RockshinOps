@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.10
+
+- Start public macOS signing tests. GitHub installers and in-app updates share one project signing identity.
+- Moving from an older ad-hoc build can require granting Accessibility and Screen Recording again. Quit and reopen after enabling Screen Recording.
+
+### 中文
+
+- 开始公开版 macOS 签名测试。GitHub 安装包和 App 内更新包使用同一项目签名身份。
+- 从旧临时签名版升级时，可能需要重新授予辅助功能和屏幕录制权限。开启屏幕录制后请退出并重新打开 App。
+
 ## 0.3.9
 
 - Follow-up release for testing update detection and installation with the local macOS signing workflow.

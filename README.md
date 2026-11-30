@@ -51,7 +51,7 @@ CPU/GPU temperature channel mappings cover Intel and Apple M1–M4; channel iden
 
 Download the package for your architecture from [Releases](https://github.com/rickyshin93/RockshinOps/releases).
 
-- **macOS:** open the `.dmg` and drag the app to Applications. Packages are ad-hoc signed, not notarized. If macOS blocks the downloaded app, follow Apple's [instructions for opening an app from an unidentified developer](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac).
+- **macOS:** open the `.dmg` and drag the app to Applications. Starting with the v0.3.10 signing test, GitHub installers and App updates use a fixed project self-signed certificate. Users can leave their keychains as they are. Packages are not notarized. If macOS blocks the initial launch, follow Apple's [instructions for opening an app from an unidentified developer](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac). Upgrading from an older ad-hoc package can require granting Accessibility and Screen Recording again. After enabling Screen Recording, quit and reopen RockshinOps.
 - **Windows:** run the `RockshinOps Setup … amd64.exe` installer. It installs for the current user and requires WebView2. Packages are unsigned, so Windows may display a publisher warning.
 - **Debian/Ubuntu:** install the `.deb` with `sudo apt install ./rockshinops_…_amd64.deb`; the package declares its GTK/WebKitGTK dependencies. A desktop tray implementation is needed to expose the tray menu.
 - **Other Linux desktops:** extract the `.tar.gz` and run `./rockshinops` from the extracted directory. Install GTK 3, WebKitGTK 4.1 and an AppIndicator-compatible tray through your distribution. The archive does not include an installation script.
@@ -106,6 +106,8 @@ sh scripts/mygo.sh build -platform linux/amd64
 [GitHub Actions](.github/workflows/build.yml) runs tests and builds all four targets on pushes to `main`, pull requests and manual dispatches. Download per-platform packages from each run's artifacts.
 
 To publish, update `package.json`'s version, commit it, then push the matching `v<version>` tag. Add the matching `## <version>` entry to `CHANGELOG.md`. CI checks the tag, builds and tests every target, verifies signed update manifests/archives, and publishes installers, updates and SHA-256 checksums only after all builds pass. The release job uses the repository's `GITHUB_TOKEN`; tagged builds require the `MYGO_UPDATER_PRIVATE_KEY` repository secret. Pull requests and untagged builds do not receive the signing key.
+
+Tagged macOS builds also require `MACOS_RELEASE_P12` (the base64-encoded project PKCS#12) and `MACOS_RELEASE_P12_PASSWORD`. Keep this identity backed up securely. The runner checks it against [the pinned fingerprint](scripts/macos-release-fingerprint.txt), signs the app before packaging, then verifies that both public packages contain the same signed app. Changing the certificate can require users to grant macOS permissions again.
 
 The public key and release repository are in `mygo.config.ts`. Keep the original private key in a secure backup outside Git: replacing it strands existing installations. For a local signed build, supply it through MyGo's `MYGO_UPDATER_PRIVATE_KEY` credential input; never commit it. Update manifests use the standard `releases/latest/download/update-<platform>.json` feed, with full archives and no delta patches. See [MyGo's update documentation](https://github.com/egoist/mygo/blob/v0.10.0/docs/updates.md).
 

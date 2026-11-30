@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+
+# MyGo 0.10 requests an Apple timestamp for every certificate-backed signing
+# operation. A self-signed release has no timestamp from Apple's service.
+args=()
+for arg in "$@"; do
+  if [[ "$arg" == --timestamp ]]; then
+    args+=(--timestamp=none)
+    if [[ -n "${MACOS_RELEASE_KEYCHAIN:-}" ]]; then
+      args+=(--keychain "$MACOS_RELEASE_KEYCHAIN")
+    fi
+  else
+    args+=("$arg")
+  fi
+done
+exec /usr/bin/codesign "${args[@]}"

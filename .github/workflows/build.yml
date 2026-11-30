@@ -65,9 +65,17 @@ jobs:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: test -n "$MYGO_UPDATER_PRIVATE_KEY" || { echo "Missing MYGO_UPDATER_PRIVATE_KEY secret" >&2; exit 1; }
       - name: Build application and installer
+        if: runner.os != 'macOS' || !startsWith(github.ref, 'refs/tags/')
         env:
           MYGO_UPDATER_PRIVATE_KEY: ${{ startsWith(github.ref, 'refs/tags/') && secrets.MYGO_UPDATER_PRIVATE_KEY || '' }}
         run: sh scripts/mygo.sh build -platform "${{ matrix.target }}"
+      - name: Build public macOS release
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/')
+        env:
+          MACOS_RELEASE_P12: ${{ secrets.MACOS_RELEASE_P12 }}
+          MACOS_RELEASE_P12_PASSWORD: ${{ secrets.MACOS_RELEASE_P12_PASSWORD }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: bash scripts/build-macos-release.sh "${{ matrix.target }}"
       - name: Check generated bindings
         run: git diff --exit-code -- src/mygo.ts
       - name: Collect release files
@@ -77,6 +85,9 @@ jobs:
           else
             bun scripts/collect-release.ts "${{ matrix.target }}"
           fi
+      - name: Verify macOS installer and update identity
+        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/')
+        run: bash scripts/verify-macos-release.sh release-files "${{ matrix.target }}" "${GITHUB_REF_NAME#v}"
       - uses: actions/upload-artifact@v7
         with:
           name: rockshinops-${{ matrix.artifact }}

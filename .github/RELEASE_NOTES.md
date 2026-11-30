@@ -1,12 +1,12 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.3.9
+### Changes in v0.3.10
 
-- Follow-up release for testing update detection and installation with the [local macOS signing workflow](https://github.com/rickyshin93/RockshinOps#macos-local-signing). It includes the smaller menu-bar previews and manual update checks from v0.3.8.
+- First public macOS signing test. The GitHub installer and in-app update ship the same app signed by the RockshinOps project.
 
 ### 中文
 
-- 用于验证本机签名版查询新版本和覆盖升级。包含 v0.3.8 的较小菜单栏图标预览和手动检查更新。
+- 公开版 macOS 签名测试的起始版本。GitHub 安装包和 App 内更新包使用同一个已签名的 App。
 
 ### Upgrade notice / 升级说明
 
@@ -14,13 +14,15 @@ Old LocalOps installations require a manual installation of RockshinOps because 
 
 旧 LocalOps 用户需手动安装 RockshinOps；Linux 系统软件包请通过包管理器更新。
 
-macOS builds remain ad-hoc signed and not notarized; Accessibility or Screen Recording permissions may need to be re-granted after replacement.
+On macOS, upgrading from an ad-hoc build can require granting Accessibility and Screen Recording again. Quit and reopen RockshinOps after enabling Screen Recording. The project certificate is included in the app signature. If macOS blocks the initial launch, follow [Apple's Open Anyway instructions](https://support.apple.com/en-us/102445).
+
+macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕录制权限。开启屏幕录制后请退出并重新打开。用户无需导入证书。若系统拦截首次启动，请按 [Apple 说明](https://support.apple.com/zh-cn/102445)选择「仍要打开」。
 
 ### Downloads
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.3.9-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.3.10-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 
@@ -32,7 +34,7 @@ This release has not completed interactive Windows/Linux acceptance, multi-displ
 
 GPU support: macOS IOKit, Linux AMD sysfs or NVIDIA SMI, Windows NVIDIA SMI. Drivers must expose the relevant counters. Missing GPU, battery or power telemetry is shown as unavailable. Linux displays the first system battery; Windows uses system battery status.
 
-macOS packages are ad-hoc signed and not notarized. Windows packages are unsigned. Operating systems may require explicit approval to open downloaded apps. Update archives are signed independently of OS code signing.
+macOS packages are self-signed and not notarized. Windows packages are unsigned. Operating systems may require explicit approval to open downloaded apps. Update archives are signed independently of OS code signing.
 
 Language defaults to the system preference. Choose **System default / 中文 / English** in Settings; changes are saved automatically. Review is required before moving selected items to the system trash. Emptying the trash requires explicit confirmation; process termination requires a separate confirmation naming the process and PID.
 
