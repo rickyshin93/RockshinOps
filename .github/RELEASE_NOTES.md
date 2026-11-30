@@ -1,14 +1,12 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.3.8
+### Changes in v0.3.9
 
-- Make status icon previews slightly smaller across all Menu Bar layout sections while keeping the minimum hit area.
-- Restore manual update checks for locally signed macOS builds. Install updates through the [local signing workflow](https://github.com/rickyshin93/RockshinOps#macos-local-signing).
+- Follow-up release for testing update detection and installation with the [local macOS signing workflow](https://github.com/rickyshin93/RockshinOps#macos-local-signing). It includes the smaller menu-bar previews and manual update checks from v0.3.8.
 
 ### 中文
 
-- 略微缩小菜单栏管理「布局」各分区的图标预览，保留最小操作区域。
-- 本机签名版恢复手动检查更新。安装新版时仍使用本机签名升级流程。
+- 用于验证本机签名版查询新版本和覆盖升级。包含 v0.3.8 的较小菜单栏图标预览和手动检查更新。
 
 ### Upgrade notice / 升级说明
 
@@ -22,7 +20,7 @@ macOS builds remain ad-hoc signed and not notarized; Accessibility or Screen Rec
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.3.8-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.3.9-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

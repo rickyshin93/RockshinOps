@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.9
+
+- Follow-up release for testing update detection and installation with the local macOS signing workflow.
+
+### 中文
+
+- 用于验证本机签名版查询新版本和覆盖升级的后续发行版。
+
 ## 0.3.8
 
 - Make status icon previews slightly smaller across all Menu Bar layout sections while keeping the minimum hit area.
