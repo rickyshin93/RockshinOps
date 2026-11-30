@@ -1,14 +1,14 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.3.7
+### Changes in v0.3.8
 
-- Add a [local signing workflow](https://github.com/rickyshin93/RockshinOps#macos-local-signing) for building, installing and upgrading RockshinOps on one Mac with a pinned certificate.
-- Explain when to quit and reopen RockshinOps after enabling Screen Recording for menu-bar previews.
+- Make status icon previews slightly smaller across all Menu Bar layout sections while keeping the minimum hit area.
+- Restore manual update checks for locally signed macOS builds. Install updates through the [local signing workflow](https://github.com/rickyshin93/RockshinOps#macos-local-signing).
 
 ### 中文
 
-- 增加 macOS 本机签名流程，使用固定证书打包、安装和升级。
-- 菜单栏管理会提示首次开启屏幕录制后退出并重新打开 RockshinOps。
+- 略微缩小菜单栏管理「布局」各分区的图标预览，保留最小操作区域。
+- 本机签名版恢复手动检查更新。安装新版时仍使用本机签名升级流程。
 
 ### Upgrade notice / 升级说明
 
@@ -22,7 +22,7 @@ macOS builds remain ad-hoc signed and not notarized; Accessibility or Screen Rec
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.3.7-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.3.8-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

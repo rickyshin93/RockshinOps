@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.8
+
+- Make status icon previews slightly smaller across all Menu Bar layout sections while keeping the minimum hit area.
+- Restore manual update checks for locally signed macOS builds. New versions are installed through the local signing workflow.
+
+### 中文
+
+- 略微缩小菜单栏管理「布局」各分区的图标预览，保留最小操作区域。
+- 本机签名版恢复手动检查更新。安装新版时仍使用本机签名升级流程。
+
 ## 0.3.7
 
 - Add a macOS workflow to build, install and upgrade RockshinOps with a pinned local signing certificate. The local upgrade command verifies the release archive and the app's signing identity before replacement.

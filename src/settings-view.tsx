@@ -33,9 +33,9 @@ export function SettingsView({ state, version, localUpdates, onLanguage, isMacOS
     <Group id="updates-title" title={t("软件更新")}>
       <Row id="version-label" label={t("版本")} description={t(localUpdates ? "本机签名版请运行 bun run upgrade:local 更新。" : "启动后自动检查更新，默认确认后安装。系统软件包请通过包管理器更新。")}>
         <span className="setting-value">{version || "—"}</span>
-        {!localUpdates && <button type="button" className="secondary-button" data-action="check-updates">{t("检查更新…")}</button>}
+        <button type="button" className="secondary-button" data-action="check-updates">{t("检查更新…")}</button>
       </Row>
-      {isMacOS && !localUpdates && <Row id="update-proxy-label" label={t("更新时使用系统代理")} description={t("使用 macOS 网络设置中的代理连接更新服务器。")}><Switch on={state.updateProxyDraft} labelledBy="update-proxy-label" action="toggle-update-proxy" /></Row>}
+      {isMacOS && <Row id="update-proxy-label" label={t("更新时使用系统代理")} description={t("使用 macOS 网络设置中的代理连接更新服务器。")}><Switch on={state.updateProxyDraft} labelledBy="update-proxy-label" action="toggle-update-proxy" /></Row>}
     </Group>
     </div>
   </div>;

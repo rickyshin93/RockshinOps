@@ -876,7 +876,8 @@ button.app-row:hover { @apply bg-fill;  }
 .menu-item.dragging { opacity: .22; box-shadow: none; }
 .menu-item.moving { z-index: 2; }
 .menu-drag-preview { position: fixed; top: 0; left: 0; z-index: 1000; margin: 0; pointer-events: none; background: #7c8491; box-shadow: 0 8px 20px rgb(24 33 45 / .24); transition: none; will-change: transform; cursor: grabbing; }
-.menu-item img { height: 38px; width: auto; max-width: 200px; object-fit: contain; pointer-events: none; user-select: none; -webkit-user-drag: none; }
+.menu-item img { height: 34px; width: auto; max-width: 180px; object-fit: contain; pointer-events: none; user-select: none; -webkit-user-drag: none; }
+.menu-item .menu-icon-placeholder { width: 22px; height: 22px; }
 .menu-item span { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-empty { color: white; font-size: 13px; margin: auto; }
 .menu-selection { min-height: 44px; padding: 6px 0; font-size: 13px; line-height: 20px; }

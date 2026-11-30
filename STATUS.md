@@ -4,7 +4,7 @@
 
 ## Doing
 
-- v0.3.7 local signing: public-package replacement and final signing identity passed on this Mac. Formal-app permission migration and tray lifecycle acceptance remain open.
+- v0.3.8–v0.3.9: ship smaller menu-bar layout previews and manual checks for locally signed builds. Verify the two published upgrades and permission and tray lifecycle on Apple Silicon.
 - v0.3.0 onward: installed upgrades and clipboard permission prompts remain open. v0.2.16 still lacks an independent public-asset download check. Interactive Windows/Linux verification remains open.
 - Calculator: verify the packaged header and narrow keypad layout, leading-zero input, and Calculator-specific desktop lifecycle.
 - Devices and Sensors: validate installed lifecycle and other Mac hardware, including Intel. Wi-Fi Location prompts and scans after granting permission, Bluetooth actions and audio output writes still need real-device checks.
@@ -25,7 +25,7 @@
 
 ## Done
 
-- 2026-11-30 — Published [v0.3.7](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.3.7) with pinned local macOS signing, verified local upgrades and first-time screen-recording restart guidance. [Four-target signed release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/46344217375) passed. The public archive was re-signed and installed on Apple Silicon, preserving the designated requirement.
+- 2026-11-30 — Published [v0.3.7](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.3.7) with pinned local macOS signing, verified local upgrades and first-time screen-recording restart guidance. [Four-target signed release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/46344217375) passed. On Apple Silicon, the installed app retained Accessibility and Screen Recording through a same-identity replacement. The native tray kept updating while the main window was hidden and reopened it in the same process.
 
 - 2026-11-29 — Published [v0.3.6](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.3.6) with compact metric cards, responsive grids, evenly spaced dot charts and reduced-motion-aware transitions. [Signed release CI passed for four targets](https://github.com/rickyshin93/RockshinOps/actions/runs/46257211656). Apple Silicon verified overview and process charts, hidden-window tray updates, reopening and Quit.
 

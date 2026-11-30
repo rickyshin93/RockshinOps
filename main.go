@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -44,12 +45,37 @@ func usesLocalUpdates() bool {
 	return !errors.Is(err, os.ErrNotExist)
 }
 
-func (s *System) CheckForUpdates() error {
-	if s.info.LocalUpdates {
-		return errors.New(localization.T(localUpdateInstructions))
+func (s *System) CheckForUpdates() {
+	if !s.info.LocalUpdates {
+		updater.CheckForUpdates()
+		return
 	}
-	updater.CheckForUpdates()
-	return nil
+	if s.checkingUpdates.CompareAndSwap(false, true) {
+		go s.checkLocalUpdates()
+	}
+}
+
+func (s *System) checkLocalUpdates() {
+	defer s.checkingUpdates.Store(false)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	update, err := mygo.Updater.Check(ctx)
+	if err != nil {
+		mygo.Dialog.Error(localization.T("检查更新失败"), err.Error())
+		return
+	}
+	message := mygo.MessageOptions{
+		Type:    mygo.MessageInfo,
+		Message: localization.T("已是最新版本"),
+		Detail:  fmt.Sprintf(localization.T("当前版本为 %s。"), mygo.App.Version()),
+	}
+	if update != nil {
+		message.Message = fmt.Sprintf(localization.T("发现新版 %s"), update.Version)
+		message.Detail = localization.T(localUpdateInstructions)
+	}
+	if _, err := mygo.Dialog.Message(message); err != nil {
+		log.Printf("show update result: %v", err)
+	}
 }
 
 type AppInfo struct {
@@ -90,6 +116,7 @@ type System struct {
 	monitor         *metrics.Monitor
 	config          Config
 	info            AppInfo
+	checkingUpdates atomic.Bool
 	publishTray     func(trayFrame)
 	traySequence    uint64
 	files           fileOperations
@@ -261,10 +288,7 @@ func main() {
 			}
 		}
 		updateItem := func() *mygo.MenuItem {
-			if service.info.LocalUpdates {
-				return &mygo.MenuItem{Label: "本机签名版更新…", Click: openSettings}
-			}
-			return &mygo.MenuItem{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { updater.CheckForUpdates() }}
+			return &mygo.MenuItem{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { service.CheckForUpdates() }}
 		}
 		menubar.SetActionHandler(func(action string) {
 			mygo.RunOnMain(func() {

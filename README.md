@@ -68,7 +68,7 @@ Starting with 0.3.7, you can build and install RockshinOps with a stable, self-s
 - Quit RockshinOps, then run `bun run install:local` to install that build in `/Applications`.
 - For a published upgrade, quit RockshinOps and run `bun run upgrade:local` from the checkout. Pass a version such as `v0.3.7` to select a release explicitly. The command verifies the GitHub archive with the MyGo release public key, signs the app with the pinned local identity, and checks compatibility with the installed signature before replacing it.
 
-Locally signed copies use this upgrade command. The in-app GitHub updater remains available for public packages. When switching from an ad-hoc package, grant macOS permissions to the locally signed copy once. After you first enable Screen Recording, quit and reopen RockshinOps.
+Locally signed copies can check for a newer release from Settings, the application menu or the tray. Install updates with the local upgrade command. Public packages use the MyGo updater for both checking and installation. When switching from an ad-hoc package, grant macOS permissions to the locally signed copy once. After you first enable Screen Recording, quit and reopen RockshinOps.
 
 ## Develop
 
