@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.11
+
+- Continue the public macOS signing test with an in-app update from v0.3.10 under the same project signing identity.
+
+### 中文
+
+- 继续公开版 macOS 签名测试。使用与 v0.3.10 相同的项目签名身份，供用户从 App 内升级验证。
+
 ## 0.3.10
 
 - Start public macOS signing tests. GitHub installers and in-app updates share one project signing identity.

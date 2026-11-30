@@ -4,7 +4,7 @@
 
 ## Doing
 
-- Public macOS signing: verify that a clean Mac can install v0.3.10 from GitHub and retain Accessibility and Screen Recording through an in-app update to v0.3.11.
+- Public macOS signing: [v0.3.10](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.3.10) opened on Apple Silicon with no project certificate installed. After granting permissions, it opened a system menu bar item and captured live menu bar previews. Verify that both permissions survive the in-app update to v0.3.11.
 - v0.3.0 onward: installed upgrades and clipboard permission prompts remain open. v0.2.16 still lacks an independent public-asset download check. Interactive Windows/Linux verification remains open.
 - Calculator: verify the packaged header and narrow keypad layout, leading-zero input, and Calculator-specific desktop lifecycle.
 - Devices and Sensors: validate installed lifecycle and other Mac hardware, including Intel. Wi-Fi Location prompts and scans after granting permission, Bluetooth actions and audio output writes still need real-device checks.

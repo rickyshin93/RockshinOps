@@ -1,12 +1,12 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.3.10
+### Changes in v0.3.11
 
-- First public macOS signing test. The GitHub installer and in-app update ship the same app signed by the RockshinOps project.
+- Follow-up public macOS signing test. Update from v0.3.10 in the app to check whether macOS retains both permissions under the same project signing identity.
 
 ### 中文
 
-- 公开版 macOS 签名测试的起始版本。GitHub 安装包和 App 内更新包使用同一个已签名的 App。
+- 公开版 macOS 签名测试的后续版本。请从 v0.3.10 在 App 内升级，验证 macOS 是否保留两项授权。
 
 ### Upgrade notice / 升级说明
 
@@ -22,7 +22,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.3.10-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.3.11-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 
