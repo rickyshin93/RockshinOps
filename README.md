@@ -60,6 +60,16 @@ Each release includes `SHA256SUMS.txt`. Starting with v0.2.1, RockshinOps checks
 
 Install v0.2.1 manually once if you currently use v0.2.0. Updates require a writable install location; Linux system packages must be upgraded with the package manager. On macOS, **Settings → Use system proxy for updates** uses the system network proxy after saving; PAC scripts and authenticated proxies are not supported. GitHub must be reachable. Update signing does not change the OS signing/notarization status above.
 
+### macOS local signing
+
+Starting with 0.3.7, you can build and install RockshinOps with a stable, self-signed identity on your Mac. In Keychain Access, create a self-signed Code Signing certificate in your login keychain and trust it for **Code Signing**. Use `security find-identity -v -p codesigning` to find its 40-character fingerprint. Save it in `~/Library/Application Support/RockshinOps/local-signing.json` as `{"fingerprint":"YOUR_CERTIFICATE_FINGERPRINT"}`. Keep the certificate and private key backed up outside the repository.
+
+- `bun run build:local` builds the signed app in `build/local-signed`.
+- Quit RockshinOps, then run `bun run install:local` to install that build in `/Applications`.
+- For a published upgrade, quit RockshinOps and run `bun run upgrade:local` from the checkout. Pass a version such as `v0.3.7` to select a release explicitly. The command verifies the GitHub archive with the MyGo release public key, signs the app with the pinned local identity, and checks compatibility with the installed signature before replacing it.
+
+Locally signed copies use this upgrade command. The in-app GitHub updater remains available for public packages. When switching from an ad-hoc package, grant macOS permissions to the locally signed copy once. After you first enable Screen Recording, quit and reopen RockshinOps.
+
 ## Develop
 
 Requirements: **Go 1.27.3**, **Bun 1.4.2**, and macOS Command Line Tools for macOS builds. Windows and Linux builds use pure Go; macOS collectors use C/Objective-C system APIs.

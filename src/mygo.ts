@@ -14,6 +14,7 @@ export interface AppInfo {
   displays: DisplayInfo[];
   goVersion: string;
   version: string;
+  localUpdates: boolean;
   refreshSeconds: number;
   diskRefreshSeconds: number;
   processRefreshSeconds: number;

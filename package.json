@@ -1,11 +1,14 @@
 {
   "name": "rockshinops",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "sh scripts/mygo.sh dev",
     "build": "sh scripts/mygo.sh build",
+    "build:local": "bun scripts/local-macos.ts build",
+    "install:local": "bun scripts/local-macos.ts install",
+    "upgrade:local": "bun scripts/local-macos.ts upgrade",
     "generate": "sh scripts/mygo.sh generate",
     "dev:web": "vite",
     "build:web": "tsc --noEmit && vite build",

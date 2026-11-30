@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.7
+
+- Add a macOS workflow to build, install and upgrade RockshinOps with a pinned local signing certificate. The local upgrade command verifies the release archive and the app's signing identity before replacement.
+- Explain when to quit and reopen RockshinOps after enabling Screen Recording for menu-bar previews.
+
+### 中文
+
+- macOS 支持用固定本机证书打包、安装和升级。升级命令验证发布包和应用签名身份后才覆盖已安装版本。
+- 菜单栏管理会提示首次开启屏幕录制后退出并重新打开 RockshinOps。
+
 ## 0.3.6
 
 - Refine typography and spacing across monitoring cards. At narrower window widths, detail cards use one column, crowded statistics stack, and the last overview card fills the row when it sits alone.

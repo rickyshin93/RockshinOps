@@ -64,6 +64,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
   const positions = useRef<Map<number, { x: number; y: number }> | null>(null);
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [message, setMessage] = useState("");
+  const [requestedScreenRecording, setRequestedScreenRecording] = useState(false);
   useEffect(() => {
     if (tab !== "layout") return;
     const cancelSelection = (event: globalThis.KeyboardEvent) => { if (event.key === "Escape") { cancelDrag(); setSelected(null); } };
@@ -337,7 +338,23 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
         <Row label={t("悬停延迟")}><input key={settings?.hoverDelay} aria-label={t("悬停延迟")} className="menu-number" type="number" min="0" max="5" step="0.1" defaultValue={settings?.hoverDelay} disabled={busy} onBlur={e => { if (e.target.checkValidity() && Number(e.target.value) !== settings?.hoverDelay) void save({ hoverDelay: Number(e.target.value) }); }} /><span>{t("秒")}</span></Row>
       </div></div>}
     </div>
-    <section className="settings-group menu-permissions" aria-labelledby="menu-permissions"><h2 id="menu-permissions">{t("权限")}</h2><div className="settings-card">{([["accessibility", "辅助功能", "允许移动和打开其他应用的菜单栏图标。"], ["screenRecording", "屏幕录制", "仅捕获菜单栏图标窗口，用于布局预览与展开栏。"]] as const).map(([key, label, description]) => <Row key={key} label={t(label)} description={t(description)}>{state?.[key] ? <span className="menu-granted">{t("已授权")}</span> : <ActionButton blocked={busy || moving !== null} className="secondary-button" onClick={() => void run(() => System.menuBarPermission(key))}>{t("授权")}</ActionButton>}</Row>)}</div>{(!state?.accessibility || !state?.screenRecording) && <p className="settings-note">{t("授权后点击刷新；macOS 可能要求退出并重新打开应用。")}</p>}</section>
+    <section className="settings-group menu-permissions" aria-labelledby="menu-permissions">
+      <h2 id="menu-permissions">{t("权限")}</h2>
+      <div className="settings-card">
+        {([["accessibility", "辅助功能", "允许移动和打开其他应用的菜单栏图标。"], ["screenRecording", "屏幕录制", "仅捕获菜单栏图标窗口，用于布局预览与展开栏。"]] as const).map(([key, label, description]) => (
+          <Row key={key} label={t(label)} description={t(description)}>
+            {state?.[key] ? <span className="menu-granted">{t("已授权")}</span> : (
+              <ActionButton blocked={busy || moving !== null} className="secondary-button" onClick={() => void run(() => {
+                if (key === "screenRecording") setRequestedScreenRecording(true);
+                return System.menuBarPermission(key);
+              })}>{t("授权")}</ActionButton>
+            )}
+          </Row>
+        ))}
+      </div>
+      {!state?.accessibility && <p className="settings-note">{t("开启辅助功能后点击刷新。")}</p>}
+      {(!state?.screenRecording || requestedScreenRecording) && <p className="settings-note">{t("首次在系统设置中开启屏幕录制后，请退出并重新打开 RockshinOps。")}</p>}
+    </section>
     </fieldset>
     <span className="menu-save-status" role="status" aria-live="polite">{busy || moving !== null ? t("正在应用…") : message}</span>
   </div>;

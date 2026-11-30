@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -29,13 +30,34 @@ var MetricsChanged = mygo.NewEvent[metrics.Snapshot]("metricsChanged")
 var SettingsOpened = mygo.NewEvent[bool]("settingsOpened")
 var MenuBarSettingsOpened = mygo.NewEvent[bool]("menuBarSettingsOpened")
 
-func (s *System) CheckForUpdates() { updater.CheckForUpdates() }
+const localUpdateInstructions = "本机签名版请运行 bun run upgrade:local 更新。"
+
+func usesLocalUpdates() bool {
+	if runtime.GOOS != "darwin" || mygo.IsDev() {
+		return false
+	}
+	resources, err := mygo.App.Path(mygo.PathResources)
+	if err != nil {
+		log.Fatal(err)
+	}
+	_, err = os.Stat(filepath.Join(resources, "rockshinops-local-signing"))
+	return !errors.Is(err, os.ErrNotExist)
+}
+
+func (s *System) CheckForUpdates() error {
+	if s.info.LocalUpdates {
+		return errors.New(localization.T(localUpdateInstructions))
+	}
+	updater.CheckForUpdates()
+	return nil
+}
 
 type AppInfo struct {
 	Machine                      metrics.Machine      `json:"machine"`
 	Displays                     []DisplayInfo        `json:"displays"`
 	GoVersion                    string               `json:"goVersion"`
 	Version                      string               `json:"version"`
+	LocalUpdates                 bool                 `json:"localUpdates"`
 	RefreshSeconds               int                  `json:"refreshSeconds"`
 	DiskRefreshSeconds           int                  `json:"diskRefreshSeconds"`
 	ProcessRefreshSeconds        int                  `json:"processRefreshSeconds"`
@@ -167,7 +189,7 @@ func main() {
 		ProcessInterval:        time.Duration(cfg.ProcessIntervalSeconds) * time.Second,
 		HistorySeconds:         cfg.HistorySeconds,
 		PowerAssertionInterval: time.Duration(cfg.PowerAssertionIntervalSeconds) * time.Second,
-	}), info: AppInfo{Machine: metrics.ReadMachine(time.Duration(cfg.MachineInfoTimeoutSeconds) * time.Second), Version: mygo.App.Version(), RefreshSeconds: cfg.MetricsIntervalSeconds,
+	}), info: AppInfo{Machine: metrics.ReadMachine(time.Duration(cfg.MachineInfoTimeoutSeconds) * time.Second), Version: mygo.App.Version(), LocalUpdates: usesLocalUpdates(), RefreshSeconds: cfg.MetricsIntervalSeconds,
 		DiskRefreshSeconds: cfg.SampleIntervalSeconds, ProcessRefreshSeconds: cfg.ProcessIntervalSeconds,
 		HistorySeconds: cfg.HistorySeconds, ScanTargets: targets, PowerAssertionRefreshSeconds: cfg.PowerAssertionIntervalSeconds}}
 	configureUpdateProxy(service, systemUpdateProxy)
@@ -191,7 +213,9 @@ func main() {
 	}
 
 	mygo.App.SetLanguages("en", "zh")
-	mygo.Use(updater.New(updater.Options{Interval: time.Duration(cfg.UpdateIntervalSeconds) * time.Second}))
+	if !service.info.LocalUpdates {
+		mygo.Use(updater.New(updater.Options{Interval: time.Duration(cfg.UpdateIntervalSeconds) * time.Second}))
+	}
 	mygo.App.WhenReady(func() {
 		applyLanguage(preferences.Language)
 		localization.SetLanguage(mygo.App.Locale())
@@ -236,6 +260,12 @@ func main() {
 				log.Printf("open settings: %v", err)
 			}
 		}
+		updateItem := func() *mygo.MenuItem {
+			if service.info.LocalUpdates {
+				return &mygo.MenuItem{Label: "本机签名版更新…", Click: openSettings}
+			}
+			return &mygo.MenuItem{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { updater.CheckForUpdates() }}
+		}
 		menubar.SetActionHandler(func(action string) {
 			mygo.RunOnMain(func() {
 				switch action {
@@ -258,7 +288,7 @@ func main() {
 		mygo.App.SetMenu(localizedMenu([]*mygo.MenuItem{
 			{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
 				{Role: mygo.RoleAbout},
-				{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { updater.CheckForUpdates() }}, mygo.Separator(),
+				updateItem(), mygo.Separator(),
 				{Label: "设置…", Accelerator: "CmdOrCtrl+,", Click: openSettings}, mygo.Separator(),
 				{Role: mygo.RoleServices}, mygo.Separator(), {Role: mygo.RoleHide}, {Role: mygo.RoleHideOthers}, {Role: mygo.RoleUnhide}, mygo.Separator(), {Role: mygo.RoleQuit},
 			}},
@@ -278,7 +308,7 @@ func main() {
 		trayItems = append(trayItems,
 			&mygo.MenuItem{Label: "打开 RockshinOps", Click: func(*mygo.MenuItem, *mygo.Window) { openWindow() }},
 			&mygo.MenuItem{Label: "设置…", Click: openSettings},
-			&mygo.MenuItem{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { updater.CheckForUpdates() }},
+			updateItem(),
 			&mygo.MenuItem{Label: "立即刷新", Click: func(*mygo.MenuItem, *mygo.Window) { go service.refresh(true) }},
 			mygo.Separator(), &mygo.MenuItem{Role: mygo.RoleQuit, Label: "退出 RockshinOps"},
 		)

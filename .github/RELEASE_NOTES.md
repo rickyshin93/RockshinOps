@@ -1,14 +1,14 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.3.6
+### Changes in v0.3.7
 
-- Refined typography and spacing across monitoring cards. In narrower windows, detail cards use one column, crowded statistics stack, and a lone last overview card fills the row.
-- Dot-history charts keep even spacing as cards resize. Page and chart transitions follow the system Reduce Motion setting.
+- Add a [local signing workflow](https://github.com/rickyshin93/RockshinOps#macos-local-signing) for building, installing and upgrading RockshinOps on one Mac with a pinned certificate.
+- Explain when to quit and reopen RockshinOps after enabling Screen Recording for menu-bar previews.
 
 ### 中文
 
-- 调整监控卡片的字号和间距。窗口较窄时，详情卡片改为单列，空间不足的统计项纵向排列，概览最后一张单独成行的卡片铺满整行。
-- 点阵历史图随卡片等比缩放，保持点距均匀。页面和图表动效遵循系统的「减少动态效果」设置。
+- 增加 macOS 本机签名流程，使用固定证书打包、安装和升级。
+- 菜单栏管理会提示首次开启屏幕录制后退出并重新打开 RockshinOps。
 
 ### Upgrade notice / 升级说明
 
@@ -22,7 +22,7 @@ macOS builds remain ad-hoc signed and not notarized; Accessibility or Screen Rec
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.3.6-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.3.7-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

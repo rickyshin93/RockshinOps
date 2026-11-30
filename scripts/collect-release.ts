@@ -10,7 +10,7 @@ const suffixes: Record<string, string[]> = {
   "linux/amd64": [".deb", ".tar.gz"],
 };
 
-type UpdateManifest = { version: string; url: string; size: number; signature: string };
+export type UpdateManifest = { version: string; url: string; size: number; signature: string };
 
 export function verifyUpdate(manifest: UpdateManifest, archive: Uint8Array, publicKey: string, version: string, url: string) {
   if (manifest.version !== version || manifest.url !== url) throw new Error("Update version or download URL does not match this release");

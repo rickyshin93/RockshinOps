@@ -4,7 +4,7 @@ import { menuBarChoices, type SettingsState } from "./settings";
 import type { Language } from "./i18n";
 import { Group, Row, Switch } from "./settings-controls";
 
-export function SettingsView({ state, version, onLanguage, isMacOS, hasClipboardHistory }: { state: SettingsState; version: string; onLanguage: (language: Language) => void; isMacOS: boolean; hasClipboardHistory: boolean }) {
+export function SettingsView({ state, version, localUpdates, onLanguage, isMacOS, hasClipboardHistory }: { state: SettingsState; version: string; localUpdates: boolean; onLanguage: (language: Language) => void; isMacOS: boolean; hasClipboardHistory: boolean }) {
   const { t } = useTranslation();
   if (!state.preferences) return <div className="empty-state"><h2>{t("读取设置")}</h2><p>{state.preferencesError || t("正在读取本机偏好…")}</p>{state.preferencesError && <button className="secondary-button" data-action="load-settings">{t("重试")}</button>}</div>;
   const languages = [["system", t("跟随系统")], ["zh", "中文"], ["en", "English"]] as const;
@@ -31,8 +31,11 @@ export function SettingsView({ state, version, onLanguage, isMacOS, hasClipboard
       </Row>
     </Group>
     <Group id="updates-title" title={t("软件更新")}>
-      <Row id="version-label" label={t("版本")} description={t("启动后自动检查更新，默认确认后安装。系统软件包请通过包管理器更新。")}><span className="setting-value">{version || "—"}</span><button type="button" className="secondary-button" data-action="check-updates">{t("检查更新…")}</button></Row>
-      {isMacOS && <Row id="update-proxy-label" label={t("更新时使用系统代理")} description={t("使用 macOS 网络设置中的代理连接更新服务器。")}><Switch on={state.updateProxyDraft} labelledBy="update-proxy-label" action="toggle-update-proxy" /></Row>}
+      <Row id="version-label" label={t("版本")} description={t(localUpdates ? "本机签名版请运行 bun run upgrade:local 更新。" : "启动后自动检查更新，默认确认后安装。系统软件包请通过包管理器更新。")}>
+        <span className="setting-value">{version || "—"}</span>
+        {!localUpdates && <button type="button" className="secondary-button" data-action="check-updates">{t("检查更新…")}</button>}
+      </Row>
+      {isMacOS && !localUpdates && <Row id="update-proxy-label" label={t("更新时使用系统代理")} description={t("使用 macOS 网络设置中的代理连接更新服务器。")}><Switch on={state.updateProxyDraft} labelledBy="update-proxy-label" action="toggle-update-proxy" /></Row>}
     </Group>
     </div>
   </div>;

@@ -47,7 +47,7 @@ export function renderReactPage(container: HTMLElement, state: ViewState, onLang
     })));
   } else {
     menuProps = null;
-    root.render(createElement(I18nextProvider, { i18n }, createElement(SettingsView, { state, version: state.info?.version ?? "", isMacOS, onLanguage, hasClipboardHistory })));
+    root.render(createElement(I18nextProvider, { i18n }, createElement(SettingsView, { state, version: state.info?.version ?? "", localUpdates: state.info?.localUpdates ?? false, isMacOS, onLanguage, hasClipboardHistory })));
   }
 }
 
