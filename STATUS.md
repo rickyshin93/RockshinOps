@@ -4,7 +4,6 @@
 
 ## Doing
 
-- v0.3.8–v0.3.9: ship smaller menu-bar layout previews and manual checks for locally signed builds. Verify the two published upgrades and permission and tray lifecycle on Apple Silicon.
 - v0.3.0 onward: installed upgrades and clipboard permission prompts remain open. v0.2.16 still lacks an independent public-asset download check. Interactive Windows/Linux verification remains open.
 - Calculator: verify the packaged header and narrow keypad layout, leading-zero input, and Calculator-specific desktop lifecycle.
 - Devices and Sensors: validate installed lifecycle and other Mac hardware, including Intel. Wi-Fi Location prompts and scans after granting permission, Bluetooth actions and audio output writes still need real-device checks.
@@ -24,6 +23,8 @@
 - Windows/Linux interactive desktop acceptance beyond CI native collector smoke tests.
 
 ## Done
+
+- 2026-11-30 — Published [v0.3.8](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.3.8) and [v0.3.9](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.3.9) with smaller menu-bar layout previews and manual version checks for locally signed builds. On Apple Silicon, v0.3.8 detected v0.3.9 without staging an install. The v0.3.7 → v0.3.8 → v0.3.9 upgrades retained both macOS grants. The v0.3.9 tray kept updating while the main window was hidden and reopened it in the same process.
 
 - 2026-11-30 — Published [v0.3.7](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.3.7) with pinned local macOS signing, verified local upgrades and first-time screen-recording restart guidance. [Four-target signed release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/46344217375) passed. On Apple Silicon, the installed app retained Accessibility and Screen Recording through a same-identity replacement. The native tray kept updating while the main window was hidden and reopened it in the same process.
 
