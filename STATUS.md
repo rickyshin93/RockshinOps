@@ -4,7 +4,6 @@
 
 ## Doing
 
-- v0.3.12: local Go/race and frontend checks and Apple Silicon packaging passed. An isolated packaged app showed live tray metrics, kept sampling with its main window closed, and reopened in the same process. Public release and asset verification are pending.
 - v0.3.0 onward: installed upgrades and clipboard permission prompts remain open. v0.2.16 still lacks an independent public-asset download check. Interactive Windows/Linux verification remains open.
 - Calculator: verify the packaged header and narrow keypad layout, leading-zero input, and Calculator-specific desktop lifecycle.
 - Devices and Sensors: validate installed lifecycle and other Mac hardware, including Intel. Wi-Fi Location prompts and scans after granting permission, Bluetooth actions and audio output writes still need real-device checks.
@@ -24,6 +23,8 @@
 - Windows/Linux interactive desktop acceptance beyond CI native collector smoke tests.
 
 ## Done
+
+- 2026-12-05 — Published [v0.3.12](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.3.12) with faster native sampling, Launcher indexing and search, lower background overhead, and direct Keep Awake duration choices. [Four-target release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/47377575321), 12 published checksums and four update signatures passed. Both macOS installers match their signed update bundles. An isolated Apple Silicon package kept the tray live while hidden and reopened in the same process, including after five-minute WebView reclaim. The published arm64 package satisfies the installed v0.3.11 signing requirement. Bilingual website download links target v0.3.12. Installed upgrade and other platforms' desktop interaction remain open.
 
 - 2026-12-04 — Deep performance follow-up: cached macOS `IOAccelerator` (`PerformanceStatistics`-only), `AppleSmartBattery`, `hw.memsize`, and `(pid, start, comm)` process identity with an 80 B `lo_process_stat` transfer struct (`hardware` 1.88 → 0.59 ms, `processes` 3.18 → 0.97 ms / 1,013 → 5 allocs); precompiled `fullSMCPlan` and overlapped SMC/HID sensor reads (`CollectSensors` 38.3 → 34.3 ms, allocs 98 → 42); added macOS `getattrlistbulk` traversal to `fileindex` (`BenchmarkBuild` 6.72 → 1.37 ms, allocs 27,327 → 796) and `ScanSpaceTree` (1.05 ms / 5,000 files with C-side small-file aggregation); replaced `fileindex` `firstChild`/`nextSibling` with sorted `dirSpans`, eliminated duplicate ASCII folded copies, and added lossless `minRaw` search pruning (real-home 1.43M-entry heap 48.9 → 38.1 MB, search max 17.24 → 4.70 ms); optimized `parseConnections` (allocs 12,013 → 4,501), paused `devices.Monitor` polling when hidden, cached `/computer` icon, and split `en.json` (72.9 kB) + 5 React page chunks (zh initial JS 251.5 → 178.4 kB, `react-pages` 330.1 → 213.8 kB). Go/race tests, Windows/Linux amd64 cross-builds, web tests (110), typecheck and macOS arm64 packaging passed; live tray readout, close/reopen lifecycle and Windows/Linux interactive checks remain unverified.
 
@@ -143,4 +144,4 @@
 - Space and uninstall scans can be partial when macOS denies directory access; the current uninstall comparison encountered 371 protected locations. Full Disk Access may improve coverage but does not guarantee access to all system directories. Name matches do not prove ownership or complete residual detection; REA coverage is representative, not exhaustive. Space results are logical file sizes, not guaranteed reclaimable space.
 - Actual sleep/wake and direct tray-menu interaction remain untested; tray capacity and configurable text/icon-only states were observed in earlier builds through Ice; its cached preview cannot establish current release appearance. Error recovery used a browser fixture, not native fault injection. The interface now uses fixed light styling.
 - Direct GitHub download connections timed out on the macOS test machine during v0.2.1 acceptance; authenticated API downloads succeeded and all four update archives passed signature verification. Native public-source upgrade acceptance remains open.
-- Windows/Linux interactive desktop behavior and battery/GPU hardware remain outside local acceptance. macOS packages are ad-hoc signed and not notarized; Windows packages are unsigned.
+- Windows/Linux interactive desktop behavior and battery/GPU hardware remain outside local acceptance. Public macOS packages use the self-signed project certificate, and Windows packages are unsigned. macOS may require approval on first launch.
