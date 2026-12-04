@@ -10,6 +10,21 @@ int64_t rockshin_clipboard_change_count(void) {
     }
 }
 
+bool rockshin_clipboard_peek(int64_t previous, bool *accessRequired) {
+    @autoreleasepool {
+        NSPasteboard *board = NSPasteboard.generalPasteboard;
+        if (@available(macOS 15.4, *)) {
+            NSPasteboardAccessBehavior behavior = board.accessBehavior;
+            if (behavior == NSPasteboardAccessBehaviorAsk || behavior == NSPasteboardAccessBehaviorAlwaysDeny) {
+                *accessRequired = true;
+                return false;
+            }
+        }
+        *accessRequired = false;
+        return board.changeCount != previous;
+    }
+}
+
 static char *copy_data(NSData *data, int *length) {
     char *result = malloc(data.length);
     if (result == NULL) return NULL;

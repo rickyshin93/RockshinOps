@@ -7,6 +7,7 @@ package main
 #include <stdlib.h>
 
 int64_t rockshin_clipboard_change_count(void);
+bool rockshin_clipboard_peek(int64_t previous, bool *accessRequired);
 char *rockshin_clipboard_read(int64_t *change, int maxText, int maxImage, int *length,
                              char **format, bool *accessRequired, bool *tooLarge);
 bool rockshin_clipboard_write(const char *format, const void *bytes, int length);
@@ -21,6 +22,12 @@ import (
 )
 
 func clipboardChangeCount() int64 { return int64(C.rockshin_clipboard_change_count()) }
+
+func peekClipboardChange(previous int64) (bool, bool) {
+	var accessRequired C.bool
+	changed := C.rockshin_clipboard_peek(C.int64_t(previous), &accessRequired)
+	return bool(changed), bool(accessRequired)
+}
 
 func readClipboardChange(previous int64, maxText, maxImage int) clipboardChange {
 	change := C.int64_t(previous)

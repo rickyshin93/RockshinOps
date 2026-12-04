@@ -7,11 +7,111 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 	"rockshinops/internal/localization"
 )
+
+type clipboardTextEntry struct {
+	preview string
+	lower   string
+}
+
+type clipboardPreviewKey struct {
+	path   string
+	pixels int
+}
+
+const (
+	clipboardTextCacheMax    = 256
+	clipboardPreviewCacheMax = 8 << 20 // 8 MiB
+)
+
+var clipboardCache = struct {
+	mu           sync.Mutex
+	text         map[string]clipboardTextEntry
+	textOrder    []string
+	preview      map[clipboardPreviewKey][]byte
+	previewOrder []clipboardPreviewKey
+	previewBytes int
+}{
+	text:    map[string]clipboardTextEntry{},
+	preview: map[clipboardPreviewKey][]byte{},
+}
+
+func loadClipboardText(path string) (clipboardTextEntry, error) {
+	clipboardCache.mu.Lock()
+	entry, ok := clipboardCache.text[path]
+	clipboardCache.mu.Unlock()
+	if ok {
+		return entry, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return clipboardTextEntry{}, err
+	}
+	text := string(raw)
+	entry = clipboardTextEntry{preview: clipboardPreview(text), lower: strings.ToLower(text)}
+	clipboardCache.mu.Lock()
+	if _, exists := clipboardCache.text[path]; !exists {
+		for len(clipboardCache.textOrder) >= clipboardTextCacheMax {
+			oldest := clipboardCache.textOrder[0]
+			clipboardCache.textOrder = clipboardCache.textOrder[1:]
+			delete(clipboardCache.text, oldest)
+		}
+		clipboardCache.text[path] = entry
+		clipboardCache.textOrder = append(clipboardCache.textOrder, path)
+	}
+	clipboardCache.mu.Unlock()
+	return entry, nil
+}
+
+func loadClipboardPreview(path string, pixels int, render func(string, int) ([]byte, error)) ([]byte, error) {
+	key := clipboardPreviewKey{path: path, pixels: pixels}
+	clipboardCache.mu.Lock()
+	data, ok := clipboardCache.preview[key]
+	clipboardCache.mu.Unlock()
+	if ok {
+		return data, nil
+	}
+	data, err := render(path, pixels)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) <= clipboardPreviewCacheMax {
+		clipboardCache.mu.Lock()
+		if _, exists := clipboardCache.preview[key]; !exists {
+			for clipboardCache.previewBytes+len(data) > clipboardPreviewCacheMax && len(clipboardCache.previewOrder) > 0 {
+				oldest := clipboardCache.previewOrder[0]
+				clipboardCache.previewOrder = clipboardCache.previewOrder[1:]
+				if old, ok := clipboardCache.preview[oldest]; ok {
+					clipboardCache.previewBytes -= len(old)
+					delete(clipboardCache.preview, oldest)
+				}
+			}
+			clipboardCache.preview[key] = data
+			clipboardCache.previewOrder = append(clipboardCache.previewOrder, key)
+			clipboardCache.previewBytes += len(data)
+		}
+		clipboardCache.mu.Unlock()
+	}
+	return data, nil
+}
+
+func evictClipboardCache(path string) {
+	clipboardCache.mu.Lock()
+	delete(clipboardCache.text, path)
+	for _, pixels := range []int{112, 1440} {
+		key := clipboardPreviewKey{path: path, pixels: pixels}
+		if old, ok := clipboardCache.preview[key]; ok {
+			clipboardCache.previewBytes -= len(old)
+			delete(clipboardCache.preview, key)
+		}
+	}
+	clipboardCache.mu.Unlock()
+}
 
 var ClipboardHistoryChanged = mygo.NewEvent[bool]("clipboardHistoryChanged")
 
@@ -71,6 +171,21 @@ func (h *clipboardHistory) setRecording(enabled bool) {
 }
 
 func (h *clipboardHistory) capture(stop chan struct{}) {
+	var changed bool
+	mygo.RunOnMain(func() {
+		if h.stop != stop {
+			return
+		}
+		var accessRequired bool
+		changed, accessRequired = peekClipboardChange(h.change)
+		if h.accessRequired != accessRequired {
+			h.accessRequired = accessRequired
+			notifyClipboardHistoryChanged()
+		}
+	})
+	if !changed {
+		return
+	}
 	generation, err := h.store.clearGeneration()
 	var sample clipboardChange
 	var sampledAt time.Time
@@ -141,14 +256,14 @@ func (s clipboardStore) search(query string, limit int, includeSnippets bool, re
 			}
 			item := LauncherResult{ID: "clipboard:" + file.name, Kind: "clipboard", Subtitle: file.at.Local().Format("01-02 15:04"), ClipboardPinned: file.pinned}
 			if file.format == "txt" {
-				text, err := os.ReadFile(filepath.Join(s.dir, file.name))
+				entry, err := loadClipboardText(filepath.Join(s.dir, file.name))
 				if err != nil {
 					return err
 				}
-				if query != "" && !strings.Contains(strings.ToLower(string(text)), query) {
+				if query != "" && !strings.Contains(entry.lower, query) {
 					continue
 				}
-				item.Title = clipboardPreview(string(text))
+				item.Title = entry.preview
 			} else {
 				if query != "" && !strings.Contains("image screenshot 图片 截图 "+file.format, query) {
 					continue
@@ -189,7 +304,7 @@ func (s clipboardStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/preview" {
 		pixels = 1440
 	}
-	data, err := clipboardImagePreview(path, pixels)
+	data, err := loadClipboardPreview(path, pixels, clipboardImagePreview)
 	if err != nil {
 		http.Error(w, "clipboard image preview unavailable", http.StatusUnprocessableEntity)
 		return

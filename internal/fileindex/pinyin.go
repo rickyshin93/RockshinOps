@@ -1,8 +1,10 @@
 package fileindex
 
 import (
+	"bytes"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/mozillazg/go-pinyin"
 )
@@ -11,54 +13,67 @@ import (
 // the characters themselves.
 const pinyinPenalty = 20
 
-// syllable is one character of a name: a Chinese character with its pinyin,
-// or any other character as itself, lower-cased.
-type syllable struct {
-	char, pinyin string // pinyin is "" for other characters
-}
-
 var plain = pinyin.Args{Style: pinyin.Normal}
 
-// spell splits a name into syllables, or returns nil when it has no Chinese
-// characters. Characters with several readings use the most common one.
-func spell(name string) []syllable {
+// appendSpelled encodes a name containing Chinese characters into dst as a
+// pointer-free sequence of (charLen, charUTF8, pinyinLen, pinyinASCII) records.
+// Returns the updated slice, record count, and whether the name had Han runes.
+func appendSpelled(dst []byte, name string) ([]byte, uint16, bool) {
 	if !strings.ContainsFunc(name, isHan) {
-		return nil
+		return dst, 0, false
 	}
-	out := make([]syllable, 0, len(name))
+	var count uint16
+	var buf [utf8.UTFMax]byte
 	for _, r := range name {
-		s := syllable{char: string(unicode.ToLower(r))}
+		n := utf8.EncodeRune(buf[:], unicode.ToLower(r))
+		dst = append(dst, byte(n))
+		dst = append(dst, buf[:n]...)
+		py := ""
 		if isHan(r) {
 			if p := pinyin.SinglePinyin(r, plain); len(p) > 0 {
-				s.pinyin = p[0]
+				py = p[0]
 			}
 		}
-		out = append(out, s)
+		if len(py) > 255 {
+			py = py[:255]
+		}
+		dst = append(dst, byte(len(py)))
+		dst = append(dst, py...)
+		count++
+		if count == 0xffff {
+			break
+		}
 	}
-	return out
+	return dst, count, true
 }
 
 func isHan(r rune) bool { return unicode.Is(unicode.Han, r) }
 
-// spells reports where q, read from syllable k on, ends: each Chinese
-// character may be typed as itself, in full pinyin or as a prefix of it
-// (at least its first letter); other characters as themselves.
-func spells(q string, syl []syllable, k int) (int, bool) {
-	if q == "" {
+// spellsEncoded reports where q, read from syllable k at byte offset pos on,
+// ends in an encoded syllable stream.
+func spellsEncoded(q, data []byte, pos, k int) (int, bool) {
+	if len(q) == 0 {
 		return k, true
 	}
-	if k == len(syl) {
+	if pos >= len(data) {
 		return 0, false
 	}
-	s := syl[k]
-	if strings.HasPrefix(q, s.char) {
-		if end, ok := spells(q[len(s.char):], syl, k+1); ok {
+	charLen := int(data[pos])
+	charStart := pos + 1
+	charEnd := charStart + charLen
+	pyLen := int(data[charEnd])
+	pyStart := charEnd + 1
+	nextPos := pyStart + pyLen
+
+	if bytes.HasPrefix(q, data[charStart:charEnd]) {
+		if end, ok := spellsEncoded(q[charLen:], data, nextPos, k+1); ok {
 			return end, true
 		}
 	}
-	for l := min(len(s.pinyin), len(q)); l >= 1; l-- {
-		if q[:l] == s.pinyin[:l] {
-			if end, ok := spells(q[l:], syl, k+1); ok {
+	py := data[pyStart:nextPos]
+	for l := min(pyLen, len(q)); l >= 1; l-- {
+		if bytes.Equal(q[:l], py[:l]) {
+			if end, ok := spellsEncoded(q[l:], data, nextPos, k+1); ok {
 				return end, true
 			}
 		}
@@ -66,22 +81,29 @@ func spells(q string, syl []syllable, k int) (int, bool) {
 	return 0, false
 }
 
-// scorePinyin ranks q spelling the name from its first character (exact or
-// prefix) or from a later Chinese character (word start).
-func scorePinyin(q string, syl []syllable) int {
-	if len(q) > 64 {
+// scorePinyinEncoded ranks q spelling the name from its first character (exact
+// or prefix) or from a later Chinese character (word start).
+func scorePinyinEncoded(q, data []byte, count int) int {
+	if len(q) > 64 || count == 0 {
 		return 0
 	}
-	length := min(len(syl), 99)
-	for k, s := range syl {
-		if k > 0 && s.pinyin == "" {
+	length := min(count, 99)
+	pos := 0
+	for k := 0; k < count && pos < len(data); k++ {
+		charLen := int(data[pos])
+		pyLenPos := pos + 1 + charLen
+		pyLen := int(data[pyLenPos])
+		nextPos := pyLenPos + 1 + pyLen
+		if k > 0 && pyLen == 0 {
+			pos = nextPos
 			continue
 		}
-		end, ok := spells(q, syl, k)
+		end, ok := spellsEncoded(q, data, pos, k)
+		pos = nextPos
 		switch {
 		case !ok:
 			continue
-		case k == 0 && end == len(syl):
+		case k == 0 && end == count:
 			return 1000 - pinyinPenalty
 		case k == 0:
 			return 900 - length - pinyinPenalty
@@ -91,11 +113,11 @@ func scorePinyin(q string, syl []syllable) int {
 	return 0
 }
 
-// scoreSpelled is Score on a name, or on its pinyin when that ranks higher.
-func scoreSpelled(q, lower, name []byte, syl []syllable) int {
+// scoreSpelledEncoded is Score on a name, or on its pinyin when that ranks higher.
+func scoreSpelledEncoded(q, lower, name, data []byte, count int) int {
 	best := Score(q, lower, name)
-	if syl != nil {
-		best = max(best, scorePinyin(string(q), syl))
+	if count > 0 {
+		best = max(best, scorePinyinEncoded(q, data, count))
 	}
 	return best
 }
@@ -103,5 +125,7 @@ func scoreSpelled(q, lower, name []byte, syl []syllable) int {
 // ScoreText scores the lower-case query q against a name, its characters
 // or their pinyin, for callers without an index (such as app names).
 func ScoreText(q []byte, name string) int {
-	return scoreSpelled(q, []byte(strings.ToLower(name)), []byte(name), spell(name))
+	var buf [128]byte
+	data, count, _ := appendSpelled(buf[:0], name)
+	return scoreSpelledEncoded(q, []byte(strings.ToLower(name)), []byte(name), data, int(count))
 }

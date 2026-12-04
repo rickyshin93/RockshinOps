@@ -25,6 +25,8 @@ type keepAwake struct {
 	deadline      time.Duration
 	displayAwake  bool
 	lastStatus    string
+	dispatch      func(func())
+	stopTick      chan struct{}
 }
 
 func newKeepAwake(minutes []int, extendMinutes int) *keepAwake {
@@ -48,25 +50,10 @@ func newKeepAwake(minutes []int, extendMinutes int) *keepAwake {
 			awakeMenuError("无法保持唤醒", a.start(duration))
 		}}
 	}
-	var hours, longHours []*mygo.MenuItem
-	for _, minutes := range minutes {
-		item := startItem("", time.Duration(minutes)*time.Minute)
+	for _, durationMinutes := range minutes {
+		item := startItem("", time.Duration(durationMinutes)*time.Minute)
 		a.presets = append(a.presets, item)
-		switch {
-		case minutes%60 != 0:
-			a.menu.Submenu = append(a.menu.Submenu, item)
-		case minutes < 10*60:
-			hours = append(hours, item)
-		default:
-			longHours = append(longHours, item)
-		}
-	}
-	if len(hours) > 0 && len(longHours) > 0 {
-		hours = append(hours, mygo.Separator())
-	}
-	hours = append(hours, longHours...)
-	if len(hours) > 0 {
-		a.menu.Submenu = append(a.menu.Submenu, &mygo.MenuItem{Label: "唤醒小时菜单", Submenu: hours})
+		a.menu.Submenu = append(a.menu.Submenu, item)
 	}
 	a.menu.Submenu = append(a.menu.Submenu, startItem("无限期", 0))
 	return a
@@ -145,6 +132,7 @@ func (a *keepAwake) replace(deadline time.Duration, displayAwake bool) error {
 	}
 	a.assertion, a.deadline, a.displayAwake = id, deadline, displayAwake
 	a.syncActions()
+	a.syncTicker()
 	a.refresh()
 	return nil
 }
@@ -162,8 +150,40 @@ func (a *keepAwake) stop() error {
 
 func (a *keepAwake) clearSession() {
 	a.assertion, a.deadline, a.displayAwake = 0, 0, false
+	a.syncTicker()
 	a.syncActions()
 	a.setStatus("")
+}
+
+func (a *keepAwake) syncTicker() {
+	need := a.assertion != 0 && a.deadline != 0 && a.dispatch != nil
+	if need && a.stopTick == nil {
+		stop := make(chan struct{})
+		a.stopTick = stop
+		dispatch := a.dispatch
+		go func() {
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stop:
+					return
+				case <-ticker.C:
+					dispatch(a.refresh)
+				}
+			}
+		}()
+	} else if !need && a.stopTick != nil {
+		close(a.stopTick)
+		a.stopTick = nil
+	}
+}
+
+func (a *keepAwake) stopTicker() {
+	if a.stopTick != nil {
+		close(a.stopTick)
+		a.stopTick = nil
+	}
 }
 
 func (a *keepAwake) syncActions() {

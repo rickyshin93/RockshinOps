@@ -521,7 +521,7 @@ func (s *System) LauncherOpen(id, action string) error {
 			s.LauncherHide()
 			s.openCalculator()
 		})
-		return CalculatorOpened.Broadcast(expression)
+		return s.sendCalculatorOpened(expression)
 	default:
 		return fmt.Errorf("unknown calculation action: %s", action)
 	}

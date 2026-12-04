@@ -35,7 +35,7 @@ func BenchmarkBuild(b *testing.B) {
 }
 
 func BenchmarkNameCompaction(b *testing.B) {
-	source := &Index{children: map[int32][]int32{}, spelled: map[int32][]syllable{}}
+	source := &Index{spelledAt: map[int32]spelledSpan{}}
 	source.add(-1, "", 0, flagDir|flagHidden)
 	for i := range 200000 {
 		name := fmt.Sprintf("report-%05d.txt", i%80000)

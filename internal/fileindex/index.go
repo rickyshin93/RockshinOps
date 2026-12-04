@@ -17,6 +17,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Rules say what is not indexed: folders with these names anywhere, folders
@@ -44,6 +46,7 @@ const (
 	flagFolded     // the lower-case name follows the original name in Index.names
 	flagSpelled    // the name has Chinese characters, spelled out in Index.spelled
 	flagSharedName // the name shares its arena offset with an earlier entry
+	flagUpper      // name has ASCII A-Z and no separate folded copy
 )
 
 // entry is one file or folder; names live in shared byte arenas so a
@@ -56,25 +59,47 @@ type entry struct {
 	flags   uint8
 }
 
-type Index struct {
-	root      string
-	skipNames map[string]bool
-	skipPaths []string
-	include   []string
+type spelledSpan struct {
+	off   uint32
+	size  uint16
+	count uint16
+}
 
-	mu       sync.RWMutex
-	entries  []entry
-	names    []byte
-	children map[int32][]int32
-	spelled  map[int32][]syllable
-	deleted  int
-	included []string // root-relative included places found by Build
+type dirSpan struct {
+	dir   int32
+	start int32
+	count int32
+}
+
+type Index struct {
+	root             string
+	skipNames        map[string]bool
+	skipPaths        []string
+	skipPathPrefixes []string
+	include          []string
+
+	mu               sync.RWMutex
+	entries          []entry
+	names            []byte
+	dirSpans         []dirSpan
+	extraChildren    map[int32][]int32
+	spelledData      []byte
+	spelledAt        map[int32]spelledSpan
+	deleted          int
+	included         []string // root-relative included places found by Build
+	includedPrefixes []string
 }
 
 func New(root string, rules Rules) *Index {
 	ix := &Index{root: filepath.Clean(root), skipNames: map[string]bool{}, skipPaths: rules.SkipPaths, include: rules.Include}
 	for _, n := range rules.SkipNames {
 		ix.skipNames[n] = true
+	}
+	if len(rules.SkipPaths) > 0 {
+		ix.skipPathPrefixes = make([]string, len(rules.SkipPaths))
+		for i, p := range rules.SkipPaths {
+			ix.skipPathPrefixes[i] = p + "/"
+		}
 	}
 	return ix
 }
@@ -110,13 +135,13 @@ func (ix *Index) skip(rel, name string) bool {
 	if ix.skipNames[name] {
 		return true
 	}
-	for _, inc := range ix.included {
-		if rel == inc || strings.HasPrefix(rel, inc+"/") {
+	for i, inc := range ix.included {
+		if rel == inc || strings.HasPrefix(rel, ix.includedPrefixes[i]) {
 			return false
 		}
 	}
-	for _, p := range ix.skipPaths {
-		if rel == p || strings.HasPrefix(rel, p+"/") {
+	for i, p := range ix.skipPaths {
+		if rel == p || strings.HasPrefix(rel, ix.skipPathPrefixes[i]) {
 			return true
 		}
 	}
@@ -126,8 +151,8 @@ func (ix *Index) skip(rel, name string) bool {
 // Build indexes the root from scratch, then the included places.
 func (ix *Index) Build(ctx context.Context) error {
 	ix.mu.Lock()
-	ix.entries, ix.names, ix.children, ix.spelled, ix.deleted, ix.included = nil, nil, map[int32][]int32{}, map[int32][]syllable{}, 0, nil
-	ix.add(-1, "", 0, flagDir|flagHidden)
+	ix.entries, ix.names, ix.dirSpans, ix.extraChildren, ix.spelledData, ix.spelledAt, ix.deleted, ix.included, ix.includedPrefixes = nil, nil, nil, nil, nil, map[int32]spelledSpan{}, 0, nil, nil
+	ix.addRaw(-1, "", 0, flagDir|flagHidden)
 	ix.mu.Unlock()
 	ix.scan(ctx, 0, ix.root, "")
 	dirs := map[string]string{}
@@ -156,6 +181,7 @@ func (ix *Index) Build(ctx context.Context) error {
 	for _, rel := range paths {
 		ix.mu.Lock()
 		ix.included = append(ix.included, rel)
+		ix.includedPrefixes = append(ix.includedPrefixes, rel+"/")
 		idx := ix.ensure(rel)
 		unscanned := ix.entries[idx].flags&flagHidden != 0
 		ix.mu.Unlock()
@@ -175,13 +201,15 @@ func (ix *Index) Build(ctx context.Context) error {
 func (ix *Index) compactNames() {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
-	seen := make(map[string]uint32)
+	seen := make(map[string]int32, len(ix.entries)/2)
 	var size uint32
 	for i := range ix.entries {
 		e := &ix.entries[i]
 		name := ix.nameOf(int32(i))
-		if offset, ok := seen[string(name)]; ok {
-			e.name = offset
+		if firstIdx, ok := seen[string(name)]; ok {
+			first := &ix.entries[firstIdx]
+			first.flags |= flagSharedName
+			e.name = first.name
 			e.flags |= flagSharedName
 			continue
 		}
@@ -192,10 +220,63 @@ func (ix *Index) compactNames() {
 		}
 		n := copy(ix.names[size:], ix.names[e.name:end])
 		e.name = size
-		seen[key] = size
+		seen[key] = int32(i)
 		size += uint32(n)
 	}
 	ix.names = bytes.Clone(ix.names[:size])
+	if cap(ix.entries) > len(ix.entries)+len(ix.entries)/16 {
+		ix.entries = slices.Clone(ix.entries)
+	}
+	if cap(ix.dirSpans) > len(ix.dirSpans)+len(ix.dirSpans)/16 {
+		ix.dirSpans = slices.Clone(ix.dirSpans)
+	}
+	if cap(ix.spelledData) > len(ix.spelledData)+len(ix.spelledData)/16 {
+		ix.spelledData = bytes.Clone(ix.spelledData)
+	}
+}
+
+func (ix *Index) sortDirSpans() {
+	slices.SortFunc(ix.dirSpans, func(a, b dirSpan) int {
+		if a.dir < b.dir {
+			return -1
+		}
+		if a.dir > b.dir {
+			return 1
+		}
+		return 0
+	})
+}
+
+// forEachChild visits every non-deleted direct child of parent. Call with ix.mu held.
+func (ix *Index) forEachChild(parent int32, fn func(c int32) bool) {
+	if pos, ok := slices.BinarySearchFunc(ix.dirSpans, parent, func(s dirSpan, target int32) int {
+		if s.dir < target {
+			return -1
+		}
+		if s.dir > target {
+			return 1
+		}
+		return 0
+	}); ok {
+		sp := ix.dirSpans[pos]
+		end := sp.start + sp.count
+		for c := sp.start; c < end; c++ {
+			if ix.entries[c].flags&flagDeleted != 0 {
+				continue
+			}
+			if !fn(c) {
+				return
+			}
+		}
+	}
+	for _, c := range ix.extraChildren[parent] {
+		if ix.entries[c].flags&flagDeleted != 0 {
+			continue
+		}
+		if !fn(c) {
+			return
+		}
+	}
 }
 
 // ensure adds the hidden folders leading to rel and returns rel's entry.
@@ -213,12 +294,16 @@ func (ix *Index) ensure(rel string) int32 {
 }
 
 func (ix *Index) child(parent int32, name string) (int32, bool) {
-	for _, c := range ix.children[parent] {
+	found := int32(0)
+	ok := false
+	ix.forEachChild(parent, func(c int32) bool {
 		if string(ix.nameOf(c)) == name {
-			return c, true
+			found, ok = c, true
+			return false
 		}
-	}
-	return 0, false
+		return true
+	})
+	return found, ok
 }
 
 func (ix *Index) nameOf(i int32) []byte {
@@ -236,28 +321,73 @@ func (ix *Index) lowerOf(i int32) []byte {
 	return ix.names[start+2 : start+2+length]
 }
 
-// add appends an entry. Call with ix.mu held.
-func (ix *Index) add(parent int32, name string, mod uint32, flags uint8) int32 {
+// inspectCase reports whether name has ASCII upper-case bytes and whether any
+// non-ASCII rune changes under Unicode lowercasing.
+func inspectCase(name string) (hasUpperASCII, unicodeFold bool) {
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if 'A' <= c && c <= 'Z' {
+			hasUpperASCII = true
+		} else if c >= utf8.RuneSelf {
+			for _, r := range name[i:] {
+				if r < utf8.RuneSelf {
+					if 'A' <= r && r <= 'Z' {
+						hasUpperASCII = true
+					}
+				} else if unicode.ToLower(r) != r {
+					unicodeFold = true
+					return hasUpperASCII, true
+				}
+			}
+			return hasUpperASCII, false
+		}
+	}
+	return hasUpperASCII, false
+}
+
+// addRaw appends an entry without registering it in extraChildren (used by scan
+// which appends a directory's children contiguously and records one dirSpan).
+// Call with ix.mu held.
+func (ix *Index) addRaw(parent int32, name string, mod uint32, flags uint8) int32 {
 	name = name[:min(len(name), 0xffff)]
 	e := entry{parent: parent, name: uint32(len(ix.names)), nameLen: uint16(len(name)), mod: mod, flags: flags}
 	ix.names = append(ix.names, name...)
-	if lower := strings.ToLower(name); lower != name {
-		lower = lower[:min(len(lower), 0xffff)]
-		e.flags |= flagFolded
-		// Only folded names need a second length; Unicode lowercasing can
-		// change the UTF-8 byte length. Keep it beside the folded bytes.
-		ix.names = binary.LittleEndian.AppendUint16(ix.names, uint16(len(lower)))
-		ix.names = append(ix.names, lower...)
+	hasUpper, unicodeFold := inspectCase(name)
+	if unicodeFold {
+		if lower := strings.ToLower(name); lower != name {
+			lower = lower[:min(len(lower), 0xffff)]
+			e.flags |= flagFolded
+			// Only folded names need a second length; Unicode lowercasing can
+			// change the UTF-8 byte length. Keep it beside the folded bytes.
+			ix.names = binary.LittleEndian.AppendUint16(ix.names, uint16(len(lower)))
+			ix.names = append(ix.names, lower...)
+		}
+	} else if hasUpper {
+		e.flags |= flagUpper
 	}
 	idx := int32(len(ix.entries))
-	if sp := spell(name); sp != nil {
-		// a few percent of names; their syllables are kept beside the arenas
-		e.flags |= flagSpelled
-		ix.spelled[idx] = sp
+	start := len(ix.spelledData)
+	if data, count, ok := appendSpelled(ix.spelledData, name); ok {
+		// a few percent of names; their encoded syllables live in a pointer-free arena
+		size := len(data) - start
+		if size <= 0xffff {
+			ix.spelledData = data
+			e.flags |= flagSpelled
+			ix.spelledAt[idx] = spelledSpan{off: uint32(start), size: uint16(size), count: count}
+		}
 	}
 	ix.entries = append(ix.entries, e)
+	return idx
+}
+
+// add appends an incremental entry (used by ensure, Refresh and tests). Call with ix.mu held.
+func (ix *Index) add(parent int32, name string, mod uint32, flags uint8) int32 {
+	idx := ix.addRaw(parent, name, mod, flags)
 	if parent >= 0 {
-		ix.children[parent] = append(ix.children[parent], idx)
+		if ix.extraChildren == nil {
+			ix.extraChildren = map[int32][]int32{}
+		}
+		ix.extraChildren[parent] = append(ix.extraChildren[parent], idx)
 	}
 	return idx
 }
@@ -268,18 +398,37 @@ func (ix *Index) remove(i int32) {
 	if e.flags&flagDeleted != 0 {
 		return
 	}
-	e.flags |= flagDeleted
-	ix.deleted++
-	if siblings := ix.children[e.parent]; e.parent >= 0 {
-		if k := slices.Index(siblings, i); k >= 0 {
-			ix.children[e.parent] = slices.Delete(siblings, k, k+1)
+	if e.parent >= 0 && len(ix.extraChildren[e.parent]) > 0 {
+		children := ix.extraChildren[e.parent]
+		for k, c := range children {
+			if c == i {
+				children[k] = children[len(children)-1]
+				children = children[:len(children)-1]
+				if len(children) == 0 {
+					delete(ix.extraChildren, e.parent)
+				} else {
+					ix.extraChildren[e.parent] = children
+				}
+				break
+			}
 		}
 	}
-	for _, c := range slices.Clone(ix.children[i]) {
-		ix.remove(c)
+	ix.removeSubtree(i)
+}
+
+func (ix *Index) removeSubtree(i int32) {
+	e := &ix.entries[i]
+	if e.flags&flagDeleted != 0 {
+		return
 	}
-	delete(ix.children, i)
-	delete(ix.spelled, i)
+	e.flags |= flagDeleted
+	ix.deleted++
+	ix.forEachChild(i, func(c int32) bool {
+		ix.removeSubtree(c)
+		return true
+	})
+	delete(ix.extraChildren, i)
+	delete(ix.spelledAt, i)
 }
 
 type item struct {
@@ -288,9 +437,9 @@ type item struct {
 	dir  bool
 }
 
-// list reads a folder's files and folders, leaving out symlinks and
+// listPortable reads a folder's files and folders, leaving out symlinks and
 // special files; a folder that can't be read lists nothing.
-func list(abs string) ([]item, error) {
+func listPortable(abs string) ([]item, error) {
 	entries, err := os.ReadDir(abs)
 	items := make([]item, 0, len(entries))
 	for _, d := range entries {
@@ -340,17 +489,21 @@ func (ix *Index) scan(ctx context.Context, idx int32, abs, rel string) {
 		case f := <-done:
 			pending--
 			ix.mu.Lock()
+			start := int32(len(ix.entries))
 			for _, it := range f.items {
 				if it.dir {
 					childRel := join(f.rel, it.name)
 					if ix.skip(childRel, it.name) {
 						continue
 					}
-					c := ix.add(f.idx, it.name, it.mod, flagDir)
+					c := ix.addRaw(f.idx, it.name, it.mod, flagDir)
 					queue = append(queue, folder{idx: c, abs: filepath.Join(f.abs, it.name), rel: childRel})
 				} else {
-					ix.add(f.idx, it.name, it.mod, 0)
+					ix.addRaw(f.idx, it.name, it.mod, 0)
 				}
+			}
+			if count := int32(len(ix.entries)) - start; count > 0 {
+				ix.dirSpans = append(ix.dirSpans, dirSpan{dir: f.idx, start: start, count: count})
 			}
 			ix.mu.Unlock()
 		}
@@ -362,6 +515,9 @@ func (ix *Index) scan(ctx context.Context, idx int32, abs, rel string) {
 	}()
 	workers.Wait()
 	close(done)
+	ix.mu.Lock()
+	ix.sortDirSpans()
+	ix.mu.Unlock()
 }
 
 func join(rel, name string) string {
@@ -415,9 +571,10 @@ func (ix *Index) refresh(idx int32, abs, rel string) {
 	// own files are still outside the index's configured scope.
 	excludedAncestor := ix.entries[idx].flags&flagHidden != 0 && ix.skip(rel, pathBase(rel))
 	existing := map[string]int32{}
-	for _, c := range ix.children[idx] {
+	ix.forEachChild(idx, func(c int32) bool {
 		existing[string(ix.nameOf(c))] = c
-	}
+		return true
+	})
 	for _, it := range items {
 		childRel := join(rel, it.name)
 		skipped := (it.dir || excludedAncestor) && ix.skip(childRel, it.name)
@@ -497,22 +654,47 @@ func (ix *Index) Search(query string, limit int) []Match {
 				offset uint32
 				score  uint16 // one above the actual score, with zero marking an empty slot
 			}
+			q0 := q[0]
 			for i := int32(p * n / parts); i < int32((p+1)*n/parts); i++ {
 				e := &ix.entries[i]
 				if e.flags&(flagDeleted|flagHidden) != 0 {
 					continue
 				}
+				minRaw := 0
+				if len(top) == limit {
+					if m := top[limit-1].score - 30; m > 0 {
+						minRaw = m
+					}
+				}
+				if minRaw >= 700 && e.flags&flagSpelled == 0 {
+					lower := ix.lowerOf(i)
+					if len(lower) < len(q) {
+						continue
+					}
+					if e.flags&flagUpper == 0 {
+						if lower[0] != q0 {
+							continue
+						}
+					} else if asciiLower(lower[0]) != q0 {
+						continue
+					}
+				}
 				var s int
-				if e.flags&flagSharedName == 0 {
-					s = ix.score(i, q)
+				if e.flags&flagSharedName == 0 || minRaw >= 700 {
+					s = ix.scoreMin(i, q, minRaw)
 				} else {
 					cached := &scores[e.name%uint32(len(scores))]
 					if cached.score == 0 || cached.offset != e.name {
-						cached.offset, cached.score = e.name, uint16(ix.score(i, q)+1)
+						cached.offset, cached.score = e.name, uint16(ix.scoreMin(i, q, 0)+1)
 					}
 					s = int(cached.score) - 1
 				}
 				if s == 0 {
+					continue
+				}
+				// Maximum possible final score is s + 30 (recency <= 30, depth penalty <= 0, hidden <= 0).
+				// Strict inequality preserves tie-breaking by entry index.
+				if len(top) == limit && s+30 < top[limit-1].score {
 					continue
 				}
 				depth, hidden, ok := ix.above(i, folders)
@@ -568,19 +750,36 @@ func (ix *Index) above(i int32, words [][]byte) (depth int, hidden, ok bool) {
 	return depth, hidden, found == len(words)
 }
 
-func (ix *Index) score(i int32, q []byte) int {
-	if ix.entries[i].flags&flagSpelled == 0 {
-		return Score(q, ix.lowerOf(i), ix.nameOf(i))
+func (ix *Index) scoreMin(i int32, q []byte, minRaw int) int {
+	e := &ix.entries[i]
+	fold := e.flags&flagUpper != 0
+	if e.flags&flagSpelled == 0 {
+		return scoreASCII(q, ix.lowerOf(i), ix.nameOf(i), minRaw, fold)
 	}
-	return scoreSpelled(q, ix.lowerOf(i), ix.nameOf(i), ix.spelled[i])
+	best := scoreASCII(q, ix.lowerOf(i), ix.nameOf(i), minRaw, fold)
+	if minRaw <= 1000-pinyinPenalty {
+		sp := ix.spelledAt[i]
+		if py := scorePinyinEncoded(q, ix.spelledData[sp.off:sp.off+uint32(sp.size)], int(sp.count)); py > best {
+			best = py
+		}
+	}
+	return best
 }
 
 // contains reports whether entry i's name contains w, or w spells part of it in pinyin.
 func (ix *Index) contains(i int32, w []byte) bool {
-	if bytes.Contains(ix.lowerOf(i), w) {
+	if ix.entries[i].flags&flagUpper == 0 {
+		if bytes.Contains(ix.lowerOf(i), w) {
+			return true
+		}
+	} else if bytesContainsFold(ix.lowerOf(i), w) {
 		return true
 	}
-	return ix.entries[i].flags&flagSpelled != 0 && scorePinyin(string(w), ix.spelled[i]) > 0
+	if ix.entries[i].flags&flagSpelled == 0 {
+		return false
+	}
+	sp := ix.spelledAt[i]
+	return scorePinyinEncoded(w, ix.spelledData[sp.off:sp.off+uint32(sp.size)], int(sp.count)) > 0
 }
 
 func recency(age int64) int {

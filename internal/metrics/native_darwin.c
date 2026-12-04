@@ -13,6 +13,7 @@
 #include <sys/time.h>
 #include <net/if.h>
 #include <net/route.h>
+#include <os/lock.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -49,6 +50,8 @@ int lo_read_cpu(lo_cpu **out, int *count) {
     return 0;
 }
 
+static uint64_t cached_memsize = 0;
+
 lo_memory lo_read_memory(void) {
     lo_memory m = {0};
     vm_statistics64_data_t v;
@@ -57,7 +60,8 @@ lo_memory lo_read_memory(void) {
     m.error = host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&v, &count);
     mach_port_deallocate(mach_task_self(), host);
     if (m.error) return m;
-    m.total = lo_sysctl_number("hw.memsize");
+    if (!cached_memsize) cached_memsize = lo_sysctl_number("hw.memsize");
+    m.total = cached_memsize;
     if (!m.total) { m.error = EINVAL; return m; }
     uint64_t page = vm_kernel_page_size;
     m.active = v.active_count * page; m.inactive = v.inactive_count * page;
@@ -82,32 +86,57 @@ static int number(CFDictionaryRef dictionary, CFStringRef key, int64_t *value) {
 static int boolean(CFDictionaryRef dictionary, CFStringRef key) {
     return dictionary && CFDictionaryGetValue(dictionary, key) == kCFBooleanTrue;
 }
-static void string(CFDictionaryRef dictionary, CFStringRef key, char *out, size_t size) {
-    CFTypeRef field = dictionary ? CFDictionaryGetValue(dictionary, key) : NULL;
-    if (field && CFGetTypeID(field) == CFStringGetTypeID()) CFStringGetCString(field, out, size, kCFStringEncodingUTF8);
+
+static os_unfair_lock gpu_lock = OS_UNFAIR_LOCK_INIT;
+static io_object_t cached_gpu_service = 0;
+static char cached_gpu_model[128] = {0};
+
+static int read_gpu_from_service(io_object_t service, lo_gpu *gpu) {
+    CFTypeRef stats = IORegistryEntryCreateCFProperty(service, CFSTR("PerformanceStatistics"), kCFAllocatorDefault, 0);
+    if (!stats) return 0;
+    int ok = 0;
+    int64_t utilization, memory;
+    if (number(stats, CFSTR("Device Utilization %"), &utilization) && utilization >= 0 && utilization <= 100 &&
+        number(stats, CFSTR("In use system memory"), &memory) && memory >= 0) {
+        gpu->usage = utilization; gpu->memory = memory; gpu->available = 1;
+        ok = 1;
+    }
+    CFRelease(stats);
+    return ok;
 }
 
 lo_gpu lo_read_gpu(void) {
     lo_gpu gpu = {0};
-    io_iterator_t iterator;
-    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iterator)) return gpu;
-    io_object_t service;
-    while ((service = IOIteratorNext(iterator))) {
-        CFMutableDictionaryRef props = NULL;
-        if (IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS) {
-            CFDictionaryRef stats = CFDictionaryGetValue(props, CFSTR("PerformanceStatistics"));
-            int64_t utilization, memory;
-            if (number(stats, CFSTR("Device Utilization %"), &utilization) && utilization >= 0 && utilization <= 100 &&
-                number(stats, CFSTR("In use system memory"), &memory) && memory >= 0) {
-                gpu.usage = utilization; gpu.memory = memory; gpu.available = 1;
-                string(props, CFSTR("model"), gpu.name, sizeof(gpu.name));
-            }
-            CFRelease(props);
-        }
-        IOObjectRelease(service);
-        if (gpu.available) break;
+    os_unfair_lock_lock(&gpu_lock);
+    if (cached_gpu_service && read_gpu_from_service(cached_gpu_service, &gpu)) {
+        memcpy(gpu.name, cached_gpu_model, sizeof(gpu.name));
+        os_unfair_lock_unlock(&gpu_lock);
+        return gpu;
     }
-    IOObjectRelease(iterator);
+    if (cached_gpu_service) {
+        IOObjectRelease(cached_gpu_service);
+        cached_gpu_service = 0;
+        cached_gpu_model[0] = 0;
+    }
+    io_iterator_t iterator;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iterator) == KERN_SUCCESS) {
+        io_object_t service;
+        while ((service = IOIteratorNext(iterator))) {
+            if (read_gpu_from_service(service, &gpu)) {
+                CFTypeRef model = IORegistryEntryCreateCFProperty(service, CFSTR("model"), kCFAllocatorDefault, 0);
+                if (model && CFGetTypeID(model) == CFStringGetTypeID()) {
+                    CFStringGetCString(model, cached_gpu_model, sizeof(cached_gpu_model), kCFStringEncodingUTF8);
+                }
+                if (model) CFRelease(model);
+                memcpy(gpu.name, cached_gpu_model, sizeof(gpu.name));
+                cached_gpu_service = service;
+                break;
+            }
+            IOObjectRelease(service);
+        }
+        IOObjectRelease(iterator);
+    }
+    os_unfair_lock_unlock(&gpu_lock);
     return gpu;
 }
 
@@ -168,6 +197,27 @@ int lo_read_network(lo_io **out, int *count) {
     return 0;
 }
 
+static os_unfair_lock battery_lock = OS_UNFAIR_LOCK_INIT;
+static io_service_t cached_battery_service = 0;
+
+static int read_battery_props(io_service_t service, lo_battery *b) {
+    CFMutableDictionaryRef props = NULL;
+    if (IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) != KERN_SUCCESS) return 0;
+    int64_t maximum, design, value, voltage, current;
+    if (number(props, CFSTR("AppleRawMaxCapacity"), &maximum) && number(props, CFSTR("DesignCapacity"), &design) && design > 0) {
+        b->health_valid = 1; b->health = (double)maximum / design * 100;
+    }
+    if (number(props, CFSTR("CycleCount"), &value)) { b->cycles_valid = 1; b->cycles = value; }
+    if (number(props, CFSTR("Voltage"), &voltage) && number(props, CFSTR("InstantAmperage"), &current)) {
+        b->watts_valid = 1; b->watts = (double)voltage * (int32_t)current / 1000000;
+    }
+    if (number(props, CFSTR("Temperature"), &value)) { b->temperature_valid = 1; b->temperature = (double)value / 100; }
+    CFDictionaryRef telemetry = CFDictionaryGetValue(props, CFSTR("PowerTelemetryData"));
+    if (number(telemetry, CFSTR("SystemLoad"), &value) && value >= 0) { b->system_watts_valid = 1; b->system_watts = (double)value / 1000; }
+    CFRelease(props);
+    return 1;
+}
+
 lo_battery lo_read_battery(void) {
     lo_battery b = {.minutes = -1};
     CFTypeRef sources = IOPSCopyPowerSourcesInfo();
@@ -193,36 +243,41 @@ lo_battery lo_read_battery(void) {
     }
     CFRelease(list); CFRelease(sources);
     if (!b.present || b.error) return b;
-    io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"));
-    if (!service) return b;
-    CFMutableDictionaryRef props = NULL;
-    if (IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS) {
-        int64_t maximum, design, value, voltage, current;
-        if (number(props, CFSTR("AppleRawMaxCapacity"), &maximum) && number(props, CFSTR("DesignCapacity"), &design) && design > 0) {
-            b.health_valid = 1; b.health = (double)maximum / design * 100;
-        }
-        if (number(props, CFSTR("CycleCount"), &value)) { b.cycles_valid = 1; b.cycles = value; }
-        if (number(props, CFSTR("Voltage"), &voltage) && number(props, CFSTR("InstantAmperage"), &current)) {
-            b.watts_valid = 1; b.watts = (double)voltage * (int32_t)current / 1000000;
-        }
-        if (number(props, CFSTR("Temperature"), &value)) { b.temperature_valid = 1; b.temperature = (double)value / 100; }
-        CFDictionaryRef telemetry = CFDictionaryGetValue(props, CFSTR("PowerTelemetryData"));
-        if (number(telemetry, CFSTR("SystemLoad"), &value) && value >= 0) { b.system_watts_valid = 1; b.system_watts = (double)value / 1000; }
-        CFRelease(props);
+    os_unfair_lock_lock(&battery_lock);
+    if (cached_battery_service && read_battery_props(cached_battery_service, &b)) {
+        os_unfair_lock_unlock(&battery_lock);
+        return b;
     }
-    IOObjectRelease(service);
+    if (cached_battery_service) {
+        IOObjectRelease(cached_battery_service);
+        cached_battery_service = 0;
+    }
+    io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"));
+    if (service) {
+        if (read_battery_props(service, &b)) {
+            cached_battery_service = service;
+        } else {
+            IOObjectRelease(service);
+        }
+    }
+    os_unfair_lock_unlock(&battery_lock);
     return b;
 }
 
-int lo_read_processes(lo_process **out, int *count, int *total) {
-    mach_timebase_info_data_t timebase;
-    kern_return_t timing = mach_timebase_info(&timebase);
-    if (timing != KERN_SUCCESS) return timing;
+static mach_timebase_info_data_t cached_timebase = {0, 0};
+
+int lo_read_processes(lo_process_stat **out, int *count, int *total) {
+    if (!cached_timebase.denom) {
+        mach_timebase_info_data_t tb;
+        kern_return_t timing = mach_timebase_info(&tb);
+        if (timing != KERN_SUCCESS) return timing;
+        cached_timebase = tb;
+    }
     int estimate = proc_listallpids(NULL, 0);
     if (estimate <= 0) return errno ? errno : EIO;
     int capacity = estimate * 2;
-    int *pids = calloc(capacity, sizeof(int));
-    lo_process *items = calloc(capacity, sizeof(lo_process));
+    int *pids = malloc((size_t)capacity * sizeof(int));
+    lo_process_stat *items = malloc((size_t)capacity * sizeof(lo_process_stat));
     if (!pids || !items) { free(pids); free(items); return ENOMEM; }
     int length = proc_listallpids(pids, capacity * sizeof(int));
     if (length <= 0) { int err = errno ? errno : EIO; free(pids); free(items); return err; }
@@ -235,18 +290,30 @@ int lo_read_processes(lo_process **out, int *count, int *total) {
         struct proc_taskallinfo info;
         if (proc_pid_rusage(pids[i], RUSAGE_INFO_V2, (rusage_info_t *)&usage) != 0 ||
             proc_pidinfo(pids[i], PROC_PIDTASKALLINFO, 0, &info, sizeof(info)) != sizeof(info)) continue;
-        lo_process *p = &items[n++];
+        lo_process_stat *p = &items[n++];
         p->pid = pids[i]; p->uid = info.pbsd.pbi_uid; p->threads = info.ptinfo.pti_threadnum;
         p->start = usage.ri_proc_start_abstime;
         // proc_pid_rusage CPU counters are Mach absolute ticks on Apple Silicon.
-        p->cpu_time = (uint64_t)(((__uint128_t)usage.ri_user_time + usage.ri_system_time) * timebase.numer / timebase.denom);
+        p->cpu_time = (uint64_t)(((__uint128_t)usage.ri_user_time + usage.ri_system_time) * cached_timebase.numer / cached_timebase.denom);
         p->memory = usage.ri_phys_footprint; p->read = usage.ri_diskio_bytesread; p->write = usage.ri_diskio_byteswritten;
-        proc_name(pids[i], p->name, sizeof(p->name));
-        proc_pidpath(pids[i], p->path, sizeof(p->path));
-        if (!p->name[0]) snprintf(p->name, sizeof(p->name), "%s", info.pbsd.pbi_name[0] ? info.pbsd.pbi_name : info.pbsd.pbi_comm);
+        const char *src = info.pbsd.pbi_name[0] ? info.pbsd.pbi_name : info.pbsd.pbi_comm;
+        size_t slen = strnlen(src, sizeof(p->comm) - 1);
+        memcpy(p->comm, src, slen);
+        memset(p->comm + slen, 0, sizeof(p->comm) - slen);
     }
     free(pids); *out = items; *count = n;
     return 0;
+}
+
+void lo_read_process_identity(int pid, char *name, size_t name_len, char *path, size_t path_len) {
+    if (name && name_len > 0) {
+        name[0] = 0;
+        proc_name(pid, name, (uint32_t)name_len);
+    }
+    if (path && path_len > 0) {
+        path[0] = 0;
+        proc_pidpath(pid, path, (uint32_t)path_len);
+    }
 }
 
 double lo_uptime(void) {

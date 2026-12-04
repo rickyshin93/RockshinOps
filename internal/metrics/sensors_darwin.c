@@ -3,6 +3,7 @@
 #include <IOKit/IOKitLib.h>
 #include <IOKit/hidsystem/IOHIDEventSystemClient.h>
 #include <IOKit/hidsystem/IOHIDServiceClient.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -69,6 +70,12 @@ int lo_smc_read(uint32_t key, uint32_t size, uint8_t *bytes) {
     return result;
 }
 
+void lo_smc_read_batch(lo_smc_batch_item *items, int count) {
+    for (int i = 0; i < count; i++) {
+        items[i].status = lo_smc_read(items[i].key, items[i].size, items[i].bytes);
+    }
+}
+
 // Private but exported IOKit HID event-system calls used for Apple vendor temperature services.
 typedef struct __IOHIDEvent *IOHIDEventRef;
 IOHIDEventSystemClientRef IOHIDEventSystemClientCreate(CFAllocatorRef allocator);
@@ -80,6 +87,8 @@ enum { HID_VENDOR_PAGE = 0xff00, HID_TEMPERATURE_USAGE = 5, HID_TEMPERATURE_EVEN
 static IOHIDEventSystemClientRef hid;
 static CFArrayRef services;
 static CFIndex service_count;
+static IOHIDServiceClientRef *die_services;
+static CFIndex die_service_count;
 
 static CFNumberRef number(int value) { return CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &value); }
 
@@ -97,6 +106,42 @@ static int hid_open(void) {
     services = IOHIDEventSystemClientCopyServices(hid);
     if (!services) return -1;
     service_count = CFArrayGetCount(services);
+    if (service_count > 0) {
+        die_services = calloc((size_t)service_count, sizeof(*die_services));
+        if (die_services) {
+            for (CFIndex i = 0; i < service_count; i++) {
+                IOHIDServiceClientRef service = (IOHIDServiceClientRef)CFArrayGetValueAtIndex(services, i);
+                CFTypeRef product = IOHIDServiceClientCopyProperty(service, CFSTR("Product"));
+                char name[64] = {0};
+                if (product && CFGetTypeID(product) == CFStringGetTypeID() &&
+                    CFStringGetCString(product, name, sizeof(name), kCFStringEncodingUTF8) &&
+                    strncmp(name, "PMU tdie", 8) == 0) {
+                    die_services[die_service_count++] = service;
+                }
+                if (product) CFRelease(product);
+            }
+        }
+    }
+    return 0;
+}
+
+int lo_hid_hottest_die(double *out) {
+    if (hid_open() != 0 || die_service_count == 0) return -1;
+    double max_val = 0;
+    int found = 0;
+    for (CFIndex i = 0; i < die_service_count; i++) {
+        IOHIDEventRef event = IOHIDServiceClientCopyEvent(die_services[i], HID_TEMPERATURE_EVENT, 0, 0);
+        if (!event) continue;
+        double celsius = IOHIDEventGetFloatValue(event, HID_TEMPERATURE_EVENT << 16);
+        CFRelease(event);
+        if (isnan(celsius) || isinf(celsius) || celsius < 10.0 || celsius > 125.0) continue;
+        if (!found || celsius > max_val) {
+            max_val = celsius;
+            found = 1;
+        }
+    }
+    if (!found) return -1;
+    *out = max_val;
     return 0;
 }
 

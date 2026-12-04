@@ -167,3 +167,33 @@ func TestCPUCounterWidthAndProcessIOAvailability(t *testing.T) {
 		t.Fatalf("I/O recovered: %+v", got)
 	}
 }
+
+func TestBackgroundModeSkipsProcessesAndAssertions(t *testing.T) {
+	m := NewMonitor(Options{Interval: 2 * time.Second, DiskInterval: 30 * time.Second, ProcessInterval: 5 * time.Second, PowerAssertionInterval: 10 * time.Second, HistorySeconds: 60})
+	raw := rawSample{cpu: []cpuTicks{{user: 100, system: 50, idle: 850}}, memory: Memory{Total: 1000, Used: 600}}
+	m.read = func() rawSample { return raw }
+	m.readVolume = func() (storage.Volume, error) { return storage.Volume{Total: 10000, Available: 5000}, nil }
+	var processCalls, assertionCalls, fullSensorsCalls, bgSensorsCalls int
+	m.readProcesses = func() ([]rawProcess, int, error) { processCalls++; return nil, 0, nil }
+	m.readAssertions = func() PowerAssertions { assertionCalls++; return PowerAssertions{Items: []PowerAssertion{}} }
+	m.readSensors = func() Sensors { fullSensorsCalls++; return Sensors{TemperatureSummary: TemperatureSummary{CPU: ptr(55)}} }
+	m.readSensorsBackground = func() Sensors { bgSensorsCalls++; return Sensors{TemperatureSummary: TemperatureSummary{CPU: ptr(54)}} }
+
+	now := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	m.SetActive(false)
+	m.refreshAt(now, false)
+	raw.cpu = []cpuTicks{{user: 120, system: 60, idle: 920}}
+	s := m.refreshAt(now.Add(12*time.Second), false)
+	if processCalls != 0 || assertionCalls != 0 || fullSensorsCalls != 0 || bgSensorsCalls != 2 {
+		t.Fatalf("background mode ran UI-only collectors: proc=%d assert=%d full=%d bg=%d", processCalls, assertionCalls, fullSensorsCalls, bgSensorsCalls)
+	}
+	if len(m.History()) != 2 || s.Sensors.TemperatureSummary.CPU == nil || *s.Sensors.TemperatureSummary.CPU != 54 {
+		t.Fatalf("background mode lost trend history or temperature summary: %+v", m.History())
+	}
+
+	m.SetActive(true)
+	m.refreshAt(now.Add(14*time.Second), false)
+	if processCalls != 1 || assertionCalls != 1 || fullSensorsCalls != 1 {
+		t.Fatalf("active mode did not resume collectors: proc=%d assert=%d full=%d", processCalls, assertionCalls, fullSensorsCalls)
+	}
+}

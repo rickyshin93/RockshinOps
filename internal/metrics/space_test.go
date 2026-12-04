@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -166,5 +167,30 @@ func TestSpaceScanStopsWhenCancelled(t *testing.T) {
 	cancel()
 	if _, err := ScanSpaceTree(ctx, root, nil, &SpaceProgress{}); err == nil {
 		t.Fatal("cancelled scan returned a tree")
+	}
+}
+
+func BenchmarkScanSpaceTree(b *testing.B) {
+	root := b.TempDir()
+	payload := make([]byte, 128)
+	for i := range 100 {
+		dir := filepath.Join(root, fmt.Sprintf("folder-%03d", i))
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			b.Fatal(err)
+		}
+		for j := range 50 {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("file-%03d.dat", j)), payload, 0o600); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		var progress SpaceProgress
+		tree, err := ScanSpaceTree(context.Background(), root, nil, &progress)
+		if err != nil || tree.Files() != 5000 {
+			b.Fatalf("scan: %v files=%d", err, tree.Files())
+		}
 	}
 }

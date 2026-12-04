@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"strconv"
-	"strings"
 	"time"
 
 	"rockshinops/internal/localization"
@@ -62,7 +60,7 @@ func (c Connections) BindListeners(before ProcessList) {
 }
 
 func parseConnections(data []byte) ([]Connection, error) {
-	items := []Connection{}
+	items := make([]Connection, 0, len(data)/64)
 	var process, file Connection
 	hasFile := false
 	flush := func() {
@@ -72,39 +70,138 @@ func parseConnections(data []byte) ([]Connection, error) {
 		hasFile = false
 	}
 	for field := range bytes.SplitSeq(data, []byte{0}) {
-		field = bytes.TrimLeft(field, "\n")
+		for len(field) > 0 && field[0] == '\n' {
+			field = field[1:]
+		}
 		if len(field) < 1 {
 			continue
 		}
-		value := string(field[1:])
+		raw := field[1:]
 		switch field[0] {
 		case 'p':
 			flush()
-			pid, err := strconv.Atoi(value)
-			if err != nil {
-				return nil, fmt.Errorf(localization.T("lsof 返回了无效 PID：%q"), value)
+			pid, ok := parseASCIIInt(raw)
+			if !ok {
+				return nil, fmt.Errorf(localization.T("lsof 返回了无效 PID：%q"), string(raw))
 			}
 			process = Connection{PID: pid}
 		case 'c':
-			process.Process = value
+			process.Process = string(raw)
 		case 'u':
-			process.UserID = value
+			process.UserID = internCommonUserID(raw)
 		case 'f':
 			flush()
 			file = process
 			hasFile = true
 		case 't':
-			file.Family = value
+			file.Family = internFamily(raw)
 		case 'P':
-			file.Protocol = value
+			file.Protocol = internProtocol(raw)
 		case 'n':
-			file.Local, file.Remote, _ = strings.Cut(value, "->")
+			if sep := bytes.Index(raw, arrowBytes); sep >= 0 {
+				file.Local = string(raw[:sep])
+				file.Remote = string(raw[sep+2:])
+			} else {
+				file.Local = string(raw)
+				file.Remote = ""
+			}
 		case 'T':
-			if state, found := strings.CutPrefix(value, "ST="); found {
-				file.State = state
+			if len(raw) > 3 && raw[0] == 'S' && raw[1] == 'T' && raw[2] == '=' {
+				file.State = internState(raw[3:])
 			}
 		}
 	}
 	flush()
 	return items, nil
+}
+
+var arrowBytes = []byte("->")
+
+func parseASCIIInt(b []byte) (int, bool) {
+	if len(b) == 0 {
+		return 0, false
+	}
+	neg := false
+	if b[0] == '-' {
+		neg = true
+		b = b[1:]
+		if len(b) == 0 {
+			return 0, false
+		}
+	}
+	n := 0
+	for _, c := range b {
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	if neg {
+		n = -n
+	}
+	return n, true
+}
+
+func internProtocol(b []byte) string {
+	switch string(b) {
+	case "TCP":
+		return "TCP"
+	case "UDP":
+		return "UDP"
+	default:
+		return string(b)
+	}
+}
+
+func internFamily(b []byte) string {
+	switch string(b) {
+	case "IPv4":
+		return "IPv4"
+	case "IPv6":
+		return "IPv6"
+	default:
+		return string(b)
+	}
+}
+
+func internState(b []byte) string {
+	switch string(b) {
+	case "ESTABLISHED":
+		return "ESTABLISHED"
+	case "LISTEN":
+		return "LISTEN"
+	case "CLOSE_WAIT":
+		return "CLOSE_WAIT"
+	case "TIME_WAIT":
+		return "TIME_WAIT"
+	case "SYN_SENT":
+		return "SYN_SENT"
+	case "SYN_RCVD":
+		return "SYN_RCVD"
+	case "FIN_WAIT_1":
+		return "FIN_WAIT_1"
+	case "FIN_WAIT_2":
+		return "FIN_WAIT_2"
+	case "CLOSED":
+		return "CLOSED"
+	case "CLOSING":
+		return "CLOSING"
+	case "LAST_ACK":
+		return "LAST_ACK"
+	default:
+		return string(b)
+	}
+}
+
+func internCommonUserID(b []byte) string {
+	switch string(b) {
+	case "0":
+		return "0"
+	case "501":
+		return "501"
+	case "502":
+		return "502"
+	default:
+		return string(b)
+	}
 }

@@ -85,3 +85,39 @@ func TestNativeReadErrorRemainsVisible(t *testing.T) {
 		t.Fatalf("invalid failure state: %+v", state)
 	}
 }
+func TestSetActivePausesBackgroundPolling(t *testing.T) {
+	m := NewMonitor(10 * time.Millisecond)
+	defer m.Stop()
+	var mu sync.Mutex
+	calls := 0
+	resumed := make(chan struct{})
+	m.call = func(request) (response, error) {
+		mu.Lock()
+		calls++
+		n := calls
+		mu.Unlock()
+		if n == 2 {
+			select {
+			case <-resumed:
+			default:
+				close(resumed)
+			}
+		}
+		return response{State: DeviceState{Supported: true}}, nil
+	}
+	m.SetActive(false)
+	m.Snapshot()
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	pausedCalls := calls
+	mu.Unlock()
+	if pausedCalls != 1 {
+		t.Fatalf("expected 1 initial call while inactive, got %d", pausedCalls)
+	}
+	m.SetActive(true)
+	select {
+	case <-resumed:
+	case <-time.After(time.Second):
+		t.Fatal("expected refresh after reactivating")
+	}
+}

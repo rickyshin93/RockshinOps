@@ -1,14 +1,13 @@
 import { locale, onLocaleChange } from "mygo-runtime";
 import { springValue } from "motion";
 import { System, events, type LauncherResult } from "./mygo";
-import en from "../internal/localization/en.json";
-import zh from "../internal/localization/zh.json";
+import { launcherCatalogs } from "./launcher-catalogs";
 import { resolveLanguage } from "./i18n-language";
 import { formatCalculation } from "./calculation-format";
 import { clipboardImageURL, clipboardWarningKey } from "./clipboard-ui";
 
-// The panel stays light: plain DOM and the shared catalogs, no React or i18next.
-const catalogs: Record<"en" | "zh", Record<string, string>> = { en, zh };
+// The panel stays light: plain DOM and the extracted shared catalog subset, no React or i18next.
+const catalogs = launcherCatalogs;
 let language: "en" | "zh" = "en";
 const t = (key: string) => catalogs[language][key] ?? key;
 const isMac = navigator.userAgent.includes("Mac");

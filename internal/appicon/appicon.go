@@ -20,14 +20,18 @@ var cache sync.Map
 func Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/computer" {
-			data, err := renderComputer()
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusNotFound)
-				return
+			png, ok := cache.Load("computer")
+			if !ok {
+				data, err := renderComputer()
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusNotFound)
+					return
+				}
+				png, _ = cache.LoadOrStore("computer", data)
 			}
 			w.Header().Set("Content-Type", "image/png")
 			w.Header().Set("Cache-Control", "max-age=86400")
-			w.Write(data)
+			w.Write(png.([]byte))
 			return
 		}
 		if r.URL.Path == "/type" {

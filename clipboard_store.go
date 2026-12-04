@@ -167,7 +167,9 @@ func clipboardRetention(files []clipboardFile, total int64, maxEntries int, maxB
 
 func (s clipboardStore) remove(files []clipboardFile) error {
 	for _, file := range files {
-		if err := os.Remove(filepath.Join(s.dir, file.name)); err != nil {
+		path := filepath.Join(s.dir, file.name)
+		evictClipboardCache(path)
+		if err := os.Remove(path); err != nil {
 			return err
 		}
 	}

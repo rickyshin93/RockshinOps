@@ -19,8 +19,8 @@ typedef struct {
 typedef struct {
     int pid, threads; uint32_t uid;
     uint64_t start, cpu_time, memory, read, write;
-    char name[256], path[4096];
-} lo_process;
+    char comm[32];
+} lo_process_stat;
 
 int lo_read_cpu(lo_cpu **out, int *count);
 lo_memory lo_read_memory(void);
@@ -28,7 +28,8 @@ lo_gpu lo_read_gpu(void);
 int lo_read_disk(lo_io **out, int *count);
 int lo_read_network(lo_io **out, int *count);
 lo_battery lo_read_battery(void);
-int lo_read_processes(lo_process **out, int *count, int *total);
+int lo_read_processes(lo_process_stat **out, int *count, int *total);
+void lo_read_process_identity(int pid, char *name, size_t name_len, char *path, size_t path_len);
 double lo_uptime(void);
 int lo_sysctl_string(const char *name, char *out, size_t size);
 uint64_t lo_sysctl_number(const char *name);

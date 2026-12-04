@@ -1,4 +1,4 @@
-import { t, i18n, resolveLanguage, type Language } from "./i18n";
+import { t, i18n, ensureLanguage, resolveLanguage, type Language } from "./i18n";
 import { appUninstallStatus, bindAppUninstall, syncAppSelection } from "./app-uninstall";
 import { calculatorInputTransitions } from "./calculator-navigation";
 import { isMyGo, locale, onLocaleChange } from "mygo-runtime";
@@ -49,8 +49,11 @@ const loadReactPages = singleFlight(async () => {
   catch (reason) { reactPageError = String(reason); }
   if (reactPage(state.page)) render();
 });
-void i18n.changeLanguage(isMyGo() ? locale() : resolveLanguage(navigator.languages));
-document.documentElement.lang = i18n.language;
+const initialLanguage = isMyGo() ? locale() : resolveLanguage(navigator.languages);
+if (initialLanguage.startsWith("zh")) {
+  void i18n.changeLanguage(initialLanguage);
+}
+document.documentElement.lang = initialLanguage;
 let updating = false;
 let queuedSnapshot: Snapshot | null = null;
 
@@ -193,22 +196,24 @@ function renderNow(filters = false) {
   if (focusKey && document.activeElement !== focused) for (const button of focusArea!.querySelectorAll<HTMLElement>("button, input")) {
     if ([button.dataset.focusKey, button.dataset.action, button.dataset.range, button.dataset.page, button.dataset.app, button.dataset.appFile, button.dataset.appSelectAll, button.dataset.process, button.dataset.selectProcess, button.dataset.metric, button.dataset.connectionSort, button.dataset.processSort, button.dataset.processScope, button.dataset.connectionMode, button.dataset.favoritePort, button.dataset.copyPort, button.dataset.portProcess, button.dataset.closePort, button.dataset.portScope, button.dataset.portQuery, button.dataset.clipboardId].includes(focusKey)) { button.focus({ preventScroll: true }); break; }
   }
+  renderSidebarMetrics();
+}
+function renderSidebarMetrics() {
   const s = state.snapshot;
-  if (s) {
-    el("nav-cpu").textContent = s.cpu.ready ? percent(s.cpu.usage) : "—";
-    el("nav-memory").textContent = !s.memory.error ? percent(s.memory.used / s.memory.total * 100) : "—";
-    el("nav-disk").textContent = s.disk.capacityError ? "—" : formatCapacity(s.disk.volume.available);
-    el("nav-gpu").textContent = s.gpu.available ? percent(s.gpu.usage) : "—";
-    el("nav-gpu").title = s.gpu.available ? t("GPU 使用率") : s.gpu.error || t("不可用");
-    const networkReady = s.network.ready && !s.network.error;
-    el("nav-network").textContent = networkReady ? `↓ ${formatRate(s.network.download)}` : "—";
-    el("nav-network").title = networkReady ? t("下载") : s.network.error || t("采样中");
-    el("nav-sensors").textContent = s.sensors.dieTemperature == null ? "—" : `${s.sensors.dieTemperature.toFixed(1)}°`;
-    el("nav-sensors").title = t("HID 芯片传感器最高读数，非 CPU 核心温度。");
-    const batteryAvailable = !s.battery.error && s.battery.present;
-    el("nav-energy").textContent = batteryAvailable ? percent(s.battery.percent) : "—";
-    el("nav-energy").title = batteryAvailable ? t("电池电量") : s.battery.error || t("未检测到内置电池");
-  }
+  if (!s) return;
+  el("nav-cpu").textContent = s.cpu.ready ? percent(s.cpu.usage) : "—";
+  el("nav-memory").textContent = !s.memory.error ? percent(s.memory.used / s.memory.total * 100) : "—";
+  el("nav-disk").textContent = s.disk.capacityError ? "—" : formatCapacity(s.disk.volume.available);
+  el("nav-gpu").textContent = s.gpu.available ? percent(s.gpu.usage) : "—";
+  el("nav-gpu").title = s.gpu.available ? t("GPU 使用率") : s.gpu.error || t("不可用");
+  const networkReady = s.network.ready && !s.network.error;
+  el("nav-network").textContent = networkReady ? `↓ ${formatRate(s.network.download)}` : "—";
+  el("nav-network").title = networkReady ? t("下载") : s.network.error || t("采样中");
+  el("nav-sensors").textContent = s.sensors.dieTemperature == null ? "—" : `${s.sensors.dieTemperature.toFixed(1)}°`;
+  el("nav-sensors").title = t("HID 芯片传感器最高读数，非 CPU 核心温度。");
+  const batteryAvailable = !s.battery.error && s.battery.present;
+  el("nav-energy").textContent = batteryAvailable ? percent(s.battery.percent) : "—";
+  el("nav-energy").title = batteryAvailable ? t("电池电量") : s.battery.error || t("未检测到内置电池");
 }
 function renderNavigation(selected: Page) {
   for (const button of el("navigation").querySelectorAll<HTMLButtonElement>("button")) {
@@ -273,12 +278,30 @@ async function receive(snapshot: Snapshot) {
   updating = true;
   queuedSnapshot = null;
   const epoch = navigationEpoch;
+  const hadSnapshot = !!state.snapshot;
+  const prevDisk = state.snapshot?.disk;
   try {
     await readHistory(snapshot, true);
     if (state.paused || stopped) return;
     if (document.hidden) { queuedSnapshot ||= snapshot; return; }
     if (errorKind === "data") error("");
-    if (epoch === navigationEpoch) render();
+    if (epoch === navigationEpoch) {
+      const cleanupDiskChanged = state.page === "cleanup" && (
+        !prevDisk
+        || prevDisk.capacityError !== snapshot.disk.capacityError
+        || prevDisk.volume.available !== snapshot.disk.volume.available
+        || prevDisk.volume.total !== snapshot.disk.volume.total
+      );
+      if (!hadSnapshot || metricPages.includes(state.page) || state.page === "about" || cleanupDiskChanged) {
+        render();
+      } else {
+        renderSidebarMetrics();
+        if (state.page === "apps" || state.page === "cleanup") {
+          const subtitle = `${!el("connection-error").hidden && errorKind === "data" ? t("更新中断 · 上次数据") : state.paused ? t("视图已暂停") : t("本机实时数据")} · ${timeLabel(snapshot.updatedAt)}`;
+          if (el("page-subtitle").textContent !== subtitle) el("page-subtitle").textContent = subtitle;
+        }
+      }
+    }
     if (["processes", "apps", "connections"].includes(state.page)) void refreshProcessView();
     if (state.page === "connections") void refreshConnectionView();
     if (state.page === "devices") void loadDevices();
@@ -816,22 +839,36 @@ document.querySelector(".sidebar")!.setAttribute("aria-label", t("RockshinOps �
 el("navigation").setAttribute("aria-label", t("监控页面"));
 el("machine-detail").textContent = t("正在连接本机…");
 render(true);
+function applyLocalizedChrome(language: string) {
+  document.documentElement.lang = language;
+  el("navigation").innerHTML = navigation(hasClipboardHistory);
+  renderSidebarTools();
+  renderNavigation(navigationTarget?.page ?? state.page);
+  if (!state.info) {
+    el("machine-name").textContent = t("本机");
+    el("machine-detail").textContent = t("正在连接本机…");
+  }
+  document.querySelector(".sidebar")!.setAttribute("aria-label", t("RockshinOps 导航"));
+  el("navigation").setAttribute("aria-label", t("监控页面"));
+}
+if (!initialLanguage.startsWith("zh")) {
+  void ensureLanguage(initialLanguage).then(() => {
+    applyLocalizedChrome(i18n.language);
+    render(true);
+  });
+}
 if (isMyGo()) {
   // A WebView reload starts on Overview even if the native window was in Calculator.
   void updateCalculatorInputSource(false);
   const offLocale = onLocaleChange(language => {
-    void i18n.changeLanguage(language);
-    document.documentElement.lang = language;
-    el("navigation").innerHTML = navigation(hasClipboardHistory);
-    renderSidebarTools();
-    renderNavigation(navigationTarget?.page ?? state.page);
-    el("machine-name").textContent = t("本机");
-    document.querySelector(".sidebar")!.setAttribute("aria-label", t("RockshinOps 导航"));
-    el("navigation").setAttribute("aria-label", t("监控页面"));
-    state.processes = null; state.connections = null;
-    inspectionPreloadScheduled = false;
-    state.processError = ""; state.connectionError = "";
-    error(""); render(true); void refresh(true);
+    void ensureLanguage(language).then(() => {
+      applyLocalizedChrome(language);
+      el("machine-name").textContent = t("本机");
+      state.processes = null; state.connections = null;
+      inspectionPreloadScheduled = false;
+      state.processError = ""; state.connectionError = "";
+      error(""); render(true); void refresh(true);
+    });
   });
   document.addEventListener("visibilitychange", () => {
     if (state.page === "clipboard") {

@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo"
 	"rockshinops/internal/localization"
 )
 
@@ -32,7 +31,7 @@ func TestAwakeCountdownShowsRemainingAndLocalEnd(t *testing.T) {
 	}
 }
 
-func TestKeepAwakeGroupsHourPresets(t *testing.T) {
+func TestKeepAwakeListsAllPresetsDirectly(t *testing.T) {
 	localization.SetLanguage("en")
 	cfg, err := parseConfig(configJSON)
 	if err != nil {
@@ -41,30 +40,41 @@ func TestKeepAwakeGroupsHourPresets(t *testing.T) {
 	awake := newKeepAwake(cfg.KeepAwakeMinutes, cfg.KeepAwakeExtendMinutes)
 	awake.localize()
 	var entries []string
-	var hours *mygo.MenuItem
 	for _, item := range awake.menu.Submenu {
 		if item.IsVisible() {
 			entries = append(entries, item.Label)
-			if item.Label == "唤醒小时菜单" {
-				hours = item
+			if len(item.Submenu) != 0 || item.Click == nil {
+				t.Errorf("%q is not a direct action", item.Label)
 			}
 		}
 	}
-	if want := []string{"30 min", "唤醒小时菜单", "无限期"}; !slices.Equal(entries, want) {
-		t.Fatalf("idle menu labels = %v, want %v", entries, want)
-	}
-
-	entries = nil
-	for _, item := range hours.Submenu {
-		if item.Type == mygo.MenuItemSeparator {
-			entries = append(entries, "|")
-		} else {
-			entries = append(entries, item.Label)
-		}
-	}
-	want := []string{"1 hour", "2 hours", "3 hours", "4 hours", "5 hours", "6 hours", "7 hours", "8 hours",
-		"9 hours", "|", "10 hours", "11 hours", "12 hours", "24 hours"}
+	want := []string{"30 min", "1 hour", "2 hours", "3 hours", "4 hours", "5 hours", "6 hours",
+		"7 hours", "8 hours", "9 hours", "10 hours", "11 hours", "12 hours", "24 hours", "无限期"}
 	if !slices.Equal(entries, want) {
-		t.Errorf("hour menu labels = %v, want %v", entries, want)
+		t.Errorf("idle menu labels = %v, want %v", entries, want)
+	}
+}
+
+func TestKeepAwakeTickerRunsOnlyForTimedSessions(t *testing.T) {
+	awake := newKeepAwake([]int{30}, 15)
+	awake.dispatch = func(fn func()) {}
+	awake.syncTicker()
+	if awake.stopTick != nil {
+		t.Fatal("idle keepAwake started a ticker")
+	}
+	awake.assertion = 1
+	awake.deadline = 0
+	awake.syncTicker()
+	if awake.stopTick != nil {
+		t.Fatal("indefinite keepAwake started a ticker")
+	}
+	awake.deadline = time.Minute
+	awake.syncTicker()
+	if awake.stopTick == nil {
+		t.Fatal("timed keepAwake did not start a ticker")
+	}
+	awake.clearSession()
+	if awake.stopTick != nil {
+		t.Fatal("clearSession did not stop the ticker")
 	}
 }

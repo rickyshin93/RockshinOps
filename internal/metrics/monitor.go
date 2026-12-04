@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"rockshinops/internal/storage"
@@ -36,18 +37,29 @@ type Monitor struct {
 	snapshot        Snapshot
 	history         []Trend
 
-	readSensors    func() Sensors
-	readThermal    func() Thermal
-	readAssertions func() PowerAssertions
-	assertionsAt   time.Time
+	readSensors           func() Sensors
+	readSensorsBackground func() Sensors
+	readThermal           func() Thermal
+	readAssertions        func() PowerAssertions
+	assertionsAt          time.Time
+	active                atomic.Bool
 }
 
 func NewMonitor(options Options) *Monitor {
-	return &Monitor{options: options, read: func() rawSample { return readNative(options.Interval) }, readProcesses: readProcesses, readVolume: storage.Read,
+	m := &Monitor{options: options, read: func() rawSample { return readNative(options.Interval) }, readProcesses: readProcesses, readVolume: storage.Read,
 		processPrevious: make(map[int]processCounters), history: []Trend{}, processes: ProcessList{Items: []Process{}},
-		snapshot:    Snapshot{CPU: CPU{Cores: []float64{}}, TopCPU: []Process{}, TopMemory: []AppUsage{}, PowerAssertions: PowerAssertions{Items: []PowerAssertion{}}},
-		readSensors: CollectSensors, readThermal: readThermal, readAssertions: readPowerAssertions}
+		snapshot:              Snapshot{CPU: CPU{Cores: []float64{}}, TopCPU: []Process{}, TopMemory: []AppUsage{}, PowerAssertions: PowerAssertions{Items: []PowerAssertion{}}},
+		readSensors:           CollectSensors,
+		readSensorsBackground: CollectSensorsSummary,
+		readThermal:           readThermal,
+		readAssertions:        readPowerAssertions}
+	m.active.Store(true)
+	return m
 }
+
+// SetActive controls whether UI-only collectors (processes, power assertions,
+// and full sensor details) run during regular sampling ticks.
+func (m *Monitor) SetActive(active bool) { m.active.Store(active) }
 
 func (m *Monitor) Current() Snapshot { m.mu.RLock(); defer m.mu.RUnlock(); return m.snapshot }
 func (m *Monitor) History() []Trend {
@@ -152,8 +164,9 @@ func (m *Monitor) refreshAt(now time.Time, force bool) Snapshot {
 			s.Network.Ready = s.Network.Ready || n.Ready
 		}
 	}
+	active := force || m.active.Load()
 	processes := m.processes
-	processChanged := force || m.processAt.IsZero() || now.Sub(m.processAt) >= m.options.ProcessInterval
+	processChanged := active && (force || m.processAt.IsZero() || now.Sub(m.processAt) >= m.options.ProcessInterval)
 	if processChanged {
 		processes = m.refreshProcesses(now)
 	}
@@ -177,10 +190,14 @@ func (m *Monitor) refreshAt(now time.Time, force bool) Snapshot {
 		s.TopMemory = GroupApps(processes.Items)
 		s.TopMemory = s.TopMemory[:min(6, len(s.TopMemory))]
 	}
-	s.Sensors = m.readSensors()
+	if !active && m.readSensorsBackground != nil {
+		s.Sensors = m.readSensorsBackground()
+	} else {
+		s.Sensors = m.readSensors()
+	}
 	s.Thermal = m.readThermal()
 	s.PowerAssertions = m.snapshot.PowerAssertions
-	if force || m.assertionsAt.IsZero() || now.Sub(m.assertionsAt) >= m.options.PowerAssertionInterval {
+	if active && (force || m.assertionsAt.IsZero() || now.Sub(m.assertionsAt) >= m.options.PowerAssertionInterval) {
 		s.PowerAssertions = m.readAssertions()
 		s.PowerAssertions.UpdatedAt = now.UTC()
 		m.assertionsAt = now

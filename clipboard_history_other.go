@@ -4,7 +4,8 @@ package main
 
 import "errors"
 
-func clipboardChangeCount() int64 { return 0 }
+func clipboardChangeCount() int64           { return 0 }
+func peekClipboardChange(int64) (bool, bool) { return false, false }
 func readClipboardChange(previous int64, _, _ int) clipboardChange {
 	return clipboardChange{count: previous}
 }

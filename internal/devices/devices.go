@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -88,13 +89,28 @@ type Monitor struct {
 	mu        sync.RWMutex
 	state     DeviceState
 	call      func(request) (response, error)
+	active    atomic.Bool
+	started   atomic.Bool
 }
 
 func NewMonitor(interval time.Duration) *Monitor {
-	return &Monitor{stop: make(chan struct{}), interval: interval, call: native}
+	m := &Monitor{stop: make(chan struct{}), interval: interval, call: native}
+	m.active.Store(true)
+	return m
 }
+
+// SetActive pauses periodic background device polling while the main window is
+// hidden and triggers a fresh sample when returning to the foreground.
+func (m *Monitor) SetActive(active bool) {
+	prev := m.active.Swap(active)
+	if active && !prev && m.started.Load() {
+		go m.Refresh()
+	}
+}
+
 func (m *Monitor) Start() {
 	m.once.Do(func() {
+		m.started.Store(true)
 		m.Refresh()
 		go func() {
 			ticker := time.NewTicker(m.interval)
@@ -102,7 +118,9 @@ func (m *Monitor) Start() {
 			for {
 				select {
 				case <-ticker.C:
-					m.Refresh()
+					if m.active.Load() {
+						m.Refresh()
+					}
 				case <-m.stop:
 					return
 				}

@@ -48,6 +48,9 @@ func TestHome(t *testing.T) {
 	runtime.GC()
 	runtime.ReadMemStats(&after)
 	t.Logf("entries %d, build %v, heap %.1f MB, included %v", ix.Len(), built.Round(time.Millisecond), float64(after.HeapAlloc-before.HeapAlloc)/1e6, ix.Roots()[1:])
+	t.Logf("breakdown: entries=%.1fMB names=%.1fMB dirSpans=%.1fMB(%d) extraDirs=%d spelledData=%.1fMB spelledKeys=%d",
+		float64(cap(ix.entries)*16)/1e6, float64(cap(ix.names))/1e6, float64(cap(ix.dirSpans)*12)/1e6,
+		len(ix.dirSpans), len(ix.extraChildren), float64(cap(ix.spelledData))/1e6, len(ix.spelledAt))
 
 	var took []time.Duration
 	for _, q := range []string{"复核成绩", "第一题", "status", "sta", "s", "a", "readme", "main.go", "作业 复核", "localops status", "xlsx", "zzzzqqq", "diyi", "fhcj", "fuhecj", "zuoye fhcj", "dy"} {

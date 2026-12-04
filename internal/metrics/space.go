@@ -122,59 +122,61 @@ func (w *spaceWalker) visit(node *spaceNode, path string) {
 		return
 	}
 	w.progress.Path.Store(&path)
-	dir, err := os.Open(path)
-	if err != nil {
-		node.partial = true
-		w.progress.Skipped.Add(1)
-		return
-	}
-	entries, err := dir.ReadDir(-1)
-	dir.Close()
-	if err != nil {
-		node.partial = true
-		w.progress.Skipped.Add(1)
-	}
-	var folders []*spaceNode
-	for _, entry := range entries {
-		if w.ctx.Err() != nil {
-			return
-		}
-		kind := entry.Type()
-		if kind&fs.ModeSymlink != 0 || !kind.IsDir() && !kind.IsRegular() {
-			continue
-		}
-		child := filepath.Join(path, entry.Name())
-		info, err := os.Lstat(child)
+	folders, handled := w.visitDir(node, path)
+	if !handled {
+		dir, err := os.Open(path)
 		if err != nil {
 			node.partial = true
 			w.progress.Skipped.Add(1)
-			continue
+			return
 		}
-		id, identified := FileIdentity(info)
-		if identified && w.restrictDevice && id.Device != w.device {
-			continue
+		entries, err := dir.ReadDir(-1)
+		dir.Close()
+		if err != nil {
+			node.partial = true
+			w.progress.Skipped.Add(1)
 		}
-		if info.IsDir() {
-			if w.skip[child] {
+		for _, entry := range entries {
+			if w.ctx.Err() != nil {
+				return
+			}
+			kind := entry.Type()
+			if kind&fs.ModeSymlink != 0 || !kind.IsDir() && !kind.IsRegular() {
 				continue
 			}
-			folder := &spaceNode{name: entry.Name(), parent: node, dir: true, id: id, keep: w.keep[child]}
-			node.children = append(node.children, folder)
-			folders = append(folders, folder)
-			continue
-		}
-		if !info.Mode().IsRegular() || identified && linkCount(info) > 1 && w.seen(id) {
-			continue
-		}
-		size := allocatedBytes(info)
-		w.progress.Files.Add(1)
-		w.progress.Bytes.Add(size)
-		node.files++
-		if size >= spaceDetailBytes {
-			node.children = append(node.children, &spaceNode{name: entry.Name(), parent: node, bytes: size, files: 1, id: id})
-		} else {
-			node.otherBytes += size
-			node.otherCount++
+			child := filepath.Join(path, entry.Name())
+			info, err := os.Lstat(child)
+			if err != nil {
+				node.partial = true
+				w.progress.Skipped.Add(1)
+				continue
+			}
+			id, identified := FileIdentity(info)
+			if identified && w.restrictDevice && id.Device != w.device {
+				continue
+			}
+			if info.IsDir() {
+				if w.skip[child] {
+					continue
+				}
+				folder := &spaceNode{name: entry.Name(), parent: node, dir: true, id: id, keep: w.keep[child]}
+				node.children = append(node.children, folder)
+				folders = append(folders, folder)
+				continue
+			}
+			if !info.Mode().IsRegular() || identified && linkCount(info) > 1 && w.seen(id) {
+				continue
+			}
+			size := allocatedBytes(info)
+			w.progress.Files.Add(1)
+			w.progress.Bytes.Add(size)
+			node.files++
+			if size >= spaceDetailBytes {
+				node.children = append(node.children, &spaceNode{name: entry.Name(), parent: node, bytes: size, files: 1, id: id})
+			} else {
+				node.otherBytes += size
+				node.otherCount++
+			}
 		}
 	}
 	for _, folder := range folders {

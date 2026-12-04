@@ -107,37 +107,107 @@ type Bootstrap struct {
 }
 
 type System struct {
-	devices         *devices.Monitor
-	startup         *startupSettings
-	preferences     Preferences
-	preferencesPath string
-	mu              sync.Mutex
-	refreshMu       sync.Mutex
-	monitor         *metrics.Monitor
-	config          Config
-	info            AppInfo
-	checkingUpdates atomic.Bool
-	publishTray     func(trayFrame)
-	traySequence    uint64
-	files           fileOperations
-	launcher        *launcher
-	clipboard       *clipboardHistory
-	calculatorMu    sync.Mutex
-	calculatorInput calculatorInput
-	openCalculator  func()
+	devices           *devices.Monitor
+	startup           *startupSettings
+	preferences       Preferences
+	preferencesPath   string
+	mu                sync.Mutex
+	refreshMu         sync.Mutex
+	monitor           *metrics.Monitor
+	config            Config
+	info              AppInfo
+	machineReady      chan struct{}
+	mainVisible       atomic.Bool
+	mainInitialized   atomic.Bool
+	pendingPage       string
+	pendingCalculator string
+	checkingUpdates   atomic.Bool
+	publishTray       func(trayFrame)
+	traySequence      uint64
+	files             fileOperations
+	launcher          *launcher
+	clipboard         *clipboardHistory
+	calculatorMu      sync.Mutex
+	calculatorInput   calculatorInput
+	openCalculator    func()
+}
+
+func (s *System) setMainVisible(visible bool) {
+	s.mainVisible.Store(visible)
+	if s.monitor != nil {
+		s.monitor.SetActive(visible)
+	}
+	if s.devices != nil {
+		s.devices.SetActive(visible)
+	}
+}
+
+func (s *System) queueOrBroadcastPage(page string) {
+	if s.mainInitialized.Load() {
+		s.broadcastPage(page)
+		return
+	}
+	s.mu.Lock()
+	s.pendingPage = page
+	s.mu.Unlock()
+}
+
+func (s *System) broadcastPage(page string) {
+	switch page {
+	case "settings":
+		if err := SettingsOpened.Broadcast(true); err != nil {
+			log.Printf("open settings: %v", err)
+		}
+	case "menubar":
+		if err := MenuBarSettingsOpened.Broadcast(true); err != nil {
+			log.Printf("open menu bar settings: %v", err)
+		}
+	}
+}
+
+func (s *System) sendCalculatorOpened(expression string) error {
+	if s.mainInitialized.Load() {
+		return CalculatorOpened.Broadcast(expression)
+	}
+	s.mu.Lock()
+	s.pendingCalculator = expression
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *System) flushPendingOpen() {
+	s.mu.Lock()
+	page, calc := s.pendingPage, s.pendingCalculator
+	s.pendingPage, s.pendingCalculator = "", ""
+	s.mu.Unlock()
+	if page != "" {
+		s.broadcastPage(page)
+	}
+	if calc != "" {
+		if err := CalculatorOpened.Broadcast(calc); err != nil {
+			log.Printf("open calculator: %v", err)
+		}
+	}
 }
 
 func (s *System) Initialize() Bootstrap {
+	if s.machineReady != nil {
+		<-s.machineReady
+	}
 	snapshot := s.monitor.Current()
 	if snapshot.UpdatedAt.IsZero() {
 		snapshot = s.refresh(true)
 	}
+	s.mu.Lock()
 	info := s.info
+	s.mu.Unlock()
 	info.GoVersion = runtime.Version()
 	info.Displays = []DisplayInfo{}
 	for _, display := range mygo.Screen.Displays() {
 		info.Displays = append(info.Displays, DisplayInfo{Name: display.Label, Width: display.Bounds.Width, Height: display.Bounds.Height, Scale: display.ScaleFactor, Primary: display.Primary})
 	}
+	s.mainInitialized.Store(true)
+	go s.flushPendingOpen()
 	return Bootstrap{Info: info, Snapshot: snapshot, History: s.monitor.History()}
 }
 func (s *System) Refresh() metrics.Snapshot { return s.refresh(true) }
@@ -170,8 +240,10 @@ func (s *System) refresh(force bool) metrics.Snapshot {
 	s.mu.Lock()
 	frame, publish := s.trayFrameLocked(snapshot)
 	s.mu.Unlock()
-	if err := MetricsChanged.Broadcast(snapshot); err != nil {
-		log.Printf("publish metrics: %v", err)
+	if s.mainVisible.Load() {
+		if err := MetricsChanged.Broadcast(snapshot); err != nil {
+			log.Printf("publish metrics: %v", err)
+		}
 	}
 	s.refreshMu.Unlock()
 	if publish != nil {
@@ -210,15 +282,23 @@ func main() {
 		}
 		targets[i] = target
 	}
-	service := &System{devices: devices.NewMonitor(time.Duration(cfg.DeviceRefreshSeconds) * time.Second), config: cfg, preferences: preferences, preferencesPath: preferencesPath, monitor: metrics.NewMonitor(metrics.Options{
+	machineReady := make(chan struct{})
+	service := &System{devices: devices.NewMonitor(time.Duration(cfg.DeviceRefreshSeconds) * time.Second), config: cfg, preferences: preferences, preferencesPath: preferencesPath, machineReady: machineReady, monitor: metrics.NewMonitor(metrics.Options{
 		Interval:               time.Duration(cfg.MetricsIntervalSeconds) * time.Second,
 		DiskInterval:           time.Duration(cfg.SampleIntervalSeconds) * time.Second,
 		ProcessInterval:        time.Duration(cfg.ProcessIntervalSeconds) * time.Second,
 		HistorySeconds:         cfg.HistorySeconds,
 		PowerAssertionInterval: time.Duration(cfg.PowerAssertionIntervalSeconds) * time.Second,
-	}), info: AppInfo{Machine: metrics.ReadMachine(time.Duration(cfg.MachineInfoTimeoutSeconds) * time.Second), Version: mygo.App.Version(), LocalUpdates: usesLocalUpdates(), RefreshSeconds: cfg.MetricsIntervalSeconds,
+	}), info: AppInfo{Version: mygo.App.Version(), LocalUpdates: usesLocalUpdates(), RefreshSeconds: cfg.MetricsIntervalSeconds,
 		DiskRefreshSeconds: cfg.SampleIntervalSeconds, ProcessRefreshSeconds: cfg.ProcessIntervalSeconds,
 		HistorySeconds: cfg.HistorySeconds, ScanTargets: targets, PowerAssertionRefreshSeconds: cfg.PowerAssertionIntervalSeconds}}
+	go func() {
+		machine := metrics.ReadMachine(time.Duration(cfg.MachineInfoTimeoutSeconds) * time.Second)
+		service.mu.Lock()
+		service.info.Machine = machine
+		service.mu.Unlock()
+		close(machineReady)
+	}()
 	configureUpdateProxy(service, systemUpdateProxy)
 	service.startup = newStartupSettings(configDir)
 	service.launcher, err = newLauncher(filepath.Join(configDir, "launcher.json"),
@@ -240,6 +320,7 @@ func main() {
 	}
 
 	mygo.App.SetLanguages("en", "zh")
+	mygo.App.OnWindowAllClosed(func() {})
 	if !service.info.LocalUpdates {
 		mygo.Use(updater.New(updater.Options{Interval: time.Duration(cfg.UpdateIntervalSeconds) * time.Second}))
 	}
@@ -250,15 +331,6 @@ func main() {
 		if service.clipboard != nil {
 			service.clipboard.setRecording(true)
 		}
-		win := mygo.NewWindow(mygo.WindowOptions{
-			Title: "RockshinOps", URL: "/", Width: 1250, Height: 820,
-			MinWidth: 900, MinHeight: 600, StateKey: "main", Hidden: true,
-			TitleBarStyle:        mygo.TitleBarHiddenInset,
-			TrafficLightPosition: &mygo.Point{X: 18, Y: 20},
-			Transparent:          true,
-			Vibrancy:             mygo.VibrancySidebar,
-		})
-		windowchrome.InstallTopDrag(win.NativeHandle())
 		service.calculatorInput.selectKeyboard = inputsource.UseSystemKeyboard
 		setCalculatorFocus := func(focused bool) {
 			service.calculatorInput.focused = focused
@@ -266,16 +338,93 @@ func main() {
 				log.Printf("calculator input source: %v", err)
 			}
 		}
-		win.OnFocus(func() { setCalculatorFocus(true) })
-		win.OnBlur(func() { setCalculatorFocus(false) })
-		win.OnHide(func() { setCalculatorFocus(false) })
+		quitting := false
+		hideDockOnClose := preferences.HideDockOnClose
+		var mainWin *mygo.Window
+		var reclaimTimer *time.Timer
+		const mainIdleReclaim = 5 * time.Minute
+		cancelReclaim := func() {
+			if reclaimTimer != nil {
+				reclaimTimer.Stop()
+				reclaimTimer = nil
+			}
+		}
+		scheduleReclaim := func() {
+			cancelReclaim()
+			if quitting {
+				return
+			}
+			reclaimTimer = time.AfterFunc(mainIdleReclaim, func() {
+				mygo.RunOnMain(func() {
+					reclaimTimer = nil
+					if quitting || mainWin == nil || mainWin.IsVisible() {
+						return
+					}
+					w := mainWin
+					mainWin = nil
+					service.mainInitialized.Store(false)
+					service.setMainVisible(false)
+					w.Destroy()
+				})
+			})
+		}
+		ensureMainWindow := func() *mygo.Window {
+			if mainWin != nil {
+				return mainWin
+			}
+			win := mygo.NewWindow(mygo.WindowOptions{
+				Title: "RockshinOps", URL: "/", Width: 1250, Height: 820,
+				MinWidth: 900, MinHeight: 600, StateKey: "main", Hidden: true,
+				TitleBarStyle:        mygo.TitleBarHiddenInset,
+				TrafficLightPosition: &mygo.Point{X: 18, Y: 20},
+				Transparent:          true,
+				Vibrancy:             mygo.VibrancySidebar,
+			})
+			windowchrome.InstallTopDrag(win.NativeHandle())
+			win.OnShow(func() {
+				cancelReclaim()
+				service.setMainVisible(true)
+			})
+			win.OnFocus(func() {
+				setCalculatorFocus(true)
+				cancelReclaim()
+				service.setMainVisible(true)
+			})
+			win.OnBlur(func() { setCalculatorFocus(false) })
+			win.OnHide(func() {
+				setCalculatorFocus(false)
+				service.setMainVisible(false)
+				scheduleReclaim()
+			})
+			win.OnClose(func(e *mygo.CloseEvent) {
+				if !quitting {
+					e.PreventDefault()
+					win.Hide()
+					service.setMainVisible(false)
+					if hideDockOnClose {
+						mygo.App.Dock.Hide()
+					}
+					scheduleReclaim()
+				}
+			})
+			mainWin = win
+			return win
+		}
 		if !mygo.App.WasOpenedAtLogin() {
+			win := ensureMainWindow()
+			service.setMainVisible(true)
 			win.Show()
-		} else if preferences.HideDockOnClose {
-			mygo.App.Dock.Hide()
+		} else {
+			service.setMainVisible(false)
+			if preferences.HideDockOnClose {
+				mygo.App.Dock.Hide()
+			}
 		}
 		openWindow := func() {
+			cancelReclaim()
 			mygo.App.Dock.Show()
+			win := ensureMainWindow()
+			service.setMainVisible(true)
 			win.Show()
 			win.Focus()
 			go service.refresh(true)
@@ -283,9 +432,7 @@ func main() {
 		service.openCalculator = openWindow
 		openSettings := func(*mygo.MenuItem, *mygo.Window) {
 			openWindow()
-			if err := SettingsOpened.Broadcast(true); err != nil {
-				log.Printf("open settings: %v", err)
-			}
+			service.queueOrBroadcastPage("settings")
 		}
 		updateItem := func() *mygo.MenuItem {
 			return &mygo.MenuItem{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { service.CheckForUpdates() }}
@@ -299,9 +446,7 @@ func main() {
 					openSettings(nil, nil)
 				case "menuBarSettings":
 					openWindow()
-					if err := MenuBarSettingsOpened.Broadcast(true); err != nil {
-						log.Printf("open menu bar settings: %v", err)
-					}
+					service.queueOrBroadcastPage("menubar")
 				case "quit":
 					mygo.App.Quit()
 				}
@@ -325,6 +470,7 @@ func main() {
 		var awake *keepAwake
 		if runtime.GOOS == "darwin" {
 			awake = newKeepAwake(cfg.KeepAwakeMinutes, cfg.KeepAwakeExtendMinutes)
+			awake.dispatch = mygo.RunOnMain
 			trayItems = append(trayItems, awake.menu, &mygo.MenuItem{Label: "剪贴板历史", Click: func(*mygo.MenuItem, *mygo.Window) {
 				service.launcher.show(true)
 			}}, mygo.Separator())
@@ -349,7 +495,7 @@ func main() {
 		}
 		lastTitle := "—"
 		var lastImage []byte
-		hideDockOnClose := preferences.HideDockOnClose
+		var lastCapacityLabel, lastActivityLabel, lastUpdatedLabel, lastToolTip string
 		language := preferences.Language
 		publish := newTrayPublisher(mygo.RunOnMain, func(frame trayFrame) {
 			if language != frame.preferences.Language {
@@ -360,14 +506,16 @@ func main() {
 			s := frame.snapshot
 			selectedTitle := menuBarTitle(frame.preferences, s)
 			selectedItems := frame.preferences.MenuBarItems
-			title := "—"
+			var capacityLabel string
 			if s.Disk.CapacityError == "" {
-				title = storage.FormatCapacity(s.Disk.Volume.Available)
-				capacityItem.SetLabel(localization.T("剩余 ") + title + localization.T(" / 共 ") + storage.FormatCapacity(s.Disk.Volume.Total))
-				tray.SetToolTip(localization.T("RockshinOps · 剩余可写空间 ") + title)
+				title := storage.FormatCapacity(s.Disk.Volume.Available)
+				capacityLabel = localization.T("剩余 ") + title + localization.T(" / 共 ") + storage.FormatCapacity(s.Disk.Volume.Total)
 			} else {
-				capacityItem.SetLabel(localization.T("容量读取失败"))
-				tray.SetToolTip("RockshinOps · " + s.Disk.CapacityError)
+				capacityLabel = localization.T("容量读取失败")
+			}
+			if capacityLabel != lastCapacityLabel {
+				capacityItem.SetLabel(capacityLabel)
+				lastCapacityLabel = capacityLabel
 			}
 			// macOS shows icons with values as one template image; elsewhere, or if drawing fails, the labeled text title.
 			image := menuBarImage(selectedItems, s)
@@ -376,7 +524,9 @@ func main() {
 					log.Printf("set menu bar image: %v", err)
 					image = nil
 				} else {
-					tray.SetTitle("")
+					if lastTitle != "" {
+						tray.SetTitle("")
+					}
 					lastImage, lastTitle = image, ""
 				}
 			}
@@ -389,18 +539,29 @@ func main() {
 				tray.SetTitle(selectedTitle)
 				lastImage, lastTitle = nil, selectedTitle
 			}
-			tray.SetToolTip("RockshinOps" + func() string {
-				if selectedTitle == "" {
-					return localization.T(" · 本机监控")
-				}
-				return " · " + selectedTitle
-			}())
-			if s.CPU.Ready && s.Memory.Error == "" {
-				activityItem.SetLabel(fmt.Sprintf(localization.T("CPU %.0f%% · 内存 %s"), s.CPU.Usage, storage.FormatCapacity(s.Memory.Used)))
-			} else {
-				activityItem.SetLabel(localization.T("CPU / 内存采样中或不可用"))
+			toolTip := "RockshinOps" + localization.T(" · 本机监控")
+			if selectedTitle != "" {
+				toolTip = "RockshinOps · " + selectedTitle
 			}
-			updatedItem.SetLabel(localization.T("更新于 ") + s.UpdatedAt.Local().Format("15:04:05"))
+			if toolTip != lastToolTip {
+				tray.SetToolTip(toolTip)
+				lastToolTip = toolTip
+			}
+			var activityLabel string
+			if s.CPU.Ready && s.Memory.Error == "" {
+				activityLabel = fmt.Sprintf(localization.T("CPU %.0f%% · 内存 %s"), s.CPU.Usage, storage.FormatCapacity(s.Memory.Used))
+			} else {
+				activityLabel = localization.T("CPU / 内存采样中或不可用")
+			}
+			if activityLabel != lastActivityLabel {
+				activityItem.SetLabel(activityLabel)
+				lastActivityLabel = activityLabel
+			}
+			updatedLabel := localization.T("更新于 ") + s.UpdatedAt.Local().Format("15:04:05")
+			if updatedLabel != lastUpdatedLabel {
+				updatedItem.SetLabel(updatedLabel)
+				lastUpdatedLabel = updatedLabel
+			}
 		})
 		service.mu.Lock()
 		service.publishTray = publish
@@ -413,9 +574,9 @@ func main() {
 			go service.refresh(true)
 		})
 		ctx, cancel := context.WithCancel(context.Background())
-		quitting := false
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
 			quitting = true
+			cancelReclaim()
 			service.calculatorInput.page = false
 			setCalculatorFocus(false)
 			service.devices.Stop()
@@ -423,21 +584,13 @@ func main() {
 				service.clipboard.setRecording(false)
 			}
 			if awake != nil {
+				awake.stopTicker()
 				if err := awake.stop(); err != nil {
 					log.Printf("stop keeping awake on quit: %v", err)
 				}
 			}
 			cancel()
 			_, _ = menubar.Native("stop", nil)
-		})
-		win.OnClose(func(e *mygo.CloseEvent) {
-			if !quitting {
-				e.PreventDefault()
-				win.Hide()
-				if hideDockOnClose {
-					mygo.App.Dock.Hide()
-				}
-			}
 		})
 		mygo.App.OnActivate(func(visible bool) {
 			if !visible {
@@ -450,22 +603,8 @@ func main() {
 			}
 			go service.refresh(true)
 		})
-		if awake != nil {
-			go func() {
-				ticker := time.NewTicker(time.Second)
-				defer ticker.Stop()
-				for {
-					select {
-					case <-ctx.Done():
-						return
-					case <-ticker.C:
-						mygo.RunOnMain(awake.refresh)
-					}
-				}
-			}()
-		}
 		go func() {
-			service.refresh(true)
+			service.refresh(!mygo.App.WasOpenedAtLogin())
 			ticker := time.NewTicker(time.Duration(cfg.MetricsIntervalSeconds) * time.Second)
 			defer ticker.Stop()
 			for {

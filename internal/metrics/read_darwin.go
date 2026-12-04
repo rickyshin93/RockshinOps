@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -110,26 +111,67 @@ func readNative(timeout time.Duration) rawSample {
 	return raw
 }
 
+type procMetaKey struct {
+	pid   int
+	start uint64
+	comm  [32]byte
+}
+
+type procMeta struct {
+	name string
+	path string
+	app  string
+}
+
+var (
+	procMetaMu    sync.Mutex
+	procMetaCache = map[procMetaKey]procMeta{}
+	procMetaSpare = map[procMetaKey]procMeta{}
+	ownUID        = uint32(os.Getuid())
+)
+
 func readProcesses() ([]rawProcess, int, error) {
-	var items *C.lo_process
+	var items *C.lo_process_stat
 	var count, total C.int
 	if code := C.lo_read_processes(&items, &count, &total); code != 0 {
 		return nil, 0, fmt.Errorf(localization.T("进程采集失败（%d）"), code)
 	}
 	defer C.lo_free(unsafe.Pointer(items))
-	result := make([]rawProcess, 0, int(count))
 	native := unsafe.Slice(items, int(count))
+	result := make([]rawProcess, 0, len(native))
+	var nameBuf [256]C.char
+	var pathBuf [4096]C.char
+
+	procMetaMu.Lock()
+	prevCache := procMetaCache
+	nextCache := procMetaSpare
+	clear(nextCache)
+
 	for i := range native {
 		p := &native[i]
-		path := C.GoString(&p.path[0])
-		app := ""
-		if index := strings.Index(path, ".app/"); index >= 0 {
-			app = path[:index+4]
+		key := procMetaKey{pid: int(p.pid), start: uint64(p.start), comm: *(*[32]byte)(unsafe.Pointer(&p.comm[0]))}
+		meta, ok := prevCache[key]
+		if !ok {
+			C.lo_read_process_identity(p.pid, &nameBuf[0], C.size_t(len(nameBuf)), &pathBuf[0], C.size_t(len(pathBuf)))
+			name := C.GoString(&nameBuf[0])
+			if name == "" {
+				name = C.GoString(&p.comm[0])
+			}
+			path := C.GoString(&pathBuf[0])
+			app := ""
+			if index := strings.Index(path, ".app/"); index >= 0 {
+				app = path[:index+4]
+			}
+			meta = procMeta{name: name, path: path, app: app}
 		}
-		result = append(result, rawProcess{Process: Process{PID: int(p.pid), Name: C.GoString(&p.name[0]), Path: path, App: app,
-			Memory: uint64(p.memory), ReadBytes: uint64(p.read), WriteBytes: uint64(p.write), Threads: int(p.threads), UserID: uint32(p.uid), Own: uint32(p.uid) == uint32(os.Getuid())},
+		nextCache[key] = meta
+		result = append(result, rawProcess{Process: Process{PID: int(p.pid), Name: meta.name, Path: meta.path, App: meta.app,
+			Memory: uint64(p.memory), ReadBytes: uint64(p.read), WriteBytes: uint64(p.write), Threads: int(p.threads), UserID: uint32(p.uid), Own: uint32(p.uid) == ownUID},
 			start: uint64(p.start), cpuTime: uint64(p.cpu_time)})
 	}
+
+	procMetaCache, procMetaSpare = nextCache, prevCache
+	procMetaMu.Unlock()
 	return result, int(total), nil
 }
 

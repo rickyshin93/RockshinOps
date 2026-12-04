@@ -252,3 +252,57 @@ func TestClipboardHistoryLimitsAndClearSuppressPendingCaptures(t *testing.T) {
 		t.Fatalf("second clear allowed an old capture: %t %v", saved, err)
 	}
 }
+
+func TestClipboardCachesPreviewAndEvictsOnClear(t *testing.T) {
+	store := clipboardStore{dir: t.TempDir(), config: clipboardHistoryConfig{MaxEntries: 10, MaxHistoryBytes: 1 << 20}}
+	content := clipboardContent{format: "png", data: []byte("fake-png-bytes")}
+	clipboardTestRecord(t, store, content, time.Now())
+	id := clipboardTestSearch(t, store, "", 1).Items[0].ID
+	path, _, err := store.entryPath(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renders := 0
+	render := func(string, int) ([]byte, error) {
+		renders++
+		return []byte("thumb"), nil
+	}
+	first, err := loadClipboardPreview(path, 112, render)
+	if err != nil || string(first) != "thumb" || renders != 1 {
+		t.Fatalf("first render: %q %v renders=%d", first, err, renders)
+	}
+	second, err := loadClipboardPreview(path, 112, render)
+	if err != nil || string(second) != "thumb" || renders != 1 {
+		t.Fatalf("cached render missed: %q %v renders=%d", second, err, renders)
+	}
+	if err := store.clear(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadClipboardPreview(path, 112, render); err != nil || renders != 2 {
+		t.Fatalf("clear did not evict cached preview: err=%v renders=%d", err, renders)
+	}
+	evictClipboardCache(path)
+}
+
+func BenchmarkClipboardTextSearch(b *testing.B) {
+	store := clipboardStore{dir: b.TempDir(), config: clipboardHistoryConfig{MaxEntries: 100, MaxHistoryBytes: 16 << 20}}
+	base := time.Now().Add(-time.Hour)
+	for i := range 100 {
+		payload := fmt.Sprintf("clipboard entry %03d %s", i, strings.Repeat("payload ", 200))
+		if _, err := store.record(clipboardContent{format: "txt", data: []byte(payload)}, base.Add(time.Duration(i)*time.Second), ""); err != nil {
+			b.Fatal(err)
+		}
+	}
+	var warm LauncherSearch
+	if err := store.search("entry 050", 9, false, &warm); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		var result LauncherSearch
+		if err := store.search("entry 050", 9, false, &result); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

@@ -196,3 +196,65 @@ Two directory-reading alternatives were not adopted. Reading FileInfo directly l
 Evidence is in ignored `work/index-list/final-{before,compact}-{1,2,3}.log`; the existing real-home probe is instrumented through `probe-before-overlay.json` to report cumulative allocations. Full Go/frontend tests and index race tests passed (`go-tests.log`, `web-tests.log`, `race.log`), including timestamp precision, ranking, Unicode/pinyin and filesystem refresh regressions.
 
 Type checking, frontend build and macOS arm64 packaging passed (`work/index-list/package-build.log`). The native Launcher probe passed initial input focus, Safari search, the real 第一题复核成绩.xlsx result from 580,151 entries, and panel close/reopen reuse (`native.log`). Installed-app replacement, packaged tray text/main-window lifecycle and Windows/Linux desktop acceptance remain open. No commit, push or release occurred.
+
+
+## Idle wakeups, startup, FileIndex heap, and frontend bundle pass — 2026-12-04
+
+Sampling intervals, 1-hour trend history retention, metric definitions, and file-search scope/ranking are unchanged.
+
+- **Background sampling & IPC**: `Monitor.SetActive(false)` skips process enumeration, power-assertion reads, and detailed HID/electrical/fan sensor reads while the main window is hidden or not yet created, keeping all 1-hour `Trend` history metrics (including SMC temperature summaries) and tray readings current. `MetricsChanged.Broadcast` is skipped when the main window is hidden, and tray label/tooltip updates deduplicate unchanged strings and remove the redundant tooltip write.
+- **Sensors (macOS)**: Missing AppleSMC keys are negative-cached; present keys are read in a single `lo_smc_read_batch` CGO call; `hid_open` pre-filters `PMU tdie*` services once so `lo_hid_hottest_die` avoids copying `Product` properties and polling unrelated HID services; `CollectSensorsSummary` reads only `cpu`/`gpu`/`ssd`/`battery` temperature channels for background trend history.
+- **Idle wakeups**: Keep Awake runs its 1-second countdown ticker only while a timed session is active (0 goroutines/timers when idle or indefinite). Clipboard recording peeks `NSPasteboard.changeCount` and `accessBehavior` before reading `.cleared` from disk, eliminating idle 350 ms file reads.
+- **Cold startup & main WebView lifecycle**: `metrics.ReadMachine` (including `system_profiler`, ~244 ms on this Mac) runs asynchronously at startup and synchronizes in `System.Initialize`. Login-item launches defer creating the main `WKWebView` until first open, and a hidden main window is destroyed after 5 minutes idle and recreated on demand while keeping pending Settings / Menu Bar / Calculator opens intact.
+- **Pointer-free FileIndex storage**: Replaced `children map[int32][]int32` and `spelled map[int32][]syllable` with pointer-free `firstChild map[int32]int32`, `nextSibling []int32`, and an encoded `spelledData []byte` + `spelledAt map[int32]spelledSpan` arena, trimming excess slice capacity after `Build`.
+- **Frontend rendering & localization bundles**: 2-second metric snapshots update only the sidebar metrics on non-metric pages instead of triggering React re-renders (`Calculator`, `Settings`, `Launcher`, `Cleanup`, `MenuBar`). Vite strips identity entries (`key === value`) from `zh.json` (74 KB → 836 B) and extracts only the ~25 strings used by `launcher.ts` / `clipboard-ui.ts` from the shared catalogs.
+- **Clipboard caches**: Added bounded in-memory caches for SHA-256 text previews/lowercased search text and rendered image thumbnails/previews, evicted immediately on retention removal or Clear History while keeping `Cache-Control: no-store`.
+
+Local Apple M4 Pro measurements:
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| `BenchmarkCollectSensors` (active full) | 99.02 ms / 21,544 B / 281 allocs | 35.92 ms / 19,552 B / 98 allocs |
+| `BenchmarkCollectSensorsSummary` (hidden background) | 99.02 ms / 21,544 B / 281 allocs | 2.61 ms / 4,723 B / 16 allocs |
+| `TestHome` real home (~1,431,832 entries) retained Go heap | 72.2 MB | 48.8 MB |
+| `TestHome` real home full build (one run each) | 8.788 s | 8.039 s |
+| Shared `clipboard-ui` JS chunk | 146 KB | 6.4 KB |
+| Launcher total JS (`launcher` + shared chunks) | 166.6 KB | 29.0 KB |
+| Main window initial JS (`main` + shared chunks) | 312.6 KB | 246.0 KB |
+| `BenchmarkClipboardTextSearch` (100 cached `.txt` entries) | — | 0.338 ms / 116 KB |
+
+Verification: `sh scripts/go.sh test ./...`, `sh scripts/go.sh test -race . ./internal/metrics ./internal/fileindex`, `GOOS=windows GOARCH=amd64 CGO_ENABLED=0` and `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` builds, `bun run test:web` (110 pass), `bun run typecheck`, `bun run build:web`, and `bun run build` (macOS arm64 `.app` + `.dmg`) all passed. Live desktop tray readout, main-window close/reopen/idle-reclaim interaction, and Windows/Linux interactive desktop acceptance remain unverified.
+
+
+## Deep native collectors, bulk traversal, FileIndex compression, and frontend splitting — 2026-12-04
+
+Sampling intervals, metric definitions, file-search scope and ranking remain unchanged.
+
+- **macOS native hardware & process collectors**: Cached the `IOAccelerator` service handle and model name, reading only `PerformanceStatistics` via `IORegistryEntryCreateCFProperty` instead of copying the full driver dictionary (with automatic re-enumeration on error). Cached `hw.memsize`, `mach_timebase_info`, and the `AppleSmartBattery` handle. Shrunk the C process transfer struct from `lo_process` (4,408 B, ~8.8 MB `calloc` per tick) to `lo_process_stat` (80 B), hoisted `os.Getuid()`, and added a double-buffered `(pid, start, comm)` identity cache so steady-state processes skip `proc_name`, `proc_pidpath`, and Go string allocations.
+- **macOS sensors**: Precompiled `fullSMCPlan` (eliminating per-tick key slices, maps, and `fmt.Sprintf` fan source formatting) and ran AppleSMC batch reads concurrently with `lo_hid_hottest_die`.
+- **FileIndex (`getattrlistbulk`, ASCII zero-copy folding, `dirSpans`, search pruning)**:
+  - Replaced `os.ReadDir` + per-file `d.Info()` (`lstat`) on macOS with batched `getattrlistbulk` (falling back to the portable path on `ENOTSUP`/`ENOSYS`/`EINVAL`) and single-buffer filename packing.
+  - Replaced `firstChild map[int32]int32` + `nextSibling []int32` with sorted contiguous `[]dirSpan` + sparse `extraChildren` for incremental updates.
+  - Stored folded lowercase bytes only for names with non-ASCII case changes; ASCII-only uppercase names set `flagUpper` and fold inline, while lowercase names retain the SIMD `bytes.IndexByte`/`bytes.HasPrefix` path.
+  - Added mathematically lossless score-bound pruning (`minRaw`) and prefix fast-path filtering in `Search`, plus full `flagSharedName` marking for the first occurrence of shared names and precomputed `skipPathPrefixes`.
+- **Space scan, connections, devices, and icons**: Added macOS `getattrlistbulk` traversal to `ScanSpaceTree` with C-side aggregation for regular single-link files below `spaceDetailBytes`; eliminated per-field string allocations in `parseConnections` via byte-level PID parsing and common protocol/family/state interning; paused `devices.Monitor` 5-second background polling while the main window is hidden (refreshing on return); cached `/computer` PNGs in `appicon`.
+- **Frontend lazy localization & React page splitting**: Split `en.json` (72.88 kB) into a dynamic chunk loaded on demand via `ensureLanguage` so Chinese-locale startups skip parsing it, and converted the five React views in `react-pages.tsx` to `React.lazy` chunks.
+
+Local Apple M4 Pro measurements (compared against the post-P0–P2 baseline above):
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| `BenchmarkNativeCollectors/hardware` | 1.88 ms | 0.59 ms |
+| `BenchmarkNativeCollectors/processes` | 3.18 ms / 151.9 KB / 1,013 allocs | 0.97 ms / 102.7 KB / 5 allocs |
+| `BenchmarkCollectSensors` (active full) | 38.3 ms / 19.6 KB / 98 allocs | 34.3 ms / 7.4 KB / 42 allocs |
+| `BenchmarkParseConnections` (1,500 rows) | 295.8 µs / 945.7 KB / 12,013 allocs | 197.3 µs / 338.5 KB / 4,501 allocs |
+| `BenchmarkScanSpaceTree` (5,000 files) | — | 1.05 ms / 65.6 KB / 926 allocs |
+| `BenchmarkBuild` (5,000 files) | 6.72 ms / 3.79 MB / 27,327 allocs | 1.37 ms / 0.97 MB / 796 allocs |
+| `BenchmarkNameCompaction` (200k entries) | 5.38 ms / 9.74 MB | 3.65 ms / 6.06 MB |
+| `TestHome` (~1.43M entries) retained Go heap | 48.9 MB | 38.1 MB |
+| `TestHome` (~1.43M entries) full build | 7.84 s | 6.46 s (5.78–6.46 s) |
+| `TestHome` search p50 / max (17 queries) | 3.10 ms / 17.24 ms | 2.86 ms / 4.70 ms |
+| Main window initial JS (zh locale) | 251.5 kB | 178.4 kB (`en` 72.9 kB lazy) |
+| Shared `react-pages` JS chunk | 330.1 kB | 213.8 kB (+ 5 lazy page chunks: 4.5–40.7 kB) |
+
+Verification: `sh scripts/go.sh test ./...`, `sh scripts/go.sh test -race . ./internal/metrics ./internal/fileindex ./internal/devices ./internal/appicon ./internal/trayimage`, `GOOS=windows GOARCH=amd64 CGO_ENABLED=0` and `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` builds, `bun run typecheck`, `bun run test:web` (110 pass), `bun run build:web`, and `bun run build` (macOS arm64 `.app` + `.dmg`) all passed. Live desktop tray readout, close/reopen/idle-reclaim lifecycle, and Windows/Linux interactive desktop acceptance remain unverified.

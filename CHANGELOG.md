@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.12
+
+- Reduce macOS monitoring overhead while the main window is hidden and keep menu bar metrics and history up to date.
+- Speed up Launcher file indexing and search, Space scans, and native process and sensor sampling. Load less JavaScript at startup.
+- On macOS, reduce idle clipboard polling work and choose any Keep Awake duration directly from its first submenu.
+
+### 中文
+
+- 降低 macOS 主窗口隐藏时的监控开销，菜单栏指标和历史记录仍持续更新。
+- 加快启动器文件索引与搜索、空间扫描、原生进程与传感器采样，减少启动时加载的 JavaScript。
+- 减少 macOS 剪贴板空闲轮询开销。保持唤醒的所有时长均可从一级子菜单直接选择。
+
 ## 0.3.11
 
 - Continue the public macOS signing test with an in-app update from v0.3.10 under the same project signing identity.
