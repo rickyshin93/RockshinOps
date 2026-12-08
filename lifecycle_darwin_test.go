@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ebitengine/purego/objc"
 	"github.com/egoist/mygo"
 	"rockshinops/internal/fileindex"
 )
@@ -48,6 +49,10 @@ func TestMain(m *testing.M) {
 			os.Exit(2)
 		}
 		panel.Show()
+		if level := objc.Send[int](objc.ID(panel.NativeHandle()), objc.RegisterName("level")); level <= 29 {
+			fmt.Fprintf(os.Stderr, "launcher window level %d is covered by Launchpad and its Dock (levels 27 and 29)\n", level)
+			os.Exit(2)
+		}
 		panel.Close()
 		mygo.RunOnMain(func() {
 			if panel.IsVisible() || len(mygo.Windows()) != 1 {

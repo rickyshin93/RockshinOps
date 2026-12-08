@@ -4,10 +4,11 @@
 
 ## Doing
 
+- v0.3.14 patch release: hardware details and chart hover, plus Launcher above Launchpad on macOS Sequoia. Signed release CI and public downloads pending.
 - v0.3.0 onward: installed upgrades and clipboard permission prompts remain open. v0.2.16 still lacks an independent public-asset download check. Interactive Windows/Linux verification remains open.
 - Calculator: verify the packaged header and narrow keypad layout, leading-zero input, and Calculator-specific desktop lifecycle.
 - Devices and Sensors: validate installed lifecycle and other Mac hardware, including Intel. Wi-Fi Location prompts and scans after granting permission, Bluetooth actions and audio output writes still need real-device checks.
-- Launcher: test packaged startup, global shortcut, WeChat permissions, icons, reveal, copy and live updates, native tray lifecycle and installed right-click Quit. Whole-app startup footprint remains unmeasured.
+- Launcher: verify startup, shortcut and tray lifecycle beyond Apple Silicon, plus WeChat permissions, icons, reveal, copy, live updates and installed right-click Quit. Whole-app startup footprint remains unmeasured.
 - Space and Uninstall: complete installed scan, trash and empty lifecycle checks and real-app removal/residual coverage. Isolated trash review and permanent removal have passed.
 - Connections and developer ports: check native pause, hover, app icons, clipboard and favorites after restart, plus installed-package lifecycle on supported desktops.
 - Settings and menu bar: check packaged Open at login and memory usage, Dock and Overview icon rendering, real dragging and disabled controls, third-party menus, shortcuts, older macOS timing, multi-display/fullscreen and sleep/wake.
@@ -24,8 +25,8 @@
 
 ## Done
 
+- 2026-12-08 — Launcher opens above Launchpad on macOS Sequoia. Apple Silicon package verified shortcut, search, Pinyin input, open result, Escape and tray close/reopen. Local build.
 - 2026-12-08 — Published [v0.3.13](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.3.13) with menu bar stale-icon, window lifecycle and macOS hardware identity fixes. Four-target release CI passed after rerunning a cancelled Apple Silicon queue; 12 asset checksums, four latest update signatures and both macOS installer/update signing identities passed. The Apple Silicon release satisfies the installed app signing requirement. Installed upgrade, third-party dragging, sleep/wake and Windows/Linux interactive checks remain open.
-
 - 2026-12-08 — Fixed stale and detached macOS menu bar icons, verified move order, corrected Dock hiding and pending navigation on window recreation, and avoided an Activation Lock query on Macs that expose hardware identity in IOKit. Local Apple Silicon checks covered real status item replacement, native tray updates, close/reopen and Settings after idle reclaim. Windows/Linux cross-builds passed. [Local verification](work/menu-review-20261208/).
 
 - 2026-12-05 — Published [v0.3.12](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.3.12) with faster native sampling, Launcher indexing and search, lower background overhead, and direct Keep Awake duration choices. [Four-target release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/47377575321), 12 published checksums and four update signatures passed. Both macOS installers match their signed update bundles. An isolated Apple Silicon package kept the tray live while hidden and reopened in the same process, including after five-minute WebView reclaim. The published arm64 package satisfies the installed v0.3.11 signing requirement. Bilingual website download links target v0.3.12. Installed upgrade and other platforms' desktop interaction remain open.

@@ -1,8 +1,8 @@
 import {
-  Bluetooth, Headphones, Volume2, Mouse,
+  Activity, Bluetooth, Headphones, Volume2, Mouse,
   AppWindow, ArrowDownToLine, ArrowLeftRight, Battery, BrushCleaning,
   Calculator, ClipboardList, Delete, Pencil, Check, ChevronDown, ChevronRight, Cpu, Folder, Globe, Gpu, HardDrive,
-  Gauge, PanelTop, Laptop, List, MemoryStick, Pause, Play, RefreshCw,
+  Gauge, Info, Layers, LayoutGrid, PanelTop, Laptop, List, MemoryStick, Pause, Play, RefreshCw,
   Search, Settings, Thermometer, Fan, X, Zap, Star, Copy, EthernetPort, Power, ArrowLeft, File, FileText, FilePlus, FolderOpen, Pin, ScanSearch, Trash2, createElement, type IconNode,
 } from "lucide";
 
@@ -15,6 +15,10 @@ const wifi: IconNode = [
 const icons: Record<string, IconNode> = {
   devices: wifi,
   wifi,
+  activity: Activity,
+  info: Info,
+  grid: LayoutGrid,
+  layers: Layers,
   bluetooth: Bluetooth,
   headphones: Headphones,
   speaker: Volume2,

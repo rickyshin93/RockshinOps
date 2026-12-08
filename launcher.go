@@ -234,6 +234,7 @@ func (l *launcher) ensurePanel() {
 			URL: "/launcher.html", Width: launcherWidth, Height: 72,
 			Panel: true, Hidden: true, Frameless: true, Transparent: true, DisableResize: true,
 		})
+		setLauncherPanelLevel(panel)
 		panel.SetHasShadow(false) // the page draws the card's shadow; the window grows with results
 		quitting := false         // both callbacks run on MyGo's main thread
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { quitting = true })

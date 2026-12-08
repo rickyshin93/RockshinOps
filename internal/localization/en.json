@@ -1072,5 +1072,15 @@
   "无法清空剪贴板历史。": "Couldn't clear clipboard history.",
   "这条剪贴板内容超过单条大小上限，未记录。": "This clipboard item exceeded the per-item size limit and was skipped.",
   "置顶记录占用了所需空间。取消置顶可继续记录。": "Pinned items left too little room for this copy. Unpin items to make room.",
-  "无法保存剪贴板内容，请检查本机存储。": "Couldn't save the clipboard item. Check local storage."
+  "无法保存剪贴板内容，请检查本机存储。": "Couldn't save the clipboard item. Check local storage.",
+  "说明": "Details",
+  "处理器规格": "Processor specs",
+  "各逻辑核心负载": "Logical core load",
+  "核心负载最高": "Busiest core",
+  "温度传感器": "Temperature sensor",
+  "{{physical}} 物理核心 · {{logical}} 逻辑核心": "{{physical}} physical · {{logical}} logical cores",
+  "{{count}} 逻辑核心实时分布": "{{count}} logical cores live",
+  "点击进程可定位至活动列表": "Click a process to inspect in Processes",
+  "点击 App 可定位至进程列表": "Click an app to inspect its processes",
+  "{{count}} GPU 核心": "{{count}} GPU cores"
 }

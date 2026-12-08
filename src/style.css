@@ -40,7 +40,9 @@
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
+  --radius-hw: 16px;
   --shadow-card: 0 0 0 .5px rgb(0 0 0 / .06), 0 1px 3px rgb(0 0 0 / .06);
+  --shadow-hw: 0 0 0 .5px rgb(0 0 0 / .055), 0 2px 8px rgb(0 0 0 / .032), 0 10px 24px -12px rgb(0 0 0 / .055);
   --shadow-card-hover: 0 0 0 .5px rgb(0 0 0 / .08), 0 4px 14px rgb(0 0 0 / .09);
   --shadow-pop: 0 0 0 .5px rgb(0 0 0 / .12), 0 10px 30px rgb(0 0 0 / .16);
   --shadow-thumb: 0 0 0 .5px rgb(0 0 0 / .12), 0 1px 1.5px rgb(0 0 0 / .12);
@@ -1239,4 +1241,520 @@ section.sensor-surface { padding: 24px; }
 @container (max-width: 320px) {
   .memory-composition { flex-direction: column; align-items: stretch; gap: 16px; }
   .memory-ring { align-self: center; }
+}
+
+/* Hardware detail pages (CPU, Memory, GPU, Disk, Network, Energy, Sensors): Apple precision aesthetic. */
+.main-panel:is([data-page="cpu"], [data-page="memory"], [data-page="gpu"], [data-page="disk"], [data-page="network"], [data-page="energy"], [data-page="sensors"]) .segmented {
+  padding: 3px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / .065);
+}
+.main-panel:is([data-page="cpu"], [data-page="memory"], [data-page="gpu"], [data-page="disk"], [data-page="network"], [data-page="energy"], [data-page="sensors"]) .segmented button {
+  padding: 4px 12px;
+  border-radius: 999px;
+}
+.main-panel:is([data-page="cpu"], [data-page="memory"], [data-page="gpu"], [data-page="disk"], [data-page="network"], [data-page="energy"], [data-page="sensors"]) .segmented button.selected {
+  box-shadow: 0 0 0 .5px rgb(0 0 0 / .06), 0 1.5px 4px rgb(0 0 0 / .09);
+  font-weight: 600;
+}
+.hw-tool-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgb(0 0 0 / .055);
+}
+.hw-tool-group .icon-button {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+}
+.hw-tool-group .icon-button:hover {
+  background: rgb(255 255 255 / .88);
+  box-shadow: 0 1px 2px rgb(0 0 0 / .06);
+}
+
+.hw-card {
+  border-radius: var(--radius-hw);
+  padding: 22px;
+  box-shadow: var(--shadow-hw);
+}
+.hw-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.hw-card-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.hw-card .hw-card-title h2,
+.hw-card.summary-card h2 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--text-title);
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+.hw-line-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  color: var(--tone, var(--color-muted));
+  flex-shrink: 0;
+}
+.hw-line-icon svg { width: 16px; height: 16px; }
+.hw-card-meta {
+  margin-left: auto;
+  color: var(--color-faint);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.hw-info { position: relative; display: inline-flex; flex-shrink: 0; }
+.hw-info-trigger {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  color: var(--color-faint);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.hw-info-trigger:hover, .hw-info-trigger:focus-visible { background: var(--color-fill); color: var(--color-text); }
+.hw-info-trigger svg { width: 14px; height: 14px; }
+.hw-info-popover {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  width: min(280px, 65vw);
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / .97);
+  box-shadow: var(--shadow-pop);
+  color: var(--color-muted);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  line-height: 1.55;
+  z-index: 20;
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+  transition: opacity 150ms ease, transform 150ms var(--ease-out);
+}
+.hw-info:hover .hw-info-popover,
+.hw-info:focus-within .hw-info-popover {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.hw-hero {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px 20px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.hw-hero-compact { margin-bottom: 6px; }
+.hw-hero-value { margin-bottom: 0; align-items: baseline; }
+.hw-hero-value > span:first-child {
+  font-size: 46px;
+  line-height: 1;
+  letter-spacing: -.035em;
+}
+.hw-hero-value small { font-size: 16px; }
+.hw-hero-value .badge { margin-left: 10px; align-self: center; }
+.hw-dual-value { margin-bottom: 4px; }
+.hw-dual-value p {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.hw-dual-value .hw-hero-value > span:first-child { font-size: 36px; }
+
+.hw-breakdown {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  padding-bottom: 3px;
+}
+.hw-brk-item { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hw-brk-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-muted);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+.hw-brk-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.hw-brk-dot.is-primary { background: var(--tone); }
+.hw-brk-dot.is-secondary { background: color-mix(in oklab, var(--tone) 45%, var(--color-surface)); }
+.hw-brk-dot.is-tertiary { background: color-mix(in oklab, var(--tone) 25%, var(--color-surface)); }
+.hw-brk-dot.is-muted { background: #d2d2d7; }
+.hw-brk-val {
+  color: var(--color-text);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.hw-brk-item:has(.hw-brk-dot) .hw-brk-val { padding-left: 13px; }
+
+.hw-stacked-bar {
+  display: flex;
+  gap: 2px;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgb(0 0 0 / .055);
+  margin-bottom: 16px;
+}
+.hw-stacked-bar span {
+  height: 100%;
+  transition: width 550ms var(--ease-out);
+}
+.hw-stacked-bar span:first-child { border-radius: 999px 0 0 999px; }
+.hw-stacked-bar .is-primary { background: var(--tone); }
+.hw-stacked-bar .is-secondary { background: color-mix(in oklab, var(--tone) 45%, var(--color-surface)); }
+.hw-stacked-bar .is-tertiary { background: color-mix(in oklab, var(--tone) 25%, var(--color-surface)); }
+
+/* Upgraded line chart with area gradient, right Y-axis, end dot & interactive scrubber. */
+.line-chart {
+  position: relative;
+  margin-top: 14px;
+  height: 148px;
+  color: var(--tone, var(--color-muted));
+  user-select: none;
+}
+.line-chart.is-compact { margin-top: 8px; height: 74px; }
+.chart-plot { position: absolute; inset: 0; }
+.line-chart.has-y-axis .chart-plot { right: 64px; }
+.chart-plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.line-chart path:not(.series-area) { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.line-chart .series-area { stroke: none; }
+.line-chart .grid-line { stroke: rgb(0 0 0 / .075); stroke-width: 1; }
+.line-chart .grid-dashed { stroke: rgb(0 0 0 / .065); stroke-dasharray: 3 4; }
+.chart-y-axis {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  bottom: 4px;
+  width: 58px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  color: var(--color-faint);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.chart-end-dot {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: currentColor;
+  border: 2px solid var(--color-surface);
+  box-shadow: 0 1px 4px rgb(0 0 0 / .18);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.chart-scrub-line {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  width: 1px;
+  border-left: 1px dashed rgb(29 29 31 / .24);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.chart-scrub-dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentColor;
+  border: 2.5px solid var(--color-surface);
+  box-shadow: 0 1px 5px rgb(0 0 0 / .22);
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.chart-tooltip {
+  position: absolute;
+  top: 2px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: rgb(29 29 31 / .9);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-50%);
+  box-shadow: 0 4px 12px rgb(0 0 0 / .16);
+  transition: opacity 120ms ease;
+  z-index: 6;
+}
+.chart-tooltip span {
+  margin-left: 6px;
+  color: rgb(255 255 255 / .7);
+  font-weight: 500;
+}
+.line-chart.scrubbing .chart-scrub-line,
+.line-chart.scrubbing .chart-scrub-dot,
+.line-chart.scrubbing .chart-tooltip { opacity: 1; }
+
+/* Hardware chip header & stat boxes. */
+.hw-chip-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--color-bg);
+  margin-bottom: 12px;
+}
+.hw-chip-die {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: linear-gradient(145deg, #2d2d31, #18181b);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -.02em;
+  flex-shrink: 0;
+  box-shadow: inset 0 .5px 0 rgb(255 255 255 / .25), 0 2px 6px rgb(0 0 0 / .14);
+}
+.hw-chip-meta { min-width: 0; }
+.hw-chip-meta strong {
+  display: block;
+  color: var(--color-text);
+  font-size: 15px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hw-chip-meta span {
+  display: block;
+  color: var(--color-muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.hw-stat-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.hw-stat-box {
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: var(--color-bg);
+  min-width: 0;
+}
+.hw-stat-box span {
+  display: block;
+  color: var(--color-muted);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hw-stat-box strong {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-top: 3px;
+  color: var(--color-text);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums;
+}
+.hw-stat-sub {
+  color: var(--color-muted);
+  font-size: var(--text-caption);
+  font-weight: 500;
+}
+.hw-tray-preview {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--color-bg);
+  margin-bottom: 10px;
+}
+.hw-tray-preview strong { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* Vertical core spectrum bars. */
+.hw-core-spectrum {
+  display: grid;
+  grid-template-columns: repeat(var(--core-count, 14), minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+  padding-top: 6px;
+}
+.hw-core-spectrum.is-dense {
+  grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+  gap: 10px 8px;
+}
+.hw-core-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.hw-core-pct {
+  color: var(--color-faint);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  transition: color 140ms ease;
+}
+.hw-core-col.is-hot .hw-core-pct { color: var(--color-text); }
+.hw-core-col:hover .hw-core-pct { color: var(--tone); }
+.hw-core-well {
+  width: 100%;
+  max-width: 26px;
+  height: 84px;
+  border-radius: 8px;
+  background: #f0f1f4;
+  display: flex;
+  align-items: flex-end;
+  overflow: hidden;
+  padding: 2px;
+  transition: background-color 140ms ease;
+}
+.hw-core-col:hover .hw-core-well { background: color-mix(in oklab, var(--tone) 13%, var(--color-surface)); }
+.hw-core-fill {
+  width: 100%;
+  border-radius: 6px;
+  background: linear-gradient(180deg, color-mix(in oklab, var(--tone) 82%, white), var(--tone));
+  min-height: 3px;
+  transition: height 550ms var(--ease-out);
+}
+.hw-core-col.is-idle .hw-core-fill { background: color-mix(in oklab, var(--tone) 26%, var(--color-surface)); }
+.hw-core-id {
+  color: var(--color-faint);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Modern hardware process/app rank rows. */
+.hw-rank-list { gap: 4px; }
+.hw-rank-item {
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  margin: 0 -8px;
+  width: calc(100% + 16px);
+  border-radius: 10px;
+  transition: background-color 140ms ease;
+}
+.hw-rank-item:hover { background: var(--color-bg); }
+.hw-rank-item .app-icon,
+.hw-rank-item .app-letter {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  flex-shrink: 0;
+}
+.hw-rank-item .rank-track {
+  height: 4.5px;
+  margin-top: 5px;
+  border-radius: 999px;
+}
+
+.hw-card table {
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+.hw-table-card { margin-top: 16px; }
+.hw-table-card table { width: 100%; border-collapse: collapse; }
+.hw-table-card th {
+  text-align: left;
+  padding: 8px 10px;
+  color: var(--color-muted);
+  font-size: var(--text-caption);
+  font-weight: 500;
+  border-bottom: 1px solid var(--color-line);
+}
+.hw-table-card td {
+  padding: 10px;
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+  border-bottom: 1px solid rgb(0 0 0 / .055);
+}
+.hw-table-card tbody tr:last-child td { border-bottom: 0; }
+.hw-table-card tbody tr:hover td { background: rgb(0 0 0 / .02); }
+
+.hw-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 14px;
+  color: var(--color-faint);
+  font-size: var(--text-caption);
+  line-height: 1.5;
+}
+
+/* Sensors alignment with hardware precision cards. */
+.sensors-page .sensor-surface.hw-card {
+  border-radius: var(--radius-hw);
+  box-shadow: var(--shadow-hw);
+}
+.sensors-page .sensor-temperature-stat {
+  padding: 14px 14px 10px;
+  border-radius: 12px;
+  background: #f7f7f9;
+}
+.sensors-page .sensor-temperature-overview { gap: 14px; margin-top: 18px; }
+.sensors-page .sensor-temperature-chart .line-chart { color: var(--temperature-color); }
+.sensors-page .sensor-pressure { border-radius: 999px; padding: 4px 10px; }
+
+@media (max-width: 960px) {
+  .hw-core-spectrum { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .hw-core-spectrum { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .hw-stat-pair { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hw-stacked-bar span, .hw-core-fill, .hw-info-popover, .chart-scrub-line, .chart-scrub-dot, .chart-tooltip { transition: none; }
 }

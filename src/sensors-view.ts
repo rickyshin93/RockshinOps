@@ -44,20 +44,20 @@ export function sensorsView(snapshot: Snapshot, platform: string, history: Trend
   const supporting = ["ssd", "storage", "battery", "cooling"].flatMap(component => s.temperatures.filter(r => r.component === component));
   const fans = s.fans.length ? s.fans.map(f => `<div class="sensor-fan" data-row-key="fan-${f.index}"><div class="sensor-fan-heading"><h3>${icon("fan")}${t("风扇")} ${f.index + 1}</h3><div>${reading(f.rpm, "rpm")}</div></div><dl class="sensor-fan-specs">${([["目标转速", f.targetRPM], ["最低转速", f.minRPM], ["最高转速", f.maxRPM]] as const).map(([name, value]) => `<div><dt>${t(name)}</dt><dd>${reading(value, "rpm")}</dd></div>`).join("")}</dl></div>`).join("") : `<p class="sensor-empty">${t("未获取到风扇读数；设备可能无风扇，或未提供此数据。")}</p>`;
   return `<div class="sensors-page">
-    <section class="sensor-surface" aria-labelledby="sensor-temperature-title">
-      <div class="sensor-section-heading"><h2 id="sensor-temperature-title"><span class="content-icon">${icon("sensors")}</span>${t("温度趋势")}</h2><span class="sensor-pressure${thermal.error ? " unavailable" : elevated ? " warning" : ""}">${e(pressure)}</span></div>
+    <section class="sensor-surface hw-card" aria-labelledby="sensor-temperature-title">
+      <div class="sensor-section-heading"><h2 id="sensor-temperature-title"><span class="hw-line-icon">${icon("sensors")}</span>${t("温度趋势")}</h2><span class="sensor-pressure${thermal.error ? " unavailable" : elevated ? " warning" : ""}">${e(pressure)}</span></div>
       ${thermal.error ? `<p class="sensor-error" role="status">${e(thermal.error)}</p>` : ""}
       <p class="sensor-hint sensor-summary-note">${t("各类有效通道的最高读数；曲线空缺表示没有有效样本。")}</p>
-      <div class="sensor-temperature-overview">${summaries.map(([component, name, key]) => `<div class="sensor-temperature-stat" data-row-key="summary-${component}" data-temperature-level="${temperatureLevel(s.temperatureSummary[component])}"><h3>${t(name)}</h3><div class="sensor-reading">${reading(s.temperatureSummary[component], "°C", 1)}</div><div class="sensor-temperature-chart">${lineChart(history, key as TrendKey, end, range, `${t(name)} · °C`, 125, undefined, interval)}</div></div>`).join("")}</div>
+      <div class="sensor-temperature-overview">${summaries.map(([component, name, key]) => `<div class="sensor-temperature-stat" data-row-key="summary-${component}" data-temperature-level="${temperatureLevel(s.temperatureSummary[component])}"><h3>${t(name)}</h3><div class="sensor-reading">${reading(s.temperatureSummary[component], "°C", 1)}</div><div class="sensor-temperature-chart">${lineChart(history, key as TrendKey, end, range, `${t(name)} · °C`, 125, undefined, interval, { compact: true, formatValue: v => `${v.toFixed(1)} °C` })}</div></div>`).join("")}</div>
       <div class="sensor-chart-footer"><div class="sensor-temperature-legend" aria-label="${t("温度颜色区间")}" title="${t("温度颜色仅区分读数高低，不代表硬件告警或降频。")}"><span data-temperature-level="low"><i aria-hidden="true"></i>&lt; ${temperatureColorThresholds.mediumCelsius} °C</span><span data-temperature-level="medium"><i aria-hidden="true"></i>${temperatureColorThresholds.mediumCelsius}–&lt;${temperatureColorThresholds.highCelsius} °C</span><span data-temperature-level="high"><i aria-hidden="true"></i>≥ ${temperatureColorThresholds.highCelsius} °C</span></div><p class="sensor-chart-scale">${t("温度刻度：0–125 °C")}</p></div>
     </section>
     <div class="sensor-details-grid">
-      <section class="sensor-surface" aria-labelledby="sensor-readings-title"><div class="sensor-section-heading"><h2 id="sensor-readings-title">${t("温度读数")}</h2></div><p class="sensor-hint sensor-summary-note">${t("CPU / GPU 通道不对应单个物理核心。")}</p>
+      <section class="sensor-surface hw-card" aria-labelledby="sensor-readings-title"><div class="sensor-section-heading"><h2 id="sensor-readings-title"><span class="hw-line-icon">${icon("activity")}</span>${t("温度读数")}</h2></div><p class="sensor-hint sensor-summary-note">${t("CPU / GPU 通道不对应单个物理核心。")}</p>
         ${temperatureGroup("cpu", "CPU")}${temperatureGroup("gpu", "GPU")}${temperatureRows(supporting)}
         ${!s.temperatures.length ? `<p class="sensor-empty">${t("当前设备未提供可用的组件温度。")}</p>` : ""}
         <dl class="sensor-channel-list sensor-die"><div><dt><span>${t("芯片温度")}</span><small>${t("HID 最高读数")}</small></dt><dd data-temperature-level="${temperatureLevel(s.dieTemperature)}">${reading(s.dieTemperature, "°C", 1)}</dd></div></dl>
       </section>
-      <section class="sensor-surface" aria-labelledby="sensor-fans-title"><div class="sensor-section-heading"><h2 id="sensor-fans-title">${t("风扇")}</h2></div><p class="sensor-hint sensor-summary-note">${t("只读监测，转速由系统控制。")}</p>${fans}</section>
+      <section class="sensor-surface hw-card" aria-labelledby="sensor-fans-title"><div class="sensor-section-heading"><h2 id="sensor-fans-title"><span class="hw-line-icon">${icon("fan")}</span>${t("风扇")}</h2></div><p class="sensor-hint sensor-summary-note">${t("只读监测，转速由系统控制。")}</p>${fans}</section>
     </div>
     <details class="sensor-disclosure sensor-method" data-sensor-detail="sources">
       <summary><span class="sensor-disclosure-title">${t("读数来源与说明")}</span>${icon("chevron")}</summary>

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.14
+
+- Open the Launcher shortcut above Launchpad on macOS Sequoia.
+- Refresh the hardware detail and Sensors views, with clearer readings and trend charts that show recorded values and timestamps on hover.
+
+### 中文
+
+- 在 macOS Sequoia 打开启动台时，仍可通过全局快捷键唤出 RockshinOps 启动器。
+- 更新硬件详情和传感器页面，改善读数布局，悬停趋势图可查看采样值和时间。
+
 ## 0.3.13
 
 - Fix stale macOS menu bar items after apps recreate their icons, and verify the target item and its position when moving it.

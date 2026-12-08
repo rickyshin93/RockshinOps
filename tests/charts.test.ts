@@ -38,3 +38,16 @@ test("temperature charts break across invalid samples and sleep without inventin
  expect(path.match(/L/g)?.length).toBe(1);
  expect(path).not.toContain(",160.0");
 });
+
+test("lineChart renders separated area segments, y-axis ticks and scrub metadata only for valid spans", () => {
+  const html = lineChart([point(30, 10), point(28, 20), point(26, null), point(4, 30), point(2, 40)], "cpu", end, 60, "CPU");
+  const area = html.match(/<path d="([^"]*)" class="series-area"/)![1]!;
+  expect(area.match(/Z/g)?.length).toBe(2);
+  expect(html).toContain('class="chart-y-axis"');
+  expect(html).toContain("100%");
+  expect(html).toContain('class="chart-end-dot"');
+  expect(html).toContain("data-scrub=");
+  const compact = lineChart([{ ...point(4, null), cpuTemperature: 55 }, { ...point(2, null), cpuTemperature: 56 }], "cpuTemperature", end, 60, "CPU °C", 125, undefined, 2, { compact: true, formatValue: v => `${v.toFixed(1)} °C` });
+  expect(compact).not.toContain('class="chart-y-axis"');
+  expect(compact).toContain("55.0 °C");
+});

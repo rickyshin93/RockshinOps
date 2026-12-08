@@ -8,6 +8,8 @@ import (
 	"github.com/egoist/mygo"
 )
 
+func setLauncherPanelLevel(*mygo.Window) {}
+
 func (l *launcher) launchApp(app mygo.InstalledApp) error {
 	if err := mygo.Shell.LaunchApp(app); err != nil {
 		return err

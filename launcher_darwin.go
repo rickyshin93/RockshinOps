@@ -17,8 +17,15 @@ import (
 	"runtime/cgo"
 	"unsafe"
 
+	"github.com/ebitengine/purego/objc"
 	"github.com/egoist/mygo"
 )
+
+func setLauncherPanelLevel(panel *mygo.Window) {
+	// On Sequoia, Launchpad is at level 27 and its Dock is at 29.
+	const aboveLaunchpad = 30
+	objc.ID(panel.NativeHandle()).Send(objc.RegisterName("setLevel:"), aboveLaunchpad)
+}
 
 func (l *launcher) launchApp(app mygo.InstalledApp) error {
 	panel := l.panel.Load()

@@ -1,16 +1,14 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.3.13
+### Changes in v0.3.14
 
-- Fix stale macOS menu bar items after apps recreate their icons, and verify the target item and its position when moving it.
-- Keep the Dock and window navigation consistent when hiding and reopening the main window.
-- Read available Mac hardware identity without waiting for an unrelated Activation Lock query.
+- Open the Launcher shortcut above Launchpad on macOS Sequoia.
+- Refresh the hardware detail and Sensors views, with clearer readings and trend charts that show recorded values and timestamps on hover.
 
 ### 中文
 
-- 修复 macOS 应用重建菜单栏图标后，旧图标仍显示或提示已退出的问题，移动时核对目标和位置。
-- 修复主窗口隐藏、重新打开时的 Dock 图标和页面跳转问题。
-- 改善 Mac 硬件信息读取，避免等待无关的激活锁查询。
+- 在 macOS Sequoia 打开启动台时，仍可通过全局快捷键唤出 RockshinOps 启动器。
+- 更新硬件详情和传感器页面，改善读数布局，悬停趋势图可查看采样值和时间。
 
 ### Upgrade notice / 升级说明
 
@@ -26,7 +24,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.3.13-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.3.14-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 
