@@ -54,13 +54,13 @@ macOS、Windows 和 Linux 均免费。无需账户，无需订阅。
 
 RockshinOps v0.2.12 界面，使用演示数据。功能与读数因平台和硬件而异。
 
-版本 0.3.12
+版本 0.3.13
 
-- [Apple Silicon](https://github.com/rickyshin93/RockshinOps/releases/download/v0.3.12/rockshinops-0.3.12-arm64.dmg)
-- [Intel](https://github.com/rickyshin93/RockshinOps/releases/download/v0.3.12/rockshinops-0.3.12-amd64.dmg)
-- [安装程序 .exe](https://github.com/rickyshin93/RockshinOps/releases/download/v0.3.12/rockshinops-setup-0.3.12-amd64.exe)
-- [Debian / Ubuntu .deb](https://github.com/rickyshin93/RockshinOps/releases/download/v0.3.12/rockshinops_0.3.12_amd64.deb)
-- [压缩包 .tar.gz](https://github.com/rickyshin93/RockshinOps/releases/download/v0.3.12/rockshinops-0.3.12-linux-amd64.tar.gz)
+- [Apple Silicon](https://github.com/rickyshin93/RockshinOps/releases/download/v0.3.13/rockshinops-0.3.13-arm64.dmg)
+- [Intel](https://github.com/rickyshin93/RockshinOps/releases/download/v0.3.13/rockshinops-0.3.13-amd64.dmg)
+- [安装程序 .exe](https://github.com/rickyshin93/RockshinOps/releases/download/v0.3.13/rockshinops-setup-0.3.13-amd64.exe)
+- [Debian / Ubuntu .deb](https://github.com/rickyshin93/RockshinOps/releases/download/v0.3.13/rockshinops_0.3.13_amd64.deb)
+- [压缩包 .tar.gz](https://github.com/rickyshin93/RockshinOps/releases/download/v0.3.13/rockshinops-0.3.13-linux-amd64.tar.gz)
 
 使用项目证书签名，尚未公证。
 
