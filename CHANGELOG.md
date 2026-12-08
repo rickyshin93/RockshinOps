@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.15
+
+- Use one type scale across the desktop app so page titles, card labels and live readings are easier to scan.
+- Improve contrast in the sidebar, tables, chart labels and Launcher. Keep process IDs readable and wide tables horizontally scrollable in narrow windows.
+
+### 中文
+
+- 统一桌面应用字号，让页面标题、卡片标签和实时读数更易扫读。
+- 提高侧栏、表格、图表标签和启动器的文字对比度。进程表完整显示 PID，窄窗口下可横向滚动查看宽表格。
+
 ## 0.3.14
 
 - Open the Launcher shortcut above Launchpad on macOS Sequoia.

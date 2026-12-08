@@ -1,14 +1,14 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.3.14
+### Changes in v0.3.15
 
-- Open the Launcher shortcut above Launchpad on macOS Sequoia.
-- Refresh the hardware detail and Sensors views, with clearer readings and trend charts that show recorded values and timestamps on hover.
+- Use one type scale across the desktop app so page titles, card labels and live readings are easier to scan.
+- Improve contrast in the sidebar, tables, chart labels and Launcher. Keep process IDs readable and wide tables horizontally scrollable in narrow windows.
 
 ### 中文
 
-- 在 macOS Sequoia 打开启动台时，仍可通过全局快捷键唤出 RockshinOps 启动器。
-- 更新硬件详情和传感器页面，改善读数布局，悬停趋势图可查看采样值和时间。
+- 统一桌面应用字号，让页面标题、卡片标签和实时读数更易扫读。
+- 提高侧栏、表格、图表标签和启动器的文字对比度。进程表完整显示 PID，窄窗口下可横向滚动查看宽表格。
 
 ### Upgrade notice / 升级说明
 
@@ -24,7 +24,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.3.14-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.3.15-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 
