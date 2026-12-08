@@ -39,6 +39,14 @@ func TestDecodeMachineProfile(t *testing.T) {
 	}
 }
 
+func TestDisplayProfilePreservesRegistryIdentity(t *testing.T) {
+	machine := Machine{Name: "Fixture Mac", SerialNumber: "TEST-SERIAL"}
+	err := decodeMachineProfile([]byte(`{"SPDisplaysDataType":[{"sppci_cores":"20"}]}`), &machine)
+	if err != nil || machine.Name != "Fixture Mac" || machine.SerialNumber != "TEST-SERIAL" || machine.GPUCores == nil || *machine.GPUCores != 20 {
+		t.Fatalf("unexpected display-only profile: %+v, %v", machine, err)
+	}
+}
+
 func TestNativeSnapshot(t *testing.T) {
 	raw := readNative(time.Second)
 	if raw.cpuError != "" || len(raw.cpu) == 0 {

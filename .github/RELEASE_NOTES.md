@@ -1,16 +1,16 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.3.12
+### Changes in v0.3.13
 
-- Reduce macOS monitoring overhead while the main window is hidden and keep menu bar metrics and history up to date.
-- Speed up Launcher file indexing and search, Space scans, and native process and sensor sampling. Load less JavaScript at startup.
-- On macOS, reduce idle clipboard polling work and choose any Keep Awake duration directly from its first submenu.
+- Fix stale macOS menu bar items after apps recreate their icons, and verify the target item and its position when moving it.
+- Keep the Dock and window navigation consistent when hiding and reopening the main window.
+- Read available Mac hardware identity without waiting for an unrelated Activation Lock query.
 
 ### 中文
 
-- 降低 macOS 主窗口隐藏时的监控开销，菜单栏指标和历史记录仍持续更新。
-- 加快启动器文件索引与搜索、空间扫描、原生进程与传感器采样，减少启动时加载的 JavaScript。
-- 减少 macOS 剪贴板空闲轮询开销。保持唤醒的所有时长均可从一级子菜单直接选择。
+- 修复 macOS 应用重建菜单栏图标后，旧图标仍显示或提示已退出的问题，移动时核对目标和位置。
+- 修复主窗口隐藏、重新打开时的 Dock 图标和页面跳转问题。
+- 改善 Mac 硬件信息读取，避免等待无关的激活锁查询。
 
 ### Upgrade notice / 升级说明
 
@@ -26,7 +26,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.3.12-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.3.13-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

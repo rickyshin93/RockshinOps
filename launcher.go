@@ -517,11 +517,13 @@ func (s *System) LauncherOpen(id, action string) error {
 		if _, err := evaluateCalculation(expression, true); err != nil {
 			return err
 		}
+		var err error
 		mygo.RunOnMain(func() {
 			s.LauncherHide()
 			s.openCalculator()
+			err = s.sendCalculatorOpened(expression)
 		})
-		return s.sendCalculatorOpened(expression)
+		return err
 	default:
 		return fmt.Errorf("unknown calculation action: %s", action)
 	}

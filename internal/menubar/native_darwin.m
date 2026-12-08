@@ -31,7 +31,7 @@ static BOOL MBIceRunning(void) {
 }
 static NSString *MBText(NSDictionary *strings, NSString *key) { return strings[key] ?: key; }
 static NSDictionary *MBMove(NSDictionary *payload);
-static CGRect MBWindowFrame(CGWindowID wid);
+static CGRect MBWindowFrame(CGWindowID wid, pid_t owner);
 static BOOL MBWaitForFrameChange(CGWindowID wid, CGRect initial);
 static NSImage *MBControlImage(void) {
     static NSImage *image;
@@ -104,6 +104,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 @end
 
 @interface MBItemButton : NSButton
+@property pid_t itemPID;
 @property BOOL hovered;
 @property NSTrackingArea *hoverArea;
 @end
@@ -163,8 +164,8 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 @property NSRunningApplication *previousApp;
 @property MBPanel *panel;
 @property NSSearchField *search;
-@property NSMutableDictionary<NSNumber *,NSImage *> *images;
-@property NSMutableDictionary<NSNumber *,NSString *> *imageURLs;
+@property NSMutableDictionary<NSArray *,NSImage *> *images;
+@property NSMutableDictionary<NSArray *,NSString *> *imageURLs;
 @property BOOL moving;
 @property BOOL activating;
 @property NSDictionary *temporaryItem;
@@ -176,13 +177,14 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 @property NSUInteger captureGeneration;
 @property NSMutableDictionary<NSNumber *,NSArray *> *captureAttempts;
 @property NSArray<NSDictionary *> *panelItems;
-@property NSArray<NSButton *> *panelButtons;
+@property NSArray<MBItemButton *> *panelButtons;
 @property NSArray<NSPanel *> *overlays;
 @property id globalMonitor;
 @property id localMonitor;
 @property NSTimer *rehideTimer;
 @property NSTimer *hoverTimer;
 @property NSString *lastError;
+@property BOOL itemListUnavailable;
 @property BOOL searchMode;
 - (NSDictionary *)state;
 - (NSString *)apply:(NSDictionary *)payload;
@@ -190,6 +192,8 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 - (void)showPanel:(BOOL)search;
 - (void)collapse;
 - (NSArray *)items;
+- (void)refreshIcons;
+- (void)localize:(NSDictionary *)strings;
 - (void)refreshAppearance;
 - (NSString *)restoreTemporaryItem;
 @end
@@ -291,7 +295,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         if (!CGPreflightScreenCaptureAccess()) {
             self.lastError=MBText(self.strings,@"展开栏需要屏幕录制权限以显示真实菜单栏图标。");
             NSAlert *alert=[NSAlert new]; alert.messageText=self.lastError; [alert runModal];
-        } else { if(self.panel.visible)[self renderPanel]; [self captureImages:NO]; }
+        } else [self refreshIcons];
     }
     else rockshin_menubar_action((char *)action.UTF8String);
 }
@@ -358,10 +362,34 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     self.globalMonitor=nil; self.localMonitor=nil;
     for(NSPanel *p in self.overlays) [p orderOut:nil];self.overlays=@[];
 }
-- (NSArray *)items {
+// A removed status item can retain a WindowServer window at the same position
+// and with the same owner and title as its replacement. Only registered items act.
+- (NSArray *)statusWindows {
+    NSArray *windows=MBWindows();
+    typedef int32_t (*MainConnection)(void);
+    typedef CGError (*MenuBarWindowList)(int32_t,int32_t,int32_t,CGWindowID *,int32_t *);
+    static MainConnection connection;
+    static MenuBarWindowList list;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        connection=(MainConnection)dlsym(RTLD_DEFAULT,"CGSMainConnectionID");
+        list=(MenuBarWindowList)dlsym(RTLD_DEFAULT,"CGSGetProcessMenuBarWindowList");
+    });
+    int32_t capacity=(int32_t)MAX(1,windows.count),count=0;
+    NSMutableData *buffer=[NSMutableData dataWithLength:(NSUInteger)capacity*sizeof(CGWindowID)];
+    CGWindowID *ids=buffer.mutableBytes;
+    self.itemListUnavailable=!connection || !list || list(connection(),0,capacity,ids,&count)!=kCGErrorSuccess || count<0 || count>capacity;
+    if(self.itemListUnavailable)return @[];
+    NSMutableSet *registered=[NSMutableSet setWithCapacity:count];
+    for(int32_t i=0;i<count;i++)[registered addObject:@(ids[i])];
+    NSMutableArray *items=[NSMutableArray arrayWithCapacity:count];
+    for(NSDictionary *w in windows)if([registered containsObject:w[(__bridge NSString *)kCGWindowNumber]])[items addObject:w];
+    return items;
+}
+- (NSArray *)items { return [self itemsFromWindows:[self statusWindows]]; }
+- (NSArray *)itemsFromWindows:(NSArray *)windows {
     NSMutableArray *items=[NSMutableArray new];
     // Read boundaries and items from one WindowServer transaction. AppKit frames can lead it by a turn.
-    NSArray *windows=MBWindows();
     CGFloat hiddenEdge=-CGFLOAT_MAX,alwaysEdge=-CGFLOAT_MAX;
     for(NSDictionary *w in windows) {
         NSInteger wid=[w[(__bridge NSString *)kCGWindowNumber] integerValue];
@@ -394,12 +422,27 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         if(self.control && sameDisplay && CGRectGetMidX(r)<hiddenEdge) section=@"hidden";
         if(self.always && sameDisplay && CGRectGetMidX(r)<alwaysEdge) section=@"alwaysHidden";
         BOOL movable=![name isEqual:@"Clock"] && ![name isEqual:@"Control Center"] && ![owner isEqual:@"Spotlight"];
-        [items addObject:@{@"id":wid,@"pid":@(pid),@"name":name,@"owner":owner,@"section":section,@"image":self.imageURLs[wid] ?: @"",@"x":@(r.origin.x),@"width":@(r.size.width),@"movable":@(movable)}];
+        [items addObject:@{@"id":wid,@"pid":@(pid),@"name":name,@"owner":owner,@"section":section,@"image":self.imageURLs[@[wid,@(pid)]] ?: @"",@"x":@(r.origin.x),@"width":@(r.size.width),@"movable":@(movable)}];
     }
     // WindowServer can omit status windows while switching sections or Spaces.
     // Keep the last successful preview for this manager's lifetime.
     [items sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){return [a[@"x"] compare:b[@"x"]];}];
     return items;
+}
+- (void)localize:(NSDictionary *)strings {
+    self.strings=strings;
+    if(!self.control)return;
+    [self updateLengths];
+    self.divider.button.toolTip=MBText(strings,@"按住 Command 拖动图标到分区边界左侧以隐藏");
+    if(self.panel.visible){
+        self.panel.title=MBText(strings,self.searchMode?@"搜索菜单栏图标":@"打开展开栏");
+        self.search.placeholderString=MBText(strings,@"搜索菜单栏图标");
+        self.panelItems=[self items]; [self renderPanel];
+    }
+}
+- (void)refreshIcons {
+    if(self.panel.visible){self.panelItems=[self items];[self renderPanel];}
+    [self captureImages:NO];
 }
 - (void)captureImages:(BOOL)missingOnly {
     if(self.capturing) { if(!missingOnly)self.refreshPending=YES;return; }
@@ -411,7 +454,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         // Retry unavailable windows when their placement changes, or on explicit refresh.
         // A successful image remains usable while its window is offscreen.
         NSArray *placement=@[item[@"pid"],item[@"x"],item[@"width"],item[@"section"],@(self.expanded),@(self.showingAll)];
-        if(missingOnly && ([self.imageURLs[wid] length] || [self.captureAttempts[wid] isEqual:placement]))continue;
+        if(missingOnly && ([self.imageURLs[@[wid,item[@"pid"]]] length] || [self.captureAttempts[wid] isEqual:placement]))continue;
         requested[wid]=item;
         self.captureAttempts[wid]=placement;
     }
@@ -447,8 +490,9 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
             dispatch_async(dispatch_get_main_queue(),^{
                 MBManager *self=weak;if(!self || self.captureGeneration!=generation)return;
                 if(url.length) {
-                    self.images[wid]=result;self.imageURLs[wid]=url;
-                    for(NSButton *button in self.panelButtons)if(button.tag==wid.integerValue){button.image=result;if(!self.searchMode)button.title=@"";}
+                    NSArray *identity=@[wid,item[@"pid"]];
+                    self.images[identity]=result;self.imageURLs[identity]=url;
+                    for(MBItemButton *button in self.panelButtons)if(button.tag==wid.integerValue && button.itemPID==[item[@"pid"] intValue]){button.image=result;if(!self.searchMode)button.title=@"";}
                     rockshin_menubar_image(wid.unsignedIntValue,[item[@"pid"] intValue],url.UTF8String);
                 } else self.lastError=[MBText(self.strings,@"无法捕获菜单栏图标：") stringByAppendingString:item[@"name"]];
                 if(--remaining==0)[self finishCapture];
@@ -514,11 +558,11 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     NSView *document=[[NSView alloc] initWithFrame:NSMakeRect(0,0,documentWidth,documentHeight)];
     NSMutableArray *buttons=[NSMutableArray new];CGFloat x=8;
     for(NSDictionary *item in items) {
-        MBItemButton *button=[MBItemButton new];button.target=self;button.action=@selector(itemClicked:);button.tag=[item[@"id"] integerValue];
+        MBItemButton *button=[MBItemButton new];button.target=self;button.action=@selector(itemClicked:);button.tag=[item[@"id"] integerValue];button.itemPID=[item[@"pid"] intValue];
         button.focusRingType=NSFocusRingTypeNone;
         button.bordered=NO;button.bezelStyle=NSBezelStyleRecessed;button.font=[NSFont systemFontOfSize:13];button.imageScaling=NSImageScaleProportionallyDown;
         button.toolTip=[NSString stringWithFormat:@"%@ · %@",item[@"owner"],item[@"name"]];button.accessibilityLabel=button.toolTip;
-        button.image=self.images[item[@"id"]] ?: [NSImage imageWithSystemSymbolName:@"app.dashed" accessibilityDescription:item[@"name"]];
+        button.image=self.images[@[item[@"id"],item[@"pid"]]] ?: [NSImage imageWithSystemSymbolName:@"app.dashed" accessibilityDescription:item[@"name"]];
         button.title=self.searchMode?item[@"name"]:@"";
         button.imagePosition=self.searchMode?NSImageLeft:NSImageOnly;
         CGFloat bw=self.searchMode?width-16:MAX(32,MIN(160,[item[@"width"] doubleValue]+8));
@@ -554,20 +598,24 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     return NO;
 }
 - (NSString *)restoreTemporaryItem {
+    __block NSString *lookupError=nil;
     NSDictionary *payload=MBMain(^id{
         if(!self.temporaryItem)return nil;
         [self.revealTimer invalidate];self.revealTimer=nil;
         BOOL exists=NO,beforeExists=NO;
         for(NSDictionary *item in [self items]) {
             if([item[@"id"] isEqual:self.temporaryItem[@"id"]] && [item[@"pid"] isEqual:self.temporaryItem[@"pid"]])exists=YES;
-            if([item[@"id"] isEqual:self.temporaryItem[@"before"]] && [item[@"section"] isEqual:self.temporaryItem[@"section"]])beforeExists=YES;
+            if([item[@"id"] isEqual:self.temporaryItem[@"before"]] && [item[@"pid"] isEqual:self.temporaryItem[@"beforePID"]] && [item[@"section"] isEqual:self.temporaryItem[@"section"]])beforeExists=YES;
         }
-        if(!exists){self.temporaryItem=nil;self.temporaryWindows=nil;return nil;}
+        if(!exists){
+            if(self.itemListUnavailable)lookupError=MBText(self.strings,@"无法读取系统菜单栏图标列表，请稍后刷新。");
+            self.temporaryItem=nil;self.temporaryWindows=nil;return nil;
+        }
         NSMutableDictionary *result=self.temporaryItem.mutableCopy;
-        if(!beforeExists)result[@"before"]=@0;
+        if(!beforeExists){result[@"before"]=@0;result[@"beforePID"]=@0;}
         return result;
     });
-    if(!payload)return nil;
+    if(!payload)return lookupError;
     NSDictionary *result=MBMove(payload);
     return MBMain(^id{
         // A failed return is surfaced and leaves the item visible for manual recovery.
@@ -583,7 +631,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         MBMain(^id{self.activating=NO;if(error.length){self.lastError=error;NSAlert *alert=[NSAlert new];alert.messageText=error;[alert runModal];}return nil;});
     });
 }
-- (NSString *)showItem:(NSNumber *)wid click:(BOOL)openMenu {
+- (NSString *)showItem:(NSNumber *)wid pid:(NSNumber *)pid click:(BOOL)openMenu {
     __block NSDictionary *selected=nil,*returnTo=nil;
     __block NSString *error=nil;
     __block CGWindowID boundary=0;
@@ -602,22 +650,26 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         if(error)return error;
         MBMain(^id{
             NSArray *items=[self items];
-            for(NSUInteger i=0;i<items.count;i++)if([items[i][@"id"] isEqual:wid]) {
+            for(NSUInteger i=0;i<items.count;i++)if([items[i][@"id"] isEqual:wid] && [items[i][@"pid"] isEqual:pid]) {
                 selected=items[i];
                 if(![selected[@"section"] isEqual:@"visible"]) {
-                    NSNumber *before=@0;
-                    if(i+1<items.count && [items[i+1][@"section"] isEqual:selected[@"section"]])before=items[i+1][@"id"];
-                    returnTo=@{@"id":wid,@"pid":selected[@"pid"],@"section":selected[@"section"],@"before":before,@"temporary":@YES};
+                    NSDictionary *neighbor=i+1<items.count && [items[i+1][@"section"] isEqual:selected[@"section"]]?items[i+1]:nil;
+                    returnTo=@{@"id":wid,@"pid":selected[@"pid"],@"section":selected[@"section"],@"before":neighbor[@"id"] ?: @0,@"beforePID":neighbor[@"pid"] ?: @0,@"temporary":@YES};
                 }
                 break;
             }
-            if(!selected){error=MBText(self.strings,@"图标已经退出，请刷新后重试。");return nil;}
+            if(!selected){
+                if(self.itemListUnavailable)error=MBText(self.strings,@"无法读取系统菜单栏图标列表，请稍后刷新。");
+                else if(!openMenu && self.panel.visible){self.panelItems=items;[self renderPanel];}
+                else error=MBText(self.strings,@"此图标已不在当前菜单栏中，请重新选择。");
+                return nil;
+            }
             [self.panel orderOut:nil];
-            if(self.expanded || self.showingAll){boundary=(CGWindowID)self.divider.button.window.windowNumber;boundaryFrame=MBWindowFrame(boundary);}
+            if(self.expanded || self.showingAll){boundary=(CGWindowID)self.divider.button.window.windowNumber;boundaryFrame=MBWindowFrame(boundary,getpid());}
             [self collapse];
             return nil;
         });
-        if(error)return error;
+        if(!selected)return error;
         if(boundary)MBWaitForFrameChange(boundary,boundaryFrame);
         if(returnTo) {
             // Only the selected item crosses the divider; all other hidden items stay hidden.
@@ -625,17 +677,26 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
             MBMain(^id{self.temporaryItem=returnTo;return nil;});
             if([result[@"error"] length])return result[@"error"];
         }
-        __block CGRect frame=CGRectZero;
+        __block CGRect frame=CGRectNull;
         __block BOOL visible=NO;
         MBMain(^id{
-            frame=MBWindowFrame(wid.unsignedIntValue);
+            for(NSDictionary *w in [self statusWindows]) {
+                if([w[(__bridge NSString *)kCGWindowNumber] isEqual:wid] && [w[(__bridge NSString *)kCGWindowOwnerPID] isEqual:pid]) {
+                    frame=MBRect(w);break;
+                }
+            }
+            if(CGRectIsNull(frame)){
+                error=MBText(self.strings,self.itemListUnavailable?@"无法读取系统菜单栏图标列表，请稍后刷新。":@"此图标已不在当前菜单栏中，请重新选择。");
+                return nil;
+            }
             CGFloat top=NSMaxY(NSScreen.screens.firstObject.frame);
             NSPoint center=NSMakePoint(CGRectGetMidX(frame),top-CGRectGetMidY(frame));
             for(NSScreen *screen in NSScreen.screens)if(NSPointInRect(center,screen.frame))visible=YES;
             self.temporaryWindows=MBVisibleWindowIDs([selected[@"pid"] intValue]);
             return nil;
         });
-        if(CGRectIsNull(frame) || CGRectIsEmpty(frame) || !visible)return MBText(self.strings,@"无法打开此图标，请展开分区后从系统菜单栏点击。");
+        if(error)return error;
+        if(CGRectIsEmpty(frame) || !visible)return MBText(self.strings,@"无法打开此图标，请展开分区后从系统菜单栏点击。");
         if(!openMenu){shown=YES;return nil;}
         CGEventSourceRef source=CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
         CGPoint point=CGPointMake(CGRectGetMidX(frame),CGRectGetMidY(frame));
@@ -664,11 +725,10 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         });
     }
 }
-- (NSString *)activateItem:(NSNumber *)wid { return [self showItem:wid click:YES]; }
-- (void)itemClicked:(NSButton *)sender {
-    NSNumber *wid=@(sender.tag);
+- (void)itemClicked:(MBItemButton *)sender {
+    NSNumber *wid=@(sender.tag),*pid=@(sender.itemPID);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-        NSString *error=[self showItem:wid click:NO];
+        NSString *error=[self showItem:wid pid:pid click:NO];
         dispatch_async(dispatch_get_main_queue(),^{self.lastError=error ?: @"";if(error.length){NSAlert *alert=[NSAlert new];alert.messageText=error;[alert runModal];}});
     });
 }
@@ -691,7 +751,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 - (NSDictionary *)state {
     NSArray *items=[self items];
     for(NSDictionary *item in items)if(![item[@"image"] length]){[self captureImages:YES];break;}
-    return @{@"capturing":@(self.capturing),@"supported":@YES,@"accessibility":(AXIsProcessTrusted()?@YES:@NO),@"screenRecording":(CGPreflightScreenCaptureAccess()?@YES:@NO),@"expanded":@(self.expanded),@"panelVisible":@(self.panel.visible),@"iceRunning":@(MBIceRunning()),@"items":items,@"error":self.lastError ?: @""};
+    return @{@"capturing":@(self.capturing),@"supported":@YES,@"accessibility":(AXIsProcessTrusted()?@YES:@NO),@"screenRecording":(CGPreflightScreenCaptureAccess()?@YES:@NO),@"expanded":@(self.expanded),@"panelVisible":@(self.panel.visible),@"iceRunning":@(MBIceRunning()),@"items":items,@"error":self.itemListUnavailable?MBText(self.strings,@"无法读取系统菜单栏图标列表，请稍后刷新。"):(self.lastError ?: @"")};
 }
 @end
 
@@ -699,9 +759,13 @@ static MBManager *manager;
 static NSDictionary *MBRequest(NSDictionary *request) {
     if(!manager)manager=[MBManager new];
     NSString *action=request[@"action"];id payload=request[@"payload"];
+    if([action isEqual:@"localize"]){[manager localize:payload];return @{};}
     if(![action isEqual:@"state"])manager.lastError=@"";
-    if([action isEqual:@"apply"])manager.lastError=[manager apply:payload] ?: @"";
-    else if([action isEqual:@"stop"])[manager stop];
+    if([action isEqual:@"apply"]){
+        manager.lastError=[manager apply:payload] ?: @"";
+        return @{@"error":manager.lastError};
+    }
+    if([action isEqual:@"stop"]){[manager stop];return @{};}
     else if([action isEqual:@"permission"]){
         if([payload isEqual:@"accessibility"]){
             AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge NSString *)kAXTrustedCheckOptionPrompt:@YES});
@@ -711,7 +775,7 @@ static NSDictionary *MBRequest(NSDictionary *request) {
         }
         else if([payload isEqual:@"screenRecording"]){CGRequestScreenCaptureAccess();}
     }
-    else if([action isEqual:@"refresh"])[manager captureImages:NO];
+    else if([action isEqual:@"refresh"])[manager refreshIcons];
     else if(![action isEqual:@"state"] && !manager.control)manager.lastError=MBText(manager.strings,@"请先启用菜单栏管理");
     else if([action isEqual:@"toggle"])[manager clicked:nil];
     else if([action isEqual:@"expand"])[manager expand];
@@ -723,19 +787,19 @@ static NSDictionary *MBRequest(NSDictionary *request) {
     return [manager state];
 }
 // Run gesture timing off the AppKit thread. Re-resolve the window immediately before sending events.
-static CGRect MBWindowFrame(CGWindowID wid) {
+static CGRect MBWindowFrame(CGWindowID wid, pid_t owner) {
     // IncludingWindow omits offscreen status windows; explicit IDs retain hidden sections.
     const void *value=(const void *)(uintptr_t)wid;
     CFArrayRef ids=CFArrayCreate(NULL,&value,1,NULL);
     NSArray *windows=CFBridgingRelease(CGWindowListCreateDescriptionFromArray(ids));
     CFRelease(ids);
-    for(NSDictionary *window in windows)if([window[(__bridge NSString *)kCGWindowNumber] unsignedIntValue]==wid)return MBRect(window);
+    for(NSDictionary *window in windows)if([window[(__bridge NSString *)kCGWindowNumber] unsignedIntValue]==wid && (!owner || [window[(__bridge NSString *)kCGWindowOwnerPID] intValue]==owner))return MBRect(window);
     return CGRectNull;
 }
 static BOOL MBWaitForFrameChange(CGWindowID wid, CGRect initial) {
     CFAbsoluteTime deadline=CFAbsoluteTimeGetCurrent()+0.25;
     do {
-        CGRect frame=MBWindowFrame(wid);
+        CGRect frame=MBWindowFrame(wid,0);
         if(!CGRectIsNull(frame) && !CGRectEqualToRect(frame,initial))return YES;
         [NSThread sleepForTimeInterval:0.004];
     } while(CFAbsoluteTimeGetCurrent()<deadline);
@@ -751,11 +815,29 @@ static CGEventRef MBMoveEvent(CGEventSourceRef source, CGEventType type, CGPoint
     CGEventSetIntegerValueField(event,(CGEventField)0x33,window);
     return event;
 }
+static NSString *MBVerifyMove(NSArray *items, NSDictionary *payload, BOOL append, NSDictionary *strings) {
+    NSDictionary *moved=nil, *before=nil;
+    NSMutableArray *section=[NSMutableArray new];
+    for(NSDictionary *item in items) {
+        if([item[@"id"] isEqual:payload[@"id"]] && [item[@"pid"] isEqual:payload[@"pid"]])moved=item;
+        if([item[@"section"] isEqual:payload[@"section"]])[section addObject:item];
+        if([item[@"id"] isEqual:payload[@"before"]] && [item[@"pid"] isEqual:payload[@"beforePID"]])before=item;
+    }
+    NSString *unconfirmed=MBText(strings,@"当前菜单栏未能确认图标的新位置，请刷新后查看。");
+    if(!moved)return unconfirmed;
+    if(![moved[@"section"] isEqual:payload[@"section"]])
+        return MBText(strings,@"macOS 未将图标移入目标分区，请在菜单栏中按住 Command 拖动。");
+    if([payload[@"before"] unsignedIntValue] && (!before || [section indexOfObjectIdenticalTo:before]!=[section indexOfObjectIdenticalTo:moved]+1))
+        return unconfirmed;
+    if(append && section.lastObject!=moved)return unconfirmed;
+    return nil;
+}
 static NSDictionary *MBMove(NSDictionary *payload) {
     __block NSString *error=nil;
     __block CGPoint target;
     __block CGRect original=CGRectNull;
     __block CGWindowID destination=0;
+    __block BOOL append=NO;
     CGWindowID wid=[payload[@"id"] unsignedIntValue];pid_t pid=[payload[@"pid"] intValue];
     MBMain(^id{
         if(!manager.control)error=MBText(manager.strings,@"请先启用菜单栏管理");
@@ -765,26 +847,30 @@ static NSDictionary *MBMove(NSDictionary *payload) {
         else if(manager.moving || NSEvent.pressedMouseButtons)error=MBText(manager.strings,@"移动菜单栏图标前请松开鼠标。");
         else if([payload[@"section"] isEqual:@"alwaysHidden"] && !manager.always)error=MBText(manager.strings,@"请先启用始终隐藏分区。");
         if(error)return nil;
-        NSArray *windows=MBWindows(),*items=[manager items];
-        NSDictionary *selected=nil,*before=nil;
-        for(NSDictionary *w in windows) {
-            if([w[(__bridge NSString *)kCGWindowNumber] unsignedIntValue]==wid && [w[(__bridge NSString *)kCGWindowOwnerPID] intValue]==pid && [w[(__bridge NSString *)kCGWindowLayer] integerValue]==NSStatusWindowLevel)selected=w;
-            if([w[(__bridge NSString *)kCGWindowNumber] isEqual:payload[@"before"]])before=w;
+        NSArray *windows=[manager statusWindows],*items=[manager itemsFromWindows:windows];
+        if(manager.itemListUnavailable){error=MBText(manager.strings,@"无法读取系统菜单栏图标列表，请稍后刷新。");return nil;}
+        NSDictionary *selected=nil,*before=nil,*last=nil;
+        NSString *section=payload[@"section"];
+        for(NSDictionary *item in items) {
+            if([item[@"id"] unsignedIntValue]==wid && [item[@"pid"] intValue]==pid)selected=item;
+            if(![item[@"section"] isEqual:section])continue;
+            if([item[@"id"] isEqual:payload[@"before"]] && [item[@"pid"] isEqual:payload[@"beforePID"]])before=item;
+            if([item[@"id"] unsignedIntValue]!=wid)last=item;
         }
-        if(!selected){error=MBText(manager.strings,@"图标已经退出，请刷新后重试。");return nil;}
-        original=MBRect(selected);
-        if(before) {CGRect r=MBRect(before);target=CGPointMake(CGRectGetMinX(r),CGRectGetMidY(r));destination=[payload[@"before"] unsignedIntValue];}
-        else {
-            destination=(CGWindowID)([payload[@"section"] isEqual:@"alwaysHidden"]?manager.always.button.window.windowNumber:manager.divider.button.window.windowNumber);
-            CGRect boundary=MBWindowFrame(destination);
-            if(CGRectIsNull(boundary)){error=MBText(manager.strings,@"图标已经退出，请刷新后重试。");return nil;}
-            target=CGPointMake([payload[@"section"] isEqual:@"visible"]?CGRectGetMaxX(boundary):CGRectGetMinX(boundary),CGRectGetMidY(boundary));
-            for(NSDictionary *item in items)if([item[@"id"] unsignedIntValue]==wid && [item[@"section"] isEqual:payload[@"section"]]) {
-                NSDictionary *last=nil;
-                for(NSDictionary *other in items)if([other[@"section"] isEqual:payload[@"section"]] && [other[@"id"] unsignedIntValue]!=wid)last=other;
-                if(last){destination=[last[@"id"] unsignedIntValue];CGRect r=MBWindowFrame(destination);target=CGPointMake(CGRectGetMaxX(r),CGRectGetMidY(r));}
-            }
+        if(!selected){error=MBText(manager.strings,@"此图标已不在当前菜单栏中，请重新选择。");return nil;}
+        if([payload[@"before"] unsignedIntValue] && !before){error=MBText(manager.strings,@"目标位置已变化，请重新选择。");return nil;}
+        append=!before && last && [selected[@"section"] isEqual:section];
+        NSDictionary *neighbor=before ?: (append?last:nil);
+        destination=neighbor?[neighbor[@"id"] unsignedIntValue]:(CGWindowID)([section isEqual:@"alwaysHidden"]?manager.always.button.window.windowNumber:manager.divider.button.window.windowNumber);
+        CGRect destinationFrame=CGRectNull;
+        for(NSDictionary *window in windows) {
+            CGWindowID number=[window[(__bridge NSString *)kCGWindowNumber] unsignedIntValue];
+            if(number==wid)original=MBRect(window);
+            if(number==destination)destinationFrame=MBRect(window);
         }
+        if(CGRectIsNull(destinationFrame)){error=MBText(manager.strings,@"菜单栏分区边界暂不可用，请稍后重试。");return nil;}
+        BOOL right=append || (!neighbor && [section isEqual:@"visible"]);
+        target=CGPointMake(right?CGRectGetMaxX(destinationFrame):CGRectGetMinX(destinationFrame),CGRectGetMidY(destinationFrame));
         manager.moving=YES;[manager.rehideTimer invalidate];return nil;
     });
     if(!error) {
@@ -801,7 +887,7 @@ static NSDictionary *MBMove(NSDictionary *payload) {
             @try {
                 received=MBDeliverMenuBarEvent(down,pid);
                 if(received)MBWaitForFrameChange(wid,original);
-                CGRect dragging=MBWindowFrame(wid);
+                CGRect dragging=MBWindowFrame(wid,pid);
                 BOOL released=MBDeliverMenuBarEvent(up,pid);
                 received=received && released;
                 if(received)settled=MBWaitForFrameChange(wid,dragging);
@@ -817,11 +903,7 @@ static NSDictionary *MBMove(NSDictionary *payload) {
         if(down)CFRelease(down);if(up)CFRelease(up);if(source)CFRelease(source);
         MBMain(^id{
             if(!received)error=MBText(manager.strings,@"系统未确认移动事件，请检查辅助功能权限后重试。");
-            else {
-                NSDictionary *moved=nil;for(NSDictionary *item in [manager items])if([item[@"id"] unsignedIntValue]==wid)moved=item;
-                if(!moved)error=MBText(manager.strings,@"图标已经退出，请刷新后重试。");
-                else if(![moved[@"section"] isEqual:payload[@"section"]])error=MBText(manager.strings,@"macOS 未将图标移入目标分区，请在菜单栏中按住 Command 拖动。");
-            }
+            else error=MBVerifyMove([manager items],payload,append,manager.strings);
             manager.moving=NO;if(manager.expanded || manager.panel.visible)[manager armRehide];return nil;
         });
     }
@@ -838,7 +920,7 @@ char *rockshin_menubar_request(const char *request) {
         }
         else if([input[@"action"] isEqual:@"move"]) result=MBMove(input[@"payload"]);
         else if([input[@"action"] isEqual:@"activate"]) {
-            NSString *error=[manager activateItem:input[@"payload"]];
+            NSString *error=[manager showItem:input[@"payload"][@"id"] pid:input[@"payload"][@"pid"] click:YES];
             result=MBMain(^id{manager.lastError=error ?: @"";return [manager state];});
         }
         else result=MBMain(^id{return MBRequest(input);});

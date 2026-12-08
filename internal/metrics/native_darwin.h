@@ -25,6 +25,8 @@ typedef struct {
 int lo_read_cpu(lo_cpu **out, int *count);
 lo_memory lo_read_memory(void);
 lo_gpu lo_read_gpu(void);
+typedef struct { char name[256], serial[128]; } lo_machine_identity;
+lo_machine_identity lo_read_machine_identity(void);
 int lo_read_disk(lo_io **out, int *count);
 int lo_read_network(lo_io **out, int *count);
 lo_battery lo_read_battery(void);

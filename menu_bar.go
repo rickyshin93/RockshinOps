@@ -28,7 +28,7 @@ var menuBar menuBarService
 var MenuBarImageChanged = mygo.NewEvent[menubar.ImageUpdate]("menuBarImageChanged")
 
 func menuBarStrings() map[string]string {
-	keys := []string{"打开 RockshinOps", "菜单栏设置…", "应用设置…", "刷新图标", "退出 RockshinOps", "请先关闭当前图标菜单，再操作其他图标。", "系统未确认移动事件，请检查辅助功能权限后重试。", "打开展开栏", "请先启用始终隐藏分区。", "图标位于可用菜单栏之外，请在空间更大的显示器上按住 Command 拖动。", "移动菜单栏图标前请松开鼠标。", "macOS 未将图标移入目标分区，请在菜单栏中按住 Command 拖动。", "展开或收起隐藏图标", "分区边界", "按住 Command 拖动图标到分区边界左侧以隐藏", "搜索菜单栏图标", "显示全部分区", "请先退出 Ice，避免两个菜单栏管理器同时运行。", "请先启用菜单栏管理", "展开栏需要屏幕录制权限以显示真实菜单栏图标。", "此分区没有图标", "当前系统不支持菜单栏窗口捕获。", "无法捕获菜单栏图标：", "部分菜单栏图标捕获超时，可点击刷新重试。", "需要辅助功能权限以操作菜单栏图标。", "图标已经退出，请刷新后重试。", "此应用未提供可操作的菜单栏辅助功能，请在菜单栏中手动打开。", "无法打开此图标，请展开分区后从系统菜单栏点击。"}
+	keys := []string{"打开 RockshinOps", "菜单栏设置…", "应用设置…", "刷新图标", "退出 RockshinOps", "请先关闭当前图标菜单，再操作其他图标。", "系统未确认移动事件，请检查辅助功能权限后重试。", "打开展开栏", "请先启用始终隐藏分区。", "图标位于可用菜单栏之外，请在空间更大的显示器上按住 Command 拖动。", "移动菜单栏图标前请松开鼠标。", "macOS 未将图标移入目标分区，请在菜单栏中按住 Command 拖动。", "展开或收起隐藏图标", "分区边界", "按住 Command 拖动图标到分区边界左侧以隐藏", "搜索菜单栏图标", "显示全部分区", "请先退出 Ice，避免两个菜单栏管理器同时运行。", "请先启用菜单栏管理", "展开栏需要屏幕录制权限以显示真实菜单栏图标。", "此分区没有图标", "当前系统不支持菜单栏窗口捕获。", "无法捕获菜单栏图标：", "部分菜单栏图标捕获超时，可点击刷新重试。", "需要辅助功能权限以操作菜单栏图标。", "此图标已不在当前菜单栏中，请重新选择。", "目标位置已变化，请重新选择。", "无法读取系统菜单栏图标列表，请稍后刷新。", "菜单栏分区边界暂不可用，请稍后重试。", "当前菜单栏未能确认图标的新位置，请刷新后查看。", "此应用未提供可操作的菜单栏辅助功能，请在菜单栏中手动打开。", "无法打开此图标，请展开分区后从系统菜单栏点击。"}
 	out := map[string]string{}
 	for _, key := range keys {
 		out[key] = localization.T(key)
@@ -102,13 +102,17 @@ func startMenuBar(defaults menubar.Settings, dir string) {
 		_, _ = menubar.Native("stop", nil)
 	}
 }
+func (m *menuBarService) readStateLocked(action string) (menubar.State, error) {
+	state, err := menubar.Native(action, nil)
+	if m.startupError != "" && err == nil {
+		state.Error = m.startupError
+	}
+	return state, err
+}
 func (s *System) MenuBarConfiguration() (MenuBarConfiguration, error) {
 	menuBar.mu.Lock()
 	defer menuBar.mu.Unlock()
-	state, err := menubar.Native("state", nil)
-	if menuBar.startupError != "" {
-		state.Error = menuBar.startupError
-	}
+	state, err := menuBar.readStateLocked("state")
 	return MenuBarConfiguration{Settings: menuBar.settings, State: state}, err
 }
 func (s *System) SaveMenuBarSettings(next menubar.Settings) (MenuBarConfiguration, error) {
@@ -148,7 +152,11 @@ func (s *System) SaveMenuBarSettings(next menubar.Settings) (MenuBarConfiguratio
 }
 func (s *System) MenuBarAction(action string) (menubar.State, error) {
 	switch action {
-	case "state", "refresh", "toggle", "expand", "collapse", "all", "panel", "search", "menus":
+	case "state", "refresh":
+		menuBar.mu.Lock()
+		defer menuBar.mu.Unlock()
+		return menuBar.readStateLocked(action)
+	case "toggle", "expand", "collapse", "all", "panel", "search", "menus":
 		return menubar.Native(action, nil)
 	}
 	return menubar.State{}, fmt.Errorf("unknown menu bar action: %s", action)
@@ -159,12 +167,12 @@ func (s *System) MenuBarPermission(permission string) (menubar.State, error) {
 	}
 	return menubar.Native("permission", permission)
 }
-func (s *System) ActivateMenuBarItem(id uint32) (menubar.State, error) {
-	return menubar.Native("activate", id)
+func (s *System) ActivateMenuBarItem(id uint32, pid int) (menubar.State, error) {
+	return menubar.Native("activate", map[string]any{"id": id, "pid": pid})
 }
-func (s *System) MoveMenuBarItem(id uint32, pid int, section string, before uint32) (menubar.State, error) {
+func (s *System) MoveMenuBarItem(id uint32, pid int, section string, before uint32, beforePID int) (menubar.State, error) {
 	if section != "visible" && section != "hidden" && section != "alwaysHidden" {
 		return menubar.State{}, fmt.Errorf("invalid menu bar section")
 	}
-	return menubar.Native("move", map[string]any{"id": id, "pid": pid, "section": section, "before": before})
+	return menubar.Native("move", map[string]any{"id": id, "pid": pid, "section": section, "before": before, "beforePID": beforePID})
 }

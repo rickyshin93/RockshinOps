@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetSt
 import { useTranslation } from "react-i18next";
 import { System, events, type ImageUpdate, type MenuBarConfiguration, type Settings as MenuBarSettings, type State as MenuBarState, type Item as MenuBarItem, type Appearance } from "./mygo";
 import { icon } from "./icons";
-import { mergeMenuBarImages, moveMenuBarItem, reconcileMenuBarState } from "./menu-bar-layout";
+import { currentMenuBarItem, type MenuBarIdentity, mergeMenuBarImages, moveMenuBarItem, reconcileMenuBarState } from "./menu-bar-layout";
 import { MenuBarIcon } from "./menu-bar-icon";
 
 const sections = [["visible", "可见"], ["hidden", "隐藏"], ["alwaysHidden", "始终隐藏"]] as const;
@@ -53,7 +53,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
   const revision = useRef(0);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<MenuBarItem | null>(null);
+  const [selection, setSelected] = useState<MenuBarIdentity | null>(null);
   const [drag, setDrag] = useState<MenuBarItem | null>(null);
   const [dragPreview, setDragPreview] = useState<MenuBarItem[] | null>(null);
   const pointer = useRef<{ id: number; item: MenuBarItem; x: number; y: number; dx: number; dy: number; ghost: HTMLElement | null; section: string; before: number; valid: boolean; frame?: () => void } | null>(null);
@@ -81,7 +81,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     });
     System.menuBarConfiguration().then(async value => {
       if (!active || version !== revision.current) return;
-      setConfig(value); setError(value.state.error);
+      setConfig(value);
       // Keep cached images visible, but refresh dynamic menu text on reopening.
       // Cold reads already start capture; do not queue a duplicate full batch.
       if (value.state.screenRecording && !value.state.capturing) {
@@ -98,11 +98,11 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     async function poll() {
       if (!active) return;
       const version = revision.current;
-      if (!document.hidden && !reading.current && !operation.current && !dragging.current) {
+      if (!document.hidden && !reading.current && !operation.current && !pointer.current) {
         reading.current = true;
         try {
           const snapshot = await System.menuBarAction("state");
-          if (active && version === revision.current && !operation.current && !dragging.current) updateState(snapshot);
+          if (active && version === revision.current && !operation.current && !pointer.current) updateState(snapshot);
         } catch (reason) { if (active && version === revision.current) setError(String(reason)); }
         finally { reading.current = false; }
       }
@@ -126,6 +126,8 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
   }
   const settings = config?.settings;
   const state = config?.state;
+  const notice = error || state?.error;
+  const selected = state && currentMenuBarItem(state.items, selection);
   const displayedItems = dragPreview || state?.items;
   const itemGroups = useMemo(() => {
     const search = query.toLocaleLowerCase();
@@ -165,7 +167,11 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
   async function reload() {
     if (!beginOperation()) return;
     setBusy(true); setError("");
-    try { const next = await System.menuBarConfiguration(); setConfig(next); setError(next.state.error); if(next.state.screenRecording) {const snapshot = await System.menuBarAction("refresh");updateState(snapshot);} }
+    try {
+      const next = await System.menuBarConfiguration();
+      setConfig(next);
+      updateState(await System.menuBarAction("refresh"));
+    }
     catch (reason) { setError(String(reason)); }
     finally { operation.current = false; setBusy(false); }
   }
@@ -180,30 +186,28 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     return <Row label={t(label)} description={description && t(description)}><Toggle label={t(label)} on={Boolean(settings?.[key])} disabled={busy} change={() => void save({ [key]: !settings?.[key] })} /></Row>;
   }
   async function move(item: MenuBarItem, section: string, before = 0) {
-    if (operation.current || item.id === before) return;
+    if (operation.current || !state || item.id === before || !currentMenuBarItem(state.items, item)) { cancelDrag(); return; }
+    const neighbor = before ? state.items.find(i => i.id === before && i.section === section) : undefined;
+    if (before && !neighbor) { cancelDrag(); return; }
     capturePositions();
     const ghost = pointer.current?.ghost?.getBoundingClientRect();
     if (ghost) positions.current?.set(item.id, { x: ghost.x, y: ghost.y });
     finishDrag(); beginOperation(); setMoving(item.id); setError("");
-    const previous = state!;
-    const preview = moveMenuBarItem(previous.items, item.id, section, before);
+    const previous = state;
+    const preview = moveMenuBarItem(previous.items, item, section, before);
     setConfig(old => old ? { ...old, state: { ...old.state, items: preview } } : old);
-    setSelected(old => old ? preview.find(i => i.id === old.id) || null : null);
     try {
-      const next = await System.moveMenuBarItem(item.id, item.pid, section, before);
+      const next = await System.moveMenuBarItem(item.id, item.pid, section, before, neighbor?.pid ?? 0);
       capturePositions();
       setConfig(old => old ? { ...old, state: reconcileMenuBarState(old.state, next) } : old);
-      setSelected(old => old ? next.items.find(i => i.id === old.id) || null : null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
       capturePositions();
       setConfig(old => old ? { ...old, state: previous } : old);
-      setSelected(old => old ? previous.items.find(i => i.id === old.id) || null : null);
       try {
         const actual = await System.menuBarAction("refresh");
         capturePositions();
         setConfig(old => old ? { ...old, state: actual } : old);
-        setSelected(old => old ? actual.items.find(i => i.id === old.id) || null : null);
       } catch (refreshError) { setError(`${reason instanceof Error ? reason.message : String(reason)} · ${refreshError instanceof Error ? refreshError.message : String(refreshError)}`); }
     } finally { operation.current = false; setMoving(null); }
   }
@@ -220,7 +224,8 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     const x = e.clientX, y = e.clientY;
     if (!p.ghost && Math.hypot(x - p.x, y - p.y) < 6) return;
     if (!p.ghost) {
-      const source = layout.current!.querySelector<HTMLElement>(`[data-menu-id="${p.item.id}"]`)!;
+      const source = layout.current?.querySelector<HTMLElement>(`[data-menu-id="${p.item.id}"]`);
+      if (!source || !state || !currentMenuBarItem(state.items, p.item)) { finishDrag(); return; }
       const rect = source.getBoundingClientRect();
       p.ghost = source.cloneNode(true) as HTMLElement;
       p.ghost.className = "menu-item menu-drag-preview";
@@ -250,7 +255,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
       if (section === p.section && before === p.before) return;
       p.section = section; p.before = before;
       capturePositions();
-      setDragPreview(moveMenuBarItem(state!.items, p.item.id, section, before));
+      setDragPreview(moveMenuBarItem(state!.items, p.item, section, before));
     };
     dragFrame.current = requestAnimationFrame(p.frame);
   }
@@ -275,7 +280,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     if (!p || p.id !== e.pointerId) return;
     cancelAnimationFrame(dragFrame.current);
     p.frame?.();
-    const preview = moveMenuBarItem(state!.items, p.item.id, p.section, p.before);
+    const preview = moveMenuBarItem(state!.items, p.item, p.section, p.before);
     const changed = preview.some((item, index) => item.id !== state!.items[index]?.id || item.section !== state!.items[index]?.section);
     if (p.ghost && p.valid && changed) void move(p.item, p.section, p.before);
     else cancelDrag();
@@ -296,7 +301,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
   return <div className="menu-manager" aria-busy={busy || moving !== null}>
     <div className="settings-card menu-enable"><Row label={t("启用菜单栏管理")} description={settings?.enabled ? t("将不常用图标收进隐藏分区，点击菜单栏箭头随时展开。") : t("开启后可拖动图标、调整分区和修改下方设置。") }><span className="menu-enable-state">{settings?.enabled ? t("已启用") : t("未开启")}</span><Toggle label={t("启用菜单栏管理")} on={Boolean(settings?.enabled)} disabled={busy} change={() => void save({ enabled: !settings?.enabled })} /></Row></div>
     {state?.iceRunning && <div className="notice">{t("请先退出 Ice，避免两个菜单栏管理器同时运行。")}</div>}
-    {error && <div className="notice error" role="alert">{error}</div>}
+    {notice && <div className="notice error" role="alert">{notice}</div>}
     <fieldset className="menu-controls" disabled={!settings?.enabled} inert={!settings?.enabled} aria-label={t("菜单栏管理")}>
     <div className="menu-toolbar">
       <div className="segmented menu-tabs" role="tablist" aria-label={t("菜单栏管理")}>{tabs.map(([id, label]) => <button key={id} id={`menu-tab-${id}`} tabIndex={tab === id ? 0 : -1} onKeyDown={e => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) { e.preventDefault(); const index=tabs.findIndex(([key])=>key===id); const next=e.key==="Home"?0:e.key==="End"?tabs.length-1:(index+(e.key==="ArrowRight"?1:tabs.length-1))%tabs.length; setTab(tabs[next]![0]); document.getElementById(`menu-tab-${tabs[next]![0]}`)?.focus(); } }} role="tab" aria-selected={tab === id} aria-controls="menu-tab-panel" className={tab === id ? "selected" : ""} onClick={() => setTab(id)}>{t(label)}</button>)}</div>
@@ -315,11 +320,11 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
         {itemGroups.filter(({ id }) => id !== "alwaysHidden" || settings?.alwaysHidden).map(({ id, title, items }) => {
           return <section className="menu-section" key={id} aria-labelledby={`section-${id}`}><div className="menu-section-heading"><h2 id={`section-${id}`}>{t(title)}<span>{items.length}</span></h2>{selected && <ActionButton blocked={busy || moving !== null} className="secondary-button" disabled={!editable || !selected.movable || selected.section === id} onClick={() => move(selected, id)}>{t("移到此分区")}</ActionButton>}</div>
             <div className="menu-strip" data-section={id}>
-              {items.length ? items.map(item => <button key={item.id} type="button" data-menu-id={item.id} data-section={id} data-movable={editable && item.movable || undefined} className={`menu-item${selected?.id === item.id ? " selected" : ""}${drag?.id === item.id ? " dragging" : ""}${moving === item.id ? " moving" : ""}`} aria-pressed={selected?.id === item.id} aria-label={item.name} title={item.owner === item.name ? item.name : `${item.owner} · ${item.name}`} onKeyDown={e => { delete e.currentTarget.dataset.pointerSelected; }} onBlur={e => { delete e.currentTarget.dataset.pointerSelected; }} onPointerDown={e => { if (e.button === 0) { e.currentTarget.dataset.pointerSelected = "true"; e.currentTarget.focus({ preventScroll: true }); setSelected(old => old?.id === item.id ? null : item); startPointer(e, item); } }} onClick={e => { if (e.detail === 0) setSelected(old => old?.id === item.id ? null : item); }}><MenuBarIcon image={item.image} name={item.name} /></button>) : <span className="menu-empty">{query ? t("没有匹配图标") : t("此分区没有图标")}</span>}
+              {items.length ? items.map(item => <button key={item.id} type="button" data-menu-id={item.id} data-section={id} data-movable={editable && item.movable || undefined} className={`menu-item${selected?.id === item.id ? " selected" : ""}${drag?.id === item.id ? " dragging" : ""}${moving === item.id ? " moving" : ""}`} aria-pressed={selected?.id === item.id} aria-label={item.name} title={item.owner === item.name ? item.name : `${item.owner} · ${item.name}`} onKeyDown={e => { delete e.currentTarget.dataset.pointerSelected; }} onBlur={e => { delete e.currentTarget.dataset.pointerSelected; }} onPointerDown={e => { if (e.button === 0) { e.currentTarget.dataset.pointerSelected = "true"; e.currentTarget.focus({ preventScroll: true }); setSelected(selected?.id === item.id ? null : item); startPointer(e, item); } }} onClick={e => { if (e.detail === 0) setSelected(selected?.id === item.id ? null : item); }}><MenuBarIcon image={item.image} name={item.name} /></button>) : <span className="menu-empty">{query ? t("没有匹配图标") : t("此分区没有图标")}</span>}
             </div>
           </section>;
         })}
-        {settings?.enabled && <div className="menu-selection">{selected ? <><span className="menu-selection-name">{selected.name}{selected.owner !== selected.name && <span>{selected.owner}</span>}</span><ActionButton blocked={busy || moving !== null} className="secondary-button" disabled={!editable} onClick={() => void run(() => System.activateMenuBarItem(selected.id))}>{t("打开图标菜单")}</ActionButton>{(["previous", "next"] as const).map(direction => { const same = state!.items.filter(i => i.section === selected.section); const index = same.findIndex(i => i.id === selected.id); const target = direction === "previous" ? same[index - 1] : same[index + 2]; return <ActionButton blocked={busy || moving !== null} key={direction} className="secondary-button" disabled={!editable || !selected.movable || (direction === "previous" ? index <= 0 : index >= same.length - 1)} onClick={() => move(selected, selected.section, target?.id || 0)}>{direction === "previous" ? t("向左移动") : t("向右移动")}</ActionButton>; })}<button className="menu-clear" onClick={() => setSelected(null)}>{t("取消选择")}</button></> : <span className="menu-selection-hint">{t("点击图标选择，拖动调整位置")}</span>}</div>}
+        {settings?.enabled && <div className="menu-selection">{selected ? <><span className="menu-selection-name">{selected.name}{selected.owner !== selected.name && <span>{selected.owner}</span>}</span><ActionButton blocked={busy || moving !== null} className="secondary-button" disabled={!editable} onClick={() => void run(() => System.activateMenuBarItem(selected.id, selected.pid))}>{t("打开图标菜单")}</ActionButton>{(["previous", "next"] as const).map(direction => { const same = state!.items.filter(i => i.section === selected.section); const index = same.findIndex(i => i.id === selected.id); const target = direction === "previous" ? same[index - 1] : same[index + 2]; return <ActionButton blocked={busy || moving !== null} key={direction} className="secondary-button" disabled={!editable || !selected.movable || (direction === "previous" ? index <= 0 : index >= same.length - 1)} onClick={() => move(selected, selected.section, target?.id || 0)}>{direction === "previous" ? t("向左移动") : t("向右移动")}</ActionButton>; })}<button className="menu-clear" onClick={() => setSelected(null)}>{t("取消选择")}</button></> : <span className="menu-selection-hint">{t("点击图标选择，拖动调整位置")}</span>}</div>}
       </div>}
       {tab === "general" && <div className="settings-card">
         {toggle("usePanel", "使用独立展开栏", "在菜单栏下方显示隐藏图标，适合带刘海的显示器。")}

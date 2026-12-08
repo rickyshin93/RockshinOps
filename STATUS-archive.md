@@ -30,6 +30,22 @@
   2026-10-30 Overview icon changed to network blue; native appearance remains pending. Production reload/devtools menu removal, display-synced window resizing, incremental About refresh, icon sizing, shared page headers/backgrounds and Dock visibility preferences are implemented and have scoped automated/native/browser checks. Final-package native shortcut, Dock/tray appearance and close/reopen regression remain open; older macOS timing path and other desktops are unverified.
 - 2026-10-29: Uninstall discovery and Full Disk Access guidance have automated and scoped native checks. Uninstall acceptance on real applications and complete residual coverage remain open.
 
+## Completed work from 2026-10-28 to 2026-10-29
+
+- 2026-10-29: Published [RockshinOps v0.2.4](https://github.com/rickyshin93/local-ops/releases/tag/v0.2.4) with all current UI, process-control and macOS menu-bar changes. [Four-target signed release CI](https://github.com/rickyshin93/local-ops/actions/runs/40843411356) and main CI passed. Downloaded all assets: 12 SHA-256 checksums, four update signatures, version/branding and installed executable identities verified. Website deployed and live 0.2.4 links checked. LocalOps filenames preserve existing updater relaunch paths; a real installed-version upgrade and remaining desktop/lifecycle cases below were not revalidated.
+
+- 2026-10-28: Released [v0.2.1](https://github.com/rickyshin93/local-ops/releases/tag/v0.2.1) with signed updates. Four-target CI and a loopback fixture upgrade passed. Public 0.2.1 → 0.2.2 upgrade passed with an explicitly supplied proxy; the normal macOS system proxy was not automatically used.
+
+- 2026-10-29: Renamed current product surfaces to RockshinOps, added the blue R/green-dot logo and rounded graphite/bright-blue brand-and-product wordmark with a 2px gap, and tightened sidebar top spacing. Native Dev window/branding, 900px layouts, bilingual website, identity/config preservation and Go/web checks passed. Production builds, installed upgrades, Dock/tray appearance and Windows/Linux desktop branding remain unverified; no publication.
+
+- 2026-10-29: Removed the search input focus border and added ascending/descending header sorting for the five populated connection columns, including numeric ports and sort retention after filtering/refresh. Native Dev search, sort directions and resumed refresh verified; Go tests, frontend tests and typecheck passed. Dev-only; no production build or packaging, and no new tray/lifecycle or Windows/Linux acceptance.
+
+- 2026-10-29: Unified desktop colors around the original bright-green sidebar tile (#24b73f), with coral/orange/blue/slate accents shared by navigation, charts and About sections; action controls and sidebar selection use softer blue, and headings match icon base colors. Native Dev sidebar/CPU rendering and action-text contrast checked; typecheck and frontend tests passed. No production build or packaging per user request.
+
+- 2026-10-29: Increased right-pane body/labels/helper text to 15/14/13px, darkened secondary text and strengthened card separators. Dev native settings/overview/process-table and 900×600 English fixture layouts checked; typecheck passed. Right-pane heading/settings icons now share the sidebar’s Apple-style colored tiles, highlights and shadows. Removed the redundant Energy footer notice; native settings icons and Energy bottom spacing checked, frontend tests passed. Production build and packaging skipped per user request.
+
+- 2026-10-29: Rebuilt About This Computer with a native device image and hardware/software/display/storage groups using real metadata. Chinese/English layouts, narrow-window scrolling and native CPU/GPU core values verified; display dimensions explicitly use logical resolution. Refined this page with gray panels, semibold field labels and coordinated coral/blue/orange/green classification colors (no purple); native Dev appearance and typecheck passed.
+
 ## Completed work from 2026-10-26 to 2026-10-27
 
 - 2026-10-27: Published the [bilingual website](https://rickyshin93.github.io/local-ops/) with English default, responsive layouts and released installer links. Public rendering, language switching and asset integrity verified; [Pages deployment passed](https://github.com/rickyshin93/local-ops/actions/runs/40378884753). Acceptance: goals/2026-10-27-public-website.md.

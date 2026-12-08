@@ -118,7 +118,7 @@ type System struct {
 	info              AppInfo
 	machineReady      chan struct{}
 	mainVisible       atomic.Bool
-	mainInitialized   atomic.Bool
+	mainInitialized   bool // Main-thread state, together with the pending navigation below.
 	pendingPage       string
 	pendingCalculator string
 	checkingUpdates   atomic.Bool
@@ -143,13 +143,11 @@ func (s *System) setMainVisible(visible bool) {
 }
 
 func (s *System) queueOrBroadcastPage(page string) {
-	if s.mainInitialized.Load() {
+	if s.mainInitialized {
 		s.broadcastPage(page)
 		return
 	}
-	s.mu.Lock()
 	s.pendingPage = page
-	s.mu.Unlock()
 }
 
 func (s *System) broadcastPage(page string) {
@@ -166,20 +164,17 @@ func (s *System) broadcastPage(page string) {
 }
 
 func (s *System) sendCalculatorOpened(expression string) error {
-	if s.mainInitialized.Load() {
+	if s.mainInitialized {
 		return CalculatorOpened.Broadcast(expression)
 	}
-	s.mu.Lock()
 	s.pendingCalculator = expression
-	s.mu.Unlock()
 	return nil
 }
 
 func (s *System) flushPendingOpen() {
-	s.mu.Lock()
+	s.mainInitialized = true
 	page, calc := s.pendingPage, s.pendingCalculator
 	s.pendingPage, s.pendingCalculator = "", ""
-	s.mu.Unlock()
 	if page != "" {
 		s.broadcastPage(page)
 	}
@@ -206,8 +201,7 @@ func (s *System) Initialize() Bootstrap {
 	for _, display := range mygo.Screen.Displays() {
 		info.Displays = append(info.Displays, DisplayInfo{Name: display.Label, Width: display.Bounds.Width, Height: display.Bounds.Height, Scale: display.ScaleFactor, Primary: display.Primary})
 	}
-	s.mainInitialized.Store(true)
-	go s.flushPendingOpen()
+	mygo.RunOnMain(s.flushPendingOpen)
 	return Bootstrap{Info: info, Snapshot: snapshot, History: s.monitor.History()}
 }
 func (s *System) Refresh() metrics.Snapshot { return s.refresh(true) }
@@ -354,19 +348,24 @@ func main() {
 			if quitting {
 				return
 			}
-			reclaimTimer = time.AfterFunc(mainIdleReclaim, func() {
+			var timer *time.Timer
+			timer = time.AfterFunc(mainIdleReclaim, func() {
 				mygo.RunOnMain(func() {
+					if reclaimTimer != timer {
+						return
+					}
 					reclaimTimer = nil
 					if quitting || mainWin == nil || mainWin.IsVisible() {
 						return
 					}
 					w := mainWin
 					mainWin = nil
-					service.mainInitialized.Store(false)
+					service.mainInitialized = false
 					service.setMainVisible(false)
 					w.Destroy()
 				})
 			})
+			reclaimTimer = timer
 		}
 		ensureMainWindow := func() *mygo.Window {
 			if mainWin != nil {
@@ -394,17 +393,15 @@ func main() {
 			win.OnHide(func() {
 				setCalculatorFocus(false)
 				service.setMainVisible(false)
+				if hideDockOnClose && !quitting {
+					mygo.App.Dock.Hide()
+				}
 				scheduleReclaim()
 			})
 			win.OnClose(func(e *mygo.CloseEvent) {
 				if !quitting {
 					e.PreventDefault()
 					win.Hide()
-					service.setMainVisible(false)
-					if hideDockOnClose {
-						mygo.App.Dock.Hide()
-					}
-					scheduleReclaim()
 				}
 			})
 			mainWin = win
@@ -568,6 +565,11 @@ func main() {
 		service.mu.Unlock()
 		mygo.App.OnLocaleChanged(func(language string) {
 			localization.SetLanguage(language)
+			if runtime.GOOS == "darwin" {
+				if _, err := menubar.Native("localize", menuBarStrings()); err != nil {
+					log.Printf("localize menu bar: %v", err)
+				}
+			}
 			if awake != nil {
 				awake.localize()
 			}

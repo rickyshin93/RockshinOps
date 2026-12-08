@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mergeMenuBarImages, moveMenuBarItem, reconcileMenuBarState } from "../src/menu-bar-layout";
+import { currentMenuBarItem, mergeMenuBarImages, moveMenuBarItem, reconcileMenuBarState } from "../src/menu-bar-layout";
 import type { Item } from "../src/mygo";
 
 const item = (id: number, section: string): Item => ({ id, pid: 42, section, name: String(id), owner: "test", image: "", x: id * 20, width: 20, movable: true });
@@ -17,19 +17,19 @@ test("capture events survive stale reads without undoing moves or crossing proce
 });
 test("moving an icon updates section and inserts before the target immediately", () => {
   const original = [item(1, "visible"), item(2, "visible"), item(3, "hidden"), item(4, "hidden")];
-  const result = moveMenuBarItem(original, 2, "hidden", 4);
+  const result = moveMenuBarItem(original, item(2, ""), "hidden", 4);
   expect(result.filter(i => i.section === "hidden").map(i => i.id)).toEqual([3, 2, 4]);
   expect(result.filter(i => i.section === "visible").map(i => i.id)).toEqual([1]);
   expect(original[1]!.section).toBe("visible");
 });
 test("dropping on a section appends, and reordering does not duplicate an item", () => {
   const original = [item(1, "visible"), item(2, "hidden"), item(3, "hidden")];
-  expect(moveMenuBarItem(original, 1, "hidden").filter(i => i.section === "hidden").map(i => i.id)).toEqual([2, 3, 1]);
-  expect(moveMenuBarItem(original, 3, "hidden", 2).filter(i => i.section === "hidden").map(i => i.id)).toEqual([3, 2]);
+  expect(moveMenuBarItem(original, item(1, ""), "hidden").filter(i => i.section === "hidden").map(i => i.id)).toEqual([2, 3, 1]);
+  expect(moveMenuBarItem(original, item(3, ""), "hidden", 2).filter(i => i.section === "hidden").map(i => i.id)).toEqual([3, 2]);
 });
 test("revealing an icon previews the native slot immediately beside the divider", () => {
   const original = [item(1, "visible"), item(2, "visible"), item(3, "hidden")];
-  expect(moveMenuBarItem(original, 3, "visible").filter(i => i.section === "visible").map(i => i.id)).toEqual([3, 1, 2]);
+  expect(moveMenuBarItem(original, item(3, ""), "visible").filter(i => i.section === "visible").map(i => i.id)).toEqual([3, 1, 2]);
 });
 
 test("unchanged polling retains the rendered state, while visible changes are detected", async () => {
@@ -51,4 +51,19 @@ test("unchanged polling retains the rendered state, while visible changes are de
   const renamed = reconcileMenuBarState(original, { ...original, items: [{ ...original.items[0]!, name: "Renamed" }, original.items[1]!] });
   expect(renamed.items[0]!.name).toBe("Renamed");
   expect(renamed.items).not.toBe(original.items);
+});
+
+test("a vanished icon cannot be inserted into a section by a stale drag", () => {
+  const current = [item(2, "visible")];
+  expect(moveMenuBarItem(current, item(7, "hidden"), "visible")).toBe(current);
+  expect(moveMenuBarItem(current, item(7, "hidden"), "hidden")).toBe(current);
+});
+
+test("selection and drags follow the current owner and section", () => {
+  const selected = item(1, "hidden");
+  const moved = item(1, "visible");
+  expect(currentMenuBarItem([moved], selected)).toBe(moved);
+  const restarted = [{ ...moved, pid: 89 }];
+  expect(currentMenuBarItem(restarted, selected)).toBeUndefined();
+  expect(moveMenuBarItem(restarted, selected, "hidden")).toBe(restarted);
 });

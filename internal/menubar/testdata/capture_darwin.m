@@ -28,13 +28,21 @@ static void *fixtureSymbol(void *handle,const char *name) {
 void rockshin_menubar_action(char *action) {}
 void rockshin_menubar_image(unsigned int wid, int pid, const char *image) { notifications++; }
 
+@interface VisiblePanel : MBPanel
+@end
+@implementation VisiblePanel
+- (BOOL)isVisible { return YES; }
+@end
+
 @interface CaptureSubject : MBManager
 @property CGFloat position;
+@property NSArray *renderedItems;
 @end
 @implementation CaptureSubject
+- (void)renderPanel { self.renderedItems=self.panelItems; }
 - (NSArray *)items {
     NSMutableArray *items=[NSMutableArray new];
-    for(int wid=1;wid<=4;wid++)[items addObject:@{@"id":@(wid),@"pid":@42,@"name":[@(wid) stringValue],@"x":@(self.position+(wid==4?-9000:wid*24)),@"width":@24,@"section":wid==4?@"alwaysHidden":@"visible",@"image":self.imageURLs[@(wid)] ?: @""}];
+    for(int wid=1;wid<=4;wid++)[items addObject:@{@"id":@(wid),@"pid":@42,@"name":[@(wid) stringValue],@"x":@(self.position+(wid==4?-9000:wid*24)),@"width":@24,@"section":wid==4?@"alwaysHidden":@"visible",@"image":self.imageURLs[@[@(wid),@42]] ?: @""}];
     return items;
 }
 @end
@@ -54,7 +62,7 @@ int main(void) { @autoreleasepool {
     fixtureImage=rep.CGImage;
     CaptureSubject *subject=[CaptureSubject new];
     subject.settings=@{@"captureTimeoutSeconds":@0.5};
-    NSButton *first=[NSButton new],*slow=[NSButton new];first.tag=1;slow.tag=2;subject.panelButtons=@[first,slow];
+    MBItemButton *first=[MBItemButton new],*slow=[MBItemButton new];first.tag=1;slow.tag=2;first.itemPID=slow.itemPID=42;subject.panelButtons=@[first,slow];
     CFAbsoluteTime start=CFAbsoluteTimeGetCurrent();
     [subject captureImages:YES];
     while(!first.image && CFAbsoluteTimeGetCurrent()-start<1)spin(0.001);
@@ -63,7 +71,7 @@ int main(void) { @autoreleasepool {
     CHECK(subject.capturing,"fast icon must display while slow capture is pending");
     waitForCapture(subject);
     CHECK(first.image && slow.image,"both successful captures must appear");
-    CHECK([subject.imageURLs[@4] length]>0,"cold offscreen always-hidden icon must be captured without expanding");
+    CHECK(([subject.imageURLs[@[@4,@42]] length]>0),"cold offscreen always-hidden icon must be captured without expanding");
     CHECK([subject.lastError isEqual:@"无法捕获菜单栏图标：3"],"capture errors must remain visible");
     int before=batches;
     for(int i=0;i<3;i++){[subject state];spin(.35);}
@@ -77,18 +85,27 @@ int main(void) { @autoreleasepool {
     lateSlow=YES;[subject captureImages:NO];spin(.6);
     CHECK(!subject.capturing,"a stalled screenshot must not hold the capture lock");
     CHECK([subject.lastError isEqual:@"部分菜单栏图标捕获超时，可点击刷新重试。"],"timeout must be reported explicitly");
+    NSImage *priorImage=slow.image;
+    slow.itemPID=73;
     int delivered=notifications;spin(.25);
     CHECK(notifications==delivered,"a late callback from an expired batch must not overwrite newer images");
     lateSlow=NO;before=captures;[subject captureImages:NO];
     waitForCapture(subject);
     fprintf(stderr,"retry_captures=%d still_capturing=%d\n",captures-before,subject.capturing);
     CHECK(captures==before+4 && !subject.capturing,"refresh must work after a stalled screenshot");
+    CHECK(slow.image==priorImage,"a late image for another owner must not replace the current button image");
     before=batches;fixturePermission=NO;[subject captureImages:NO];spin(.05);
     CHECK(batches==before,"denied capture permission must not start discovery");
     fixturePermission=YES;[subject state];waitForCapture(subject);
     CHECK(batches==before+1,"restored capture permission must retry missing images");
     before=captures;[subject captureImages:NO];[subject captureImages:NO];[subject captureImages:NO];waitForCapture(subject);
     CHECK(captures==before+8 && !subject.capturing,"refresh clicks during capture must coalesce into one follow-up batch");
+    subject.panel=[VisiblePanel new];
+    subject.panelItems=@[@{@"id":@99,@"pid":@7}];
+    NSMenuItem *refresh=[NSMenuItem new]; refresh.representedObject=@"refresh";
+    [subject contextAction:refresh];
+    CHECK([subject.renderedItems isEqual:[subject items]],"refresh must replace exited panel buttons with the current items");
+    waitForCapture(subject);
     fixtureAPI=NO;[subject captureImages:NO];
     CHECK(!subject.capturing && [subject.lastError isEqual:@"当前系统不支持菜单栏窗口捕获。"],"missing runtime API must fail explicitly");
     return failures?1:0;

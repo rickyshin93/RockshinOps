@@ -31,6 +31,30 @@ uint64_t lo_sysctl_number(const char *name) {
     return value;
 }
 
+lo_machine_identity lo_read_machine_identity(void) {
+    lo_machine_identity identity = {0};
+    io_registry_entry_t product = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/product");
+    if (product) {
+        CFTypeRef name = IORegistryEntryCreateCFProperty(product, CFSTR("product-name"), kCFAllocatorDefault, 0);
+        if (name && CFGetTypeID(name) == CFDataGetTypeID()) {
+            CFIndex length = CFDataGetLength(name);
+            if (length > 0 && length < sizeof(identity.name))
+                memcpy(identity.name, CFDataGetBytePtr(name), length);
+        }
+        if (name) CFRelease(name);
+        IOObjectRelease(product);
+    }
+    io_service_t platform = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"));
+    if (platform) {
+        CFTypeRef serial = IORegistryEntryCreateCFProperty(platform, CFSTR(kIOPlatformSerialNumberKey), kCFAllocatorDefault, 0);
+        if (serial && CFGetTypeID(serial) == CFStringGetTypeID())
+            CFStringGetCString(serial, identity.serial, sizeof(identity.serial), kCFStringEncodingUTF8);
+        if (serial) CFRelease(serial);
+        IOObjectRelease(platform);
+    }
+    return identity;
+}
+
 int lo_read_cpu(lo_cpu **out, int *count) {
     natural_t cores = 0;
     processor_info_array_t info;

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.13
+
+- Fix stale macOS menu bar items after apps recreate their icons, and verify the target item and its position when moving it.
+- Keep the Dock and window navigation consistent when hiding and reopening the main window.
+- Read available Mac hardware identity without waiting for an unrelated Activation Lock query.
+
+### 中文
+
+- 修复 macOS 应用重建菜单栏图标后，旧图标仍显示或提示已退出的问题，移动时核对目标和位置。
+- 修复主窗口隐藏、重新打开时的 Dock 图标和页面跳转问题。
+- 改善 Mac 硬件信息读取，避免等待无关的激活锁查询。
+
 ## 0.3.12
 
 - Reduce macOS monitoring overhead while the main window is hidden and keep menu bar metrics and history up to date.

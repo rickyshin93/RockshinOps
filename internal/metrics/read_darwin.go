@@ -227,7 +227,13 @@ func ReadMachine(timeout time.Duration) Machine {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	output, err := exec.CommandContext(ctx, "/usr/sbin/system_profiler", "-json", "SPHardwareDataType", "SPDisplaysDataType").Output()
+	identity := C.lo_read_machine_identity()
+	info.Name, info.SerialNumber = C.GoString(&identity.name[0]), C.GoString(&identity.serial[0])
+	args := []string{"-json", "SPDisplaysDataType"}
+	if info.Name == "" || info.SerialNumber == "" {
+		args = append(args, "SPHardwareDataType")
+	}
+	output, err := exec.CommandContext(ctx, "/usr/sbin/system_profiler", args...).Output()
 	if err != nil {
 		failures = append(failures, "system_profiler: "+err.Error())
 	} else if err := decodeMachineProfile(output, &info); err != nil {
@@ -256,10 +262,11 @@ func decodeMachineProfile(data []byte, info *Machine) error {
 	if err := json.Unmarshal(data, &profile); err != nil {
 		return fmt.Errorf("system_profiler: %w", err)
 	}
-	if len(profile.Hardware) == 0 {
+	if len(profile.Hardware) > 0 {
+		info.Name, info.SerialNumber = profile.Hardware[0].Name, profile.Hardware[0].Serial
+	} else if info.Name == "" || info.SerialNumber == "" {
 		return fmt.Errorf("system_profiler: missing hardware information")
 	}
-	info.Name, info.SerialNumber = profile.Hardware[0].Name, profile.Hardware[0].Serial
 	if len(profile.Displays) > 0 && profile.Displays[0].Cores != "" {
 		cores, err := strconv.Atoi(profile.Displays[0].Cores)
 		if err != nil || cores <= 0 {

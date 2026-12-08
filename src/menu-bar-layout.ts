@@ -34,11 +34,18 @@ export function sameMenuBarState(a: State, b: State): boolean {
     });
 }
 
+export type MenuBarIdentity = Pick<Item, "id" | "pid">;
+
+export function currentMenuBarItem(items: Item[], identity: MenuBarIdentity | null) {
+  return identity && items.find(item => item.id === identity.id && item.pid === identity.pid);
+}
+
 // Preview the exact move requested from macOS; the native result confirms it.
-export function moveMenuBarItem(items: Item[], id: number, section: string, before = 0): Item[] {
-  const original = items.find(item => item.id === id)!;
+export function moveMenuBarItem(items: Item[], identity: MenuBarIdentity, section: string, before = 0): Item[] {
+  const original = currentMenuBarItem(items, identity);
+  if (!original) return items;
   const moving = { ...original, section };
-  const remaining = items.filter(item => item.id !== id);
+  const remaining = items.filter(item => item.id !== original.id);
   const target = before ? remaining.findIndex(item => item.id === before)
     : section === "visible" && original.section !== section ? remaining.findIndex(item => item.section === section) : -1;
   const last = remaining.reduce((index, item, current) => item.section === section ? current : index, -1);

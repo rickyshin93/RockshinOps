@@ -680,7 +680,7 @@ export interface WiFiState {
 // ---- Services ----
 
 export const System = {
-  activateMenuBarItem: bind<[number], State>("System.ActivateMenuBarItem", (id: number) => [id]),
+  activateMenuBarItem: bind<[number, number], State>("System.ActivateMenuBarItem", (id: number, pid: number) => [id, pid]),
   calculatorClearHistory: bind<[], void>("System.CalculatorClearHistory", () => []),
   calculatorCommit: bind<[string], CalculationEntry>("System.CalculatorCommit", (expression: string) => [expression]),
   calculatorCopy: bind<[string], void>("System.CalculatorCopy", (value: string) => [value]),
@@ -733,7 +733,7 @@ export const System = {
   menuBarPermission: bind<[string], State>("System.MenuBarPermission", (permission: string) => [permission]),
   /** MenuBarPreview renders items against the latest snapshot without saving them. */
   menuBarPreview: bind<[string[]], MenuBarPreview>("System.MenuBarPreview", (items: string[]) => [items]),
-  moveMenuBarItem: bind<[number, number, string, number], State>("System.MoveMenuBarItem", (id: number, pid: number, section: string, before: number) => [id, pid, section, before]),
+  moveMenuBarItem: bind<[number, number, string, number, number], State>("System.MoveMenuBarItem", (id: number, pid: number, section: string, before: number, beforePID: number) => [id, pid, section, before, beforePID]),
   openDeviceSettings: bind<[string], void>("System.OpenDeviceSettings", (section: string) => [section]),
   openFullDiskAccessSettings: bind<[], void>("System.OpenFullDiskAccessSettings", () => []),
   /** OpenShortcutSettings opens the Keyboard settings, where Spotlight's shortcut is turned off. */
