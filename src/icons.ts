@@ -1,9 +1,9 @@
 import {
-  Activity, Bluetooth, Headphones, Volume2, Mouse,
+  Accessibility, Activity, Bluetooth, Headphones, Volume2, Mouse, Monitor,
   AppWindow, ArrowDownToLine, ArrowLeftRight, Battery, BrushCleaning,
-  Calculator, ClipboardList, Delete, Pencil, Check, ChevronDown, ChevronRight, Cpu, Folder, Globe, Gpu, HardDrive,
+  Calculator, ClipboardList, ClipboardPaste, ClipboardType, Delete, Pencil, Check, ChevronDown, ChevronRight, Cpu, Folder, Globe, Gpu, HardDrive,
   Gauge, Info, Layers, LayoutGrid, PanelTop, Laptop, List, MemoryStick, Pause, Play, RefreshCw,
-  Search, Settings, Thermometer, Fan, X, Zap, Star, Copy, EthernetPort, Power, ArrowLeft, File, FileText, FilePlus, FolderOpen, Pin, ScanSearch, Trash2, createElement, type IconNode,
+  Search, Settings, Thermometer, Fan, X, Zap, Star, Copy, EthernetPort, Power, ArrowLeft, File, FileText, FilePlus, FolderOpen, Pin, ScanSearch, ScreenShare, Trash2, createElement, type IconNode,
 } from "lucide";
 
 const wifi: IconNode = [
@@ -22,12 +22,15 @@ const icons: Record<string, IconNode> = {
   bluetooth: Bluetooth,
   headphones: Headphones,
   speaker: Volume2,
+  monitor: Monitor,
   mouse: Mouse,
   star: Star,
   pin: Pin,
   snippet: FileText,
   "save-snippet": FilePlus,
   copy: Copy,
+  paste: ClipboardPaste,
+  "paste-plain": ClipboardType,
   ports: EthernetPort,
   settings: Settings,
   launcher: Search,
@@ -36,6 +39,8 @@ const icons: Record<string, IconNode> = {
   backspace: Delete,
   pencil: Pencil,
   menubar: PanelTop,
+  accessibility: Accessibility,
+  screenRecording: ScreenShare,
   down: ChevronDown,
   check: Check,
   overview: Gauge,

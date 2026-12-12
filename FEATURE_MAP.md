@@ -9,10 +9,21 @@ The main WebView uses `#navigation [data-page]` to select a page. `src/main.ts` 
 | Processes and apps | `processes`, `apps`, `#search` | `src/views.ts`, `src/table-window.ts`, `src/app-uninstall.ts`, `process_control.go` |
 | Connections and developer ports | `connections`, `[data-connection-mode=ports]` | `src/connections.ts`, `src/ports-view.ts`, `ports.go` |
 | Wi-Fi, Bluetooth, sound | `devices` | `src/devices-view.ts`, `device_connectivity.go` |
+| External displays (macOS) | `devices` → `[data-display-keys]`, `[data-display-control]` | `src/devices-view.ts`, `src/main.ts`, `device_connectivity.go`, `internal/displays/` |
 | Quick Cleanup, space and trash | `cleanup` | `src/cleanup-view.tsx`, `src/space-view.tsx`, `cleanup.go`, `space.go` |
 | Menu bar and native tray | `menubar`, native status item | `src/menu-bar-view.tsx`, `menu_bar.go`, `tray_publisher.go`, `main.go` |
-| Launcher | `launcher` settings, shortcut opens `launcher.html` | `src/launcher.ts`, `launcher.go`, `internal/fileindex/` |
-| Clipboard and calculator | `clipboard`, `calculator` | `src/clipboard-view.ts`, `src/calculator-view.tsx`, `clipboard_history.go`, `calculator.go` |
+| Keep Awake (macOS) | Tray → Keep Awake → Automatic Sessions… or Keep Awake with Lid Closed… during a session. End Current Session in either menu. | `keep_awake.go`, `keep_awake_rules.go`, `keep_awake_darwin.go`, `keep_awake_darwin.m`, `keep_awake_lid*.go` |
+| Launcher | `launcher` settings, shortcut opens `launcher.html`, `#launcher-input`, `[data-kind]`, Enter confirms, Esc cancels | `src/launcher.ts`, `launcher.go`, `launcher_actions.go`, `launcher_conversion.go`, `launcher_usage.go`, `internal/fileindex/` |
+| Clipboard and calculator | `clipboard`, Launcher ⌘4, `[data-clipboard-paste]`, `[data-clipboard-plain]`, `calculator` | `src/clipboard-view.ts`, `src/main.ts`, `src/calculator-view.tsx`, `clipboard_history.go`, `clipboard_paste*.go`, `clipboard_paste_darwin.m`, `calculator.go` |
 | Machine and preferences | `about`, `settings` | `src/views.ts`, `src/settings-view.tsx`, `preferences.go` |
+| Silent alerts | `settings` → `#alerts-title`, `[data-action^="toggle-alert-"]` | `src/settings-view.tsx`, `alerts.go`, `internal/metrics/monitor.go`, `rockshinops.json` |
 
 Run the desktop with `bun run dev`. Check chart and sensor behavior with `bun test tests/charts.test.ts tests/history.test.ts tests/sensors.test.ts`. Full local verification on Apple Silicon uses `bun run test:go`, `bun run test:web`, `bun run typecheck`, `bun run build:web` and `sh scripts/mygo.sh build -platform darwin/arm64`. Inspect the packaged app's live tray and close/reopen separately.
+
+Check Keep Awake with `sh scripts/go.sh test . -run "Awake|IdleSleepAssertion|Lid" -count=1`. Lid tests substitute an in-memory power setting. For device acceptance, inspect `pmset -g assertions` and `pmset -g` before and after ending a session, including while the main window is hidden.
+
+Check Launcher and Clipboard with `sh scripts/go.sh test . -run "Launcher|Clipboard" -count=1` and `bun test tests/clipboard-actions.test.ts tests/launcher-settings.test.tsx tests/i18n.test.ts`. Verify actual focus handoff in an isolated macOS editor separately.
+
+Check external displays with `sh scripts/go.sh test -race ./internal/displays` on macOS and `bun test tests/devices.test.ts tests/i18n.test.ts`. Verify physical keys, DDC/CI readback and audio routing on an attached monitor separately.
+
+Check silent alerts with `sh scripts/go.sh test -race . ./internal/metrics -run 'Alert|BackgroundMode' -count=1` and `bun test tests/settings-alerts.test.tsx tests/i18n.test.ts`. Verify notification permission and delivery with a packaged app separately.

@@ -73,6 +73,8 @@ func applyReviewed(ctx context.Context, paths []string, verify, apply func(strin
 			outcome.Failed = append(outcome.Failed, CleanupFailure{Path: path, Error: err.Error()})
 		} else if err := verify(path); err != nil {
 			outcome.Failed = append(outcome.Failed, CleanupFailure{Path: path, Changed: ctx.Err() == nil, Error: err.Error()})
+		} else if err := ctx.Err(); err != nil {
+			outcome.Failed = append(outcome.Failed, CleanupFailure{Path: path, Error: err.Error()})
 		} else if err := apply(path); err != nil {
 			outcome.Failed = append(outcome.Failed, CleanupFailure{Path: path, Error: err.Error()})
 		} else {

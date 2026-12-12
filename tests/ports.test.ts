@@ -57,11 +57,14 @@ test("port view escapes native values and keeps favorite, empty, stale and failu
     expect(html).toContain('&lt;img');
     expect(html).not.toContain('<img src=x');
     expect(html).toContain('data-copy-port="127.0.0.1:3000"');
-    expect(html).toContain('data-port-process="42"');
+    expect(html).toContain('class="port-details" disabled');
     expect(html).toContain(t("未发现监听"));
     expect(html).toContain(t("本机回环"));
     expect(html).toContain('class="icon-button port-close" disabled');
     const owned = { ...state, connections: { ...state.connections, items: [{ ...listener, processIdentity: "111" }] }, processes: { items: [{ pid: 42, identity: "111", name: "node" } as Process] } } as ViewState;
+    const reused = { ...owned, processes: { items: [{ pid: 42, identity: "222", name: "other" } as Process] } } as ViewState;
+    expect(portsView(owned)).toContain('data-port-process="42" data-identity="111"');
+    expect(portsView(reused)).not.toContain('data-port-process="42"');
     expect(portsView(owned)).toContain('data-close-port="3000:42:111"');
     expect(portsView(owned)).toContain('app-icon process-system-icon');
     const withApp = { ...owned, info: { machine: { platform: "darwin" } }, processes: { items: [{ pid: 42, identity: "111", name: "node", app: "/Applications/My App.app" } as Process] } } as ViewState;

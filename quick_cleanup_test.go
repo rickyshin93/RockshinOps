@@ -127,3 +127,18 @@ func TestQuickCleanupRejectsRedirectedRoot(t *testing.T) {
 		t.Fatalf("redirected cleanup root accepted: %+v, %v", result, err)
 	}
 }
+
+func TestReviewedMoveCancelledDuringVerification(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	outcome := applyReviewed(ctx, []string{"first", "second"}, func(string) error {
+		cancel()
+		return nil
+	}, func(path string) error {
+		t.Errorf("moved %s after cancellation", path)
+		return nil
+	})
+	if len(outcome.Succeeded) != 0 || len(outcome.Failed) != 2 || outcome.Failed[0].Changed {
+		t.Fatalf("cancelled items must remain available for review: %+v", outcome)
+	}
+}

@@ -60,3 +60,12 @@ func TestServesFileTypeIcons(t *testing.T) {
 		t.Fatal("folder and PDF icons are the same")
 	}
 }
+
+func TestAcceptsMixedCaseBundleExtension(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("app icons come from NSWorkspace")
+	}
+	if rec := get("/System/Applications/Calculator.APP"); rec.Code == http.StatusBadRequest {
+		t.Fatal("mixed-case app bundle was rejected before loading its icon")
+	}
+}

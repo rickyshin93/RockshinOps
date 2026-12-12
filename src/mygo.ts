@@ -4,6 +4,12 @@ import { bind, event, type Channel } from "mygo-runtime";
 
 // ---- Types ----
 
+export interface AlertPreferences {
+  cpu: boolean;
+  disk: boolean;
+  power: boolean;
+}
+
 export interface AppFile {
   path: string;
   reason: string;
@@ -231,6 +237,13 @@ export interface Disk {
   error: string;
 }
 
+export interface DisplayControls {
+  items: ExternalDisplay[];
+  access: boolean;
+  listening: boolean;
+  error: string;
+}
+
 export interface DisplayInfo {
   name: string;
   width: number;
@@ -244,6 +257,16 @@ export interface ElectricalReading {
   kind: string;
   value: number | null;
   source: string;
+}
+
+export interface ExternalDisplay {
+  id: string;
+  name: string;
+  brightness: number | null;
+  volume: number | null;
+  audioOutput: string;
+  brightnessError: string;
+  volumeError: string;
 }
 
 export interface FanReading {
@@ -293,20 +316,24 @@ export interface Item {
 
 export interface LauncherResult {
   id: string;
-  /** app, file, folder, calculation or clipboard */
   kind: string;
   title: string;
   subtitle: string;
   path: string;
+  action?: string;
+  confirmation?: string;
   approximate?: boolean;
   grouping?: string;
+  clipboardImageText?: boolean;
   clipboardImage?: boolean;
   clipboardPinned?: boolean;
 }
 
 export interface LauncherSearch {
   items: LauncherResult[];
+  message?: string;
   calculatorError?: string;
+  pasteTarget?: PasteTarget;
   clipboardStatus?: string;
   clipboardWarning?: string;
   clipboardCount?: number;
@@ -394,6 +421,12 @@ export interface NetworkInterface {
   ready: boolean;
 }
 
+export interface PasteTarget {
+  version: number;
+  name: string;
+  accessible: boolean;
+}
+
 export interface PowerAssertion {
   pid: number;
   process: string;
@@ -412,6 +445,8 @@ export interface PowerAssertions {
 }
 
 export interface Preferences {
+  alerts: AlertPreferences;
+  displayKeys: boolean;
   hideDockOnClose: boolean;
   updateUseSystemProxy: boolean;
   language: string;
@@ -681,6 +716,7 @@ export interface WiFiState {
 
 export const System = {
   activateMenuBarItem: bind<[number, number], State>("System.ActivateMenuBarItem", (id: number, pid: number) => [id, pid]),
+  alertError: bind<[], string>("System.AlertError", () => []),
   calculatorClearHistory: bind<[], void>("System.CalculatorClearHistory", () => []),
   calculatorCommit: bind<[string], CalculationEntry>("System.CalculatorCommit", (expression: string) => [expression]),
   calculatorCopy: bind<[string], void>("System.CalculatorCopy", (value: string) => [value]),
@@ -711,6 +747,7 @@ export const System = {
   deviceAction: bind<[string, string, number], DeviceState>("System.DeviceAction", (action: string, id: string, value: number) => [action, id, value]),
   devices: bind<[], DeviceState>("System.Devices", () => []),
   discardTrashReview: bind<[number], void>("System.DiscardTrashReview", (reviewID: number) => [reviewID]),
+  displayControls: bind<[boolean], DisplayControls>("System.DisplayControls", (force: boolean) => [force]),
   emptySpaceTrash: bind<[number], SpaceTrashOutcome>("System.EmptySpaceTrash", (reviewID: number) => [reviewID]),
   /** An absent file means no favorites, including on upgrades. */
   favoritePorts: bind<[], number[]>("System.FavoritePorts", () => []),
@@ -738,6 +775,7 @@ export const System = {
   openFullDiskAccessSettings: bind<[], void>("System.OpenFullDiskAccessSettings", () => []),
   /** OpenShortcutSettings opens the Keyboard settings, where Spotlight's shortcut is turned off. */
   openShortcutSettings: bind<[], void>("System.OpenShortcutSettings", () => []),
+  pasteClipboardHistory: bind<[string, boolean, number], void>("System.PasteClipboardHistory", (id: string, plain: boolean, version: number) => [id, plain, version]),
   preferences: bind<[], Preferences>("System.Preferences", () => []),
   prepareSpaceTrash: bind<[number], TrashReview>("System.PrepareSpaceTrash", (id: number) => [id]),
   processes: bind<[], ProcessList>("System.Processes", () => []),
@@ -761,6 +799,7 @@ export const System = {
   scanWiFi: bind<[], WiFiNetwork[]>("System.ScanWiFi", () => []),
   setCalculatorInputActive: bind<[boolean], void>("System.SetCalculatorInputActive", (active: boolean) => [active]),
   setClipboardPinned: bind<[string, boolean], void>("System.SetClipboardPinned", (id: string, pinned: boolean) => [id, pinned]),
+  setDisplayLevel: bind<[string, string, number], DisplayControls>("System.SetDisplayLevel", (id: string, control: string, percent: number) => [id, control, percent]),
   setLauncher: bind<[boolean, boolean, string], LauncherSettings>("System.SetLauncher", (enabled: boolean, files: boolean, shortcut: string) => [enabled, files, shortcut]),
   setLauncherWeChat: bind<[boolean], LauncherSettings>("System.SetLauncherWeChat", (enabled: boolean) => [enabled]),
   setOpenAtLogin: bind<[boolean], StartupSettings>("System.SetOpenAtLogin", (enabled: boolean) => [enabled]),
@@ -787,6 +826,7 @@ export const events = {
   launcherHidden: event<boolean>("launcherHidden"),
   launcherAppsChanged: event<boolean>("launcherAppsChanged"),
   metricsChanged: event<Snapshot>("metricsChanged"),
+  alertErrorChanged: event<string>("alertErrorChanged"),
   settingsOpened: event<boolean>("settingsOpened"),
   menuBarSettingsOpened: event<boolean>("menuBarSettingsOpened"),
   menuBarImageChanged: event<ImageUpdate>("menuBarImageChanged"),

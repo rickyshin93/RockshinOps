@@ -2,7 +2,7 @@ import { t, i18n, ensureLanguage, resolveLanguage, type Language } from "./i18n"
 import { appUninstallStatus, bindAppUninstall, syncAppSelection } from "./app-uninstall";
 import { calculatorInputTransitions } from "./calculator-navigation";
 import { isMyGo, locale, onLocaleChange } from "mygo-runtime";
-import { System, events, type DeviceState, type Preferences, type Snapshot } from "./mygo";
+import { System, events, type DeviceState, type LauncherSearch, type Preferences, type Snapshot } from "./mygo";
 import { formatBytes, formatCapacity, formatMemory, formatRate, percent, timeLabel } from "./format";
 import { icon } from "./icons";
 import { bindChartInspection } from "./chart-inspection";
@@ -14,10 +14,11 @@ import { singleFlight } from "./single-flight";
 import { installSortControl } from "./dropdown";
 import { nextConnectionSort, type ConnectionSortKey } from "./connections";
 import { listeningPorts, portActionKey } from "./ports";
-import { menuBarChoices, preferencesDirty } from "./settings";
+import { alertKinds, menuBarChoices, preferencesDirty } from "./settings";
 import type { CalculatorDraft } from "./react-pages";
+import { clipboardIntent, pasteError } from "./clipboard-ui";
 import { showClipboardPreview, showClipboardSnippetDialog } from "./clipboard-view";
-import { actionControls, connectionSubtitle, processSubtitle, filterControls, metricPages, navigation, pages, renderBody, type Page, type ViewState } from "./views";
+import { actionControls, canQuit, matchesSelection, selectedProcess, connectionSubtitle, processSubtitle, filterControls, metricPages, navigation, pages, renderBody, type Page, type ViewState } from "./views";
 
 const el = (id: string) => document.getElementById(id)!;
 const hasClipboardHistory = isMyGo() && navigator.userAgent.includes("Mac");
@@ -28,8 +29,9 @@ const state: ViewState = {
   devices: null, deviceBusy: "", deviceError: "", deviceNetworks: null, deviceVolumeDraft: null,
   startup: null, startupBusy: false, startupError: "",
   launcher: null, launcherBusy: false, launcherError: "",
-  preferences: null, hideDockDraft: false, updateProxyDraft: false, menuBarDraft: [], trayPreview: null, languageDraft: "system", preferencesBusy: false, preferencesError: "",
+  preferences: null, displayKeysDraft: false, hideDockDraft: false, updateProxyDraft: false, menuBarDraft: [], trayPreview: null, languageDraft: "system", preferencesBusy: false, preferencesError: "",
   sidebarToolsDraft: { calculator: false, clipboard: false },
+  alertDraft: { cpu: false, disk: false, power: false }, alertError: "",
 };
 const calculatorDraft: CalculatorDraft = {
   expression: "",
@@ -131,7 +133,7 @@ function renderNow(filters = false) {
   if (state.page === "menubar") subtitle = t("管理系统菜单栏图标、分区与外观");
   if (state.page === "about" && state.info) subtitle = state.info.machine.name || state.info.machine.model;
   if (state.page === "connections") subtitle = connectionSubtitle(state);
-  if (state.page === "devices") subtitle = `${t("Wi-Fi、蓝牙设备与声音输出")}${state.devices?.updatedAt ? ` · ${timeLabel(state.devices.updatedAt)}` : ""}`;
+  if (state.page === "devices") subtitle = `${t("Wi-Fi、蓝牙、外接显示器与声音输出")}${state.devices?.updatedAt ? ` · ${timeLabel(state.devices.updatedAt)}` : ""}`;
   if (state.page === "processes") subtitle = processSubtitle(state);
   if (el("page-title").textContent !== title) el("page-title").textContent = title;
   if (el("page-subtitle").textContent !== subtitle) el("page-subtitle").textContent = subtitle;
@@ -178,6 +180,17 @@ function renderNow(filters = false) {
       if (live && renderedPage === state.page) updateLiveContent(el("page-body"), body);
       else el("page-body").innerHTML = body;
     }
+    if (state.page === "devices") {
+      for (const key of displayDrafts.keys()) {
+        if (!document.getElementById(key)) displayDrafts.delete(key);
+      }
+      for (const slider of document.querySelectorAll<HTMLInputElement>("[data-display-control]")) {
+        if (!displayDrafts.has(slider.id)) {
+          slider.value = slider.defaultValue;
+          showDisplayDraft(slider);
+        }
+      }
+    }
     if (state.page === "devices" && state.deviceVolumeDraft == null) {
       const slider = document.getElementById("device-volume") as HTMLInputElement | null;
       if (slider) slider.value = String(Math.round(state.devices?.audio.volume ?? 0));
@@ -188,6 +201,7 @@ function renderNow(filters = false) {
     renderedBody = body;
     if (state.page === "apps") syncAppSelection(el("page-body"));
   }
+  displayedClipboard = state.page === "clipboard" ? state.clipboardHistory : null;
   refreshChartInspection();
   if (activityPosition) {
     const scroll = el("page-body").querySelector<HTMLElement>(".activity-scroll");
@@ -232,17 +246,17 @@ function renderSidebarTools() {
   }
 }
 function recordProcessSample() {
-  const process = state.processes?.items.find(item => item.pid === state.selectedProcess);
+  const process = selectedProcess(state);
   if (!process || !state.processes) return;
   const at = state.processes.updatedAt;
   const history = (state.processHistory || []).filter(point => Date.parse(point.at) > Date.parse(at) - 60_000);
   if (history.at(-1)?.at !== at) history.push({ at, cpu: process.cpuReady ? process.cpu : null, memory: process.memory, gpu: null, diskRead: null, diskWrite: null, download: null, upload: null, battery: null, power: null, cpuTemperature: null, gpuTemperature: null, ssdTemperature: null, batteryTemperature: null });
   state.processHistory = history;
 }
-async function loadProcesses(live = false) {
-  if (state.processes && !state.processError && state.processes.updatedAt === state.snapshot?.processUpdatedAt) return;
+async function loadProcesses(live = false, force = false) {
+  if (!force && state.processes && !state.processError && state.processes.updatedAt === state.snapshot?.processUpdatedAt) return;
   try {
-    const result = await readProcesses();
+    const result = await readProcesses(force);
     if (live && state.paused) return;
     state.processes = result; state.processError = state.processes.error; recordProcessSample();
   }
@@ -335,7 +349,7 @@ async function connections(live = false, force = false) {
   if (!force && state.connections && !state.connectionError && Date.now() - connectionTime < state.info!.processRefreshSeconds * 1000) return;
   connectionTime = Date.now();
   try {
-    const result = await readConnections();
+    const result = await readConnections(force);
     if (live && state.paused && state.page === "connections") return;
     state.connections = result; state.connectionError = "";
     connectionTime = Date.now();
@@ -374,7 +388,7 @@ async function refresh(reinitialize = false) {
       const snapshot = await System.refresh();
       await readHistory(snapshot);
     }
-    if (["processes", "apps", "connections"].includes(state.page)) await loadProcesses();
+    if (["processes", "apps", "connections"].includes(state.page)) await loadProcesses(false, true);
     if (state.page === "connections") await connections(false, true);
     if (state.page === "devices") await loadDevices(true);
   } catch (reason) { error(`${t("连接采集服务失败：")}${String(reason)}${t("。可再次点击刷新重试。")}`); }
@@ -408,16 +422,21 @@ async function navigate(page: Page, query = "") {
   }
   navigationTarget = null;
   if (state.page === "clipboard") clearClipboardView();
+  if (state.page === "devices" && !writingDisplay) displayDrafts.clear();
   state.page = page; state.query = query; state.selectedProcess = null;
   if (!metricPages.includes(page)) state.paused = false;
   if (page === "apps" && !["cpu", "memory", "name"].includes(state.sort)) state.sort = "cpu";
   el("content-scroll").scrollTop = 0; render(true);
   if (page === "settings") {
     if (!state.preferences) await loadSettings();
-    await loadStartupSettings();
+    await loadSettingsStatus();
   }
   if (page === "launcher") await loadLauncherSettings();
-  if (page === "clipboard") await loadClipboard();
+  if (page === "clipboard") {
+    requestAnimationFrame(() => { if (epoch === navigationEpoch) el("search").focus({ preventScroll: true }); });
+    clipboardSearch = loadClipboard();
+    await clipboardSearch;
+  }
   if (!isMyGo() || !state.info) return;
   if (page === "devices") await loadDevices();
   if (page === "connections") {
@@ -434,10 +453,59 @@ const refreshDeviceState = singleFlight(() => System.refreshDevices());
 function applyDeviceState(next: DeviceState) {
   if (!state.devices || next.sequence >= state.devices.sequence) state.devices = next;
 }
+let displayRequest = 0;
+const displayWrites = new Map<string, { id: string; control: string; value: number }>();
+const displayDrafts = new Map<string, number>();
+state.displayDrafts = displayDrafts;
+async function loadDisplays(force: boolean) {
+  if (writingDisplay) return;
+  const request = ++displayRequest;
+  try {
+    const displays = await System.displayControls(force);
+    if (request !== displayRequest) return;
+    state.displays = displays;
+    if (force) state.displayError = "";
+  } catch {
+    if (request !== displayRequest) return;
+    state.displays = undefined;
+    state.displayError = t("无法读取外接显示器，请刷新。");
+  }
+  if (state.page === "devices") render();
+}
+
+function showDisplayDraft(slider: HTMLInputElement) {
+  const label = `${slider.value}%`;
+  const output = slider.parentElement!.querySelector("output")!;
+  if (output.textContent !== label) output.textContent = label;
+  slider.setAttribute("aria-valuetext", label);
+}
+
+let writingDisplay = false;
+async function commitDisplay(slider: HTMLInputElement) {
+  displayRequest++;
+  displayWrites.set(slider.id, { id: slider.dataset.displayId!, control: slider.dataset.displayControl!, value: Number(slider.value) });
+  if (writingDisplay) return;
+  writingDisplay = true;
+  state.displayError = "";
+  while (displayWrites.size) {
+    const [key, change] = displayWrites.entries().next().value!;
+    displayWrites.delete(key);
+    try {
+      state.displays = await System.setDisplayLevel(change.id, change.control, change.value);
+    } catch {
+      state.displayError = t("调节失败，请检查显示器连接和 DDC/CI 设置后刷新。");
+    }
+    if (displayDrafts.get(key) === change.value && !displayWrites.has(key)) displayDrafts.delete(key);
+  }
+  writingDisplay = false;
+  if (state.displayError) void loadDisplays(false);
+  if (state.page === "devices") render();
+}
 async function loadDevices(force = false) {
   if (state.deviceBusy) return;
   try {
     applyDeviceState(force ? await refreshDeviceState() : await readDeviceState());
+    if (state.devices?.supported) void loadDisplays(force);
     state.deviceReadError = "";
   }
   catch (reason) { state.deviceReadError = String(reason); }
@@ -473,7 +541,7 @@ async function deviceAction(action: string, id: string, value = 0, volumeRevisio
         state.deviceVolumeDraft = null; state.deviceVolumeTarget = null;
       }
       render();
-      if (action !== "scan") void loadDevices();
+      if (action !== "scan") void loadDevices(action === "output");
     }
   }
 }
@@ -483,16 +551,23 @@ async function openDeviceSettings(section: string) {
 }
 document.addEventListener("input", event => {
   const slider = event.target as HTMLInputElement;
+  if (slider.dataset.displayControl) {
+    displayRequest++;
+    displayDrafts.set(slider.id, Number(slider.value));
+    showDisplayDraft(slider);
+    return;
+  }
   if (!slider.hasAttribute("data-device-volume")) return;
   deviceVolumeRevision++;
   state.deviceVolumeTarget ??= slider.dataset.deviceVolume!;
   state.deviceVolumeDraft = Number(slider.value);
-  const value = `${slider.value} %`;
+  const value = `${slider.value}%`;
   el("device-volume-value").textContent = value;
   slider.setAttribute("aria-valuetext", value);
 });
 document.addEventListener("change", event => {
   const slider = event.target as HTMLInputElement;
+  if (slider.dataset.displayControl) void commitDisplay(slider);
   if (slider.hasAttribute("data-device-volume")) void deviceAction("volume", slider.dataset.deviceVolume!, Number(slider.value));
 });
 async function loadPortFavorites() {
@@ -514,11 +589,11 @@ async function copyPortAddress(address: string) {
   catch (reason) { state.portMessage = { text: `${t("复制失败：")}${String(reason)}`, error: true }; }
   render();
 }
-async function inspectPortProcess(pid: number) {
+async function inspectPortProcess(pid: number, identity: string) {
   state.processScope = "all"; state.onlyMine = false; state.processHistory = [];
   await navigate("processes", String(pid));
   if (state.page !== "processes" || state.query !== String(pid)) return;
-  state.selectedProcess = pid; recordProcessSample(); render();
+  state.selectedProcess = { pid, identity }; recordProcessSample(); render();
 }
 async function closePortProcess(key: string) {
   if (state.portAction?.busy) return;
@@ -531,7 +606,7 @@ async function closePortProcess(key: string) {
   try {
     await System.terminatePortProcess(row.pid, row.identity, row.port);
     state.portMessage = { text: t("已向 {{name}} 发送强制退出请求，等待端口 {{port}} 更新。", { name: row.process, port: row.port }), error: false };
-    try { await System.refresh(); await loadProcesses(); await connections(true, true); }
+    try { await System.refresh(); await loadProcesses(false, true); await connections(false, true); }
     catch (reason) { state.portMessage = { text: `${state.portMessage.text} ${t("刷新失败：")}${String(reason)}`, error: true }; }
   } catch (reason) {
     state.portMessage = { text: `${t("关闭端口失败：")}${String(reason)}`, error: true };
@@ -543,8 +618,17 @@ const loadSettings = singleFlight(async () => {
     resetSettingsDrafts(state.preferences); state.preferencesError = "";
   } catch (reason) { state.preferencesError = `${t("无法读取设置：")}${String(reason)}`; }
   renderSidebarTools();
+  if (state.page === "devices") render();
   if (state.page === "settings") { render(); void refreshTrayPreview(); }
 });
+async function loadAlertError() {
+  try { state.alertError = await System.alertError(); }
+  catch { state.alertError = "unavailable"; }
+  if (state.page === "settings") render();
+}
+function loadSettingsStatus() {
+  return Promise.all([loadAlertError(), loadStartupSettings()]);
+}
 let startupRequest = 0;
 async function loadStartupSettings() {
   if (state.startupBusy) return;
@@ -574,6 +658,8 @@ async function loadLauncherSettings() {
   if (state.page === "launcher") render();
 }
 let clipboardRequest = 0;
+let clipboardSearch = Promise.resolve();
+let displayedClipboard: LauncherSearch | null | undefined;
 let clipboardCopyFeedbackTimer: number | undefined;
 function setClipboardCopyFeedback(id?: string) {
   window.clearTimeout(clipboardCopyFeedbackTimer);
@@ -606,9 +692,12 @@ async function loadClipboard() {
   }
   render();
 }
-async function runClipboardAction(action: "copy" | "clear" | "pin", id = "", pinned = false) {
+async function runClipboardAction(action: "copy" | "clear" | "pin" | "paste" | "plain", id = "", pinned = false) {
   const status = state.clipboardHistory?.clipboardStatus;
   if (state.page !== "clipboard" || !status || state.clipboardBusy) return;
+  if ((action === "paste" || action === "plain") && displayedClipboard?.pasteTarget?.version !== state.clipboardHistory?.pasteTarget?.version) {
+    state.clipboardError = "目标应用已变化，请返回编辑位置后重新打开剪贴板。"; render(); return;
+  }
   const request = ++clipboardRequest;
   const mode = state.clipboardMode;
   const isCurrent = () => request === clipboardRequest && mode === state.clipboardMode && !document.hidden;
@@ -620,6 +709,8 @@ async function runClipboardAction(action: "copy" | "clear" | "pin", id = "", pin
     if (action === "copy") {
       await System.copyClipboardHistory(id);
       if (isCurrent()) setClipboardCopyFeedback(id);
+    } else if (action === "paste" || action === "plain") {
+      await System.pasteClipboardHistory(id, action === "plain", state.clipboardHistory?.pasteTarget?.version ?? 0);
     } else if (action === "pin") {
       await System.setClipboardPinned(id, pinned);
     } else {
@@ -629,7 +720,7 @@ async function runClipboardAction(action: "copy" | "clear" | "pin", id = "", pin
     console.error(reason);
     if (isCurrent()) {
       setClipboardCopyFeedback();
-      state.clipboardError = { copy: "无法复制这条记录，请重新搜索。", clear: "无法清空剪贴板历史。", pin: "无法更新置顶状态。" }[action];
+      state.clipboardError = action === "paste" || action === "plain" ? pasteError(reason) : { copy: "无法复制这条记录，请重新搜索。", clear: "无法清空剪贴板历史。", pin: "无法更新置顶状态。" }[action];
     }
   } finally {
     state.clipboardBusy = false;
@@ -676,6 +767,8 @@ async function refreshTrayPreview() {
   if (request === trayPreviewRequest) { state.trayPreview = preview; if (state.page === "settings") render(); }
 }
 function resetSettingsDrafts(saved: Preferences) {
+  state.alertDraft = { ...saved.alerts };
+  state.displayKeysDraft = saved.displayKeys;
   state.hideDockDraft = saved.hideDockOnClose;
   state.updateProxyDraft = saved.updateUseSystemProxy; state.menuBarDraft = [...saved.menuBarItems]; state.languageDraft = saved.language as Language;
   state.sidebarToolsDraft = { ...saved.sidebarTools };
@@ -693,6 +786,8 @@ async function saveSettings() {
   try {
     while (preferencesDirty(state)) {
       state.preferences = await System.savePreferences({
+        alerts: { ...state.alertDraft },
+        displayKeys: state.displayKeysDraft,
         hideDockOnClose: state.hideDockDraft,
         menuBarItems: [...state.menuBarDraft],
         language: state.languageDraft,
@@ -709,18 +804,18 @@ async function saveSettings() {
 }
 async function terminateSelectedProcess(force: boolean) {
   if (state.processAction?.busy) return;
-  const process = state.processes?.items.find(item => item.pid === state.selectedProcess);
-  if (!process) return;
+  const process = selectedProcess(state);
+  if (!process || !canQuit(process)) return;
   const prompt = force
     ? t("强制退出 {{name}}（PID {{pid}}）？未保存的数据可能丢失。", { name: process.name, pid: process.pid })
     : t("请求退出 {{name}}（PID {{pid}}）？进程可能拒绝或延迟退出。", { name: process.name, pid: process.pid });
   if (!window.confirm(prompt)) return;
-  const action = { pid: process.pid, busy: true, error: false, message: t("正在发送退出请求…") };
+  const action = { pid: process.pid, identity: process.identity, busy: true, error: false, message: t("正在发送退出请求…") };
   state.processAction = action; render();
   try {
     await System.terminateProcess(process.pid, process.identity, force);
     action.message = force ? t("强制退出请求已发送，等待进程列表更新。") : t("退出请求已发送；若进程仍在运行，可稍后强制退出。");
-    try { await System.refresh(); await loadProcesses(); }
+    try { await System.refresh(); await loadProcesses(false, true); }
     catch (reason) { action.message += ` ${t("刷新进程列表失败：")}${String(reason)}`; }
   } catch (reason) {
     action.error = true; action.message = `${t("退出失败：")}${String(reason)}`;
@@ -734,13 +829,24 @@ document.addEventListener("click", event => {
   const processRow = (event.target as Element).closest<HTMLElement>("[data-select-process]");
   if (processRow) {
     const pid = Number(processRow.dataset.selectProcess);
-    if (state.selectedProcess !== pid) state.processHistory = [];
-    state.selectedProcess = pid; recordProcessSample(); render(); return;
+    const identity = processRow.closest("tr")?.dataset.identity;
+    if (identity === undefined) return;
+    const selection = { pid, identity };
+    if (!matchesSelection(state, selection)) state.processHistory = [];
+    state.selectedProcess = selection; recordProcessSample(); render(); return;
   }
   const button = (event.target as Element).closest<HTMLButtonElement>("button");
   if (!button || button.disabled) return;
+  if (button.hasAttribute("data-display-keys")) {
+    state.displayKeysDraft = !state.displayKeysDraft;
+    render();
+    void saveSettings().then(() => loadDisplays(false));
+    return;
+  }
   if (button.dataset.deviceAction) { void deviceAction(button.dataset.deviceAction, button.dataset.deviceId || ""); return; }
   if (button.dataset.deviceSettings) { void openDeviceSettings(button.dataset.deviceSettings); return; }
+  if (button.dataset.clipboardPaste) { void runClipboardAction("paste", button.dataset.clipboardPaste); return; }
+  if (button.dataset.clipboardPlain) { void runClipboardAction("plain", button.dataset.clipboardPlain); return; }
   if (button.dataset.clipboardId) { void runClipboardAction("copy", button.dataset.clipboardId); return; }
   if (button.dataset.clipboardPin) { void runClipboardAction("pin", button.dataset.clipboardPin, button.getAttribute("aria-pressed") !== "true"); return; }
   if (button.dataset.clipboardSnippet) {
@@ -763,6 +869,11 @@ document.addEventListener("click", event => {
   if (button.dataset.action === "open-shortcut-settings") { void System.openShortcutSettings().catch(reason => { state.launcherError = String(reason); render(); }); return; }
   if (button.dataset.action === "toggle-hide-dock") { state.hideDockDraft = !state.hideDockDraft; render(); void saveSettings(); return; }
   if (button.dataset.action === "toggle-update-proxy") { state.updateProxyDraft = !state.updateProxyDraft; render(); void saveSettings(); return; }
+  const alertKind = alertKinds.find(kind => button.dataset.action === `toggle-alert-${kind}`);
+  if (alertKind) {
+    state.alertDraft[alertKind] = !state.alertDraft[alertKind];
+    render(); void saveSettings(); return;
+  }
   if (button.dataset.metric) {
     const selected = new Set(state.menuBarDraft);
     if (selected.has(button.dataset.metric)) selected.delete(button.dataset.metric); else selected.add(button.dataset.metric);
@@ -776,7 +887,7 @@ document.addEventListener("click", event => {
   if (button.dataset.connectionMode) { state.connectionMode = button.dataset.connectionMode as "all" | "ports"; state.query = ""; state.portMessage = undefined; state.portAction = undefined; render(true); return; }
   if (button.dataset.favoritePort) { void toggleFavoritePort(Number(button.dataset.favoritePort)); return; }
   if (button.dataset.copyPort) { void copyPortAddress(button.dataset.copyPort); return; }
-  if (button.dataset.portProcess) { void inspectPortProcess(Number(button.dataset.portProcess)); return; }
+  if (button.dataset.portProcess && button.dataset.identity) { void inspectPortProcess(Number(button.dataset.portProcess), button.dataset.identity); return; }
   if (button.dataset.closePort) { void closePortProcess(button.dataset.closePort); return; }
   if (button.dataset.portScope) { state.portScope = button.dataset.portScope as ViewState["portScope"]; render(); return; }
   if (button.dataset.portQuery) { state.query = `:${button.dataset.portQuery}`; state.portScope = "all"; render(true); return; }
@@ -795,6 +906,7 @@ document.addEventListener("click", event => {
     case "open-full-disk-access": void openFullDiskAccessSettings(); break;
     case "hide": void hide(); break;
     case "load-launcher": void loadLauncherSettings(); break;
+    case "clipboard-accessibility": void System.menuBarPermission("accessibility").catch(() => { state.clipboardError = "请允许辅助功能权限后再粘贴。"; render(); }); break;
     case "load-clipboard": void loadClipboard(); break;
     case "clear-clipboard": void runClipboardAction("clear"); break;
     case "clipboard-show-history": setClipboardMode("history"); break;
@@ -814,7 +926,7 @@ el("page-filters").addEventListener("input", event => {
       state.clipboardError = undefined;
       setClipboardCopyFeedback();
       render();
-      void loadClipboard();
+      clipboardSearch = loadClipboard();
     } else render();
   }
 });
@@ -833,6 +945,40 @@ el("page-body").addEventListener("scroll", event => {
 new ResizeObserver(() => {
   if (state.page === "processes" || state.page === "connections") render();
 }).observe(el("page-body"));
+document.addEventListener("keydown", event => {
+  if (state.page !== "clipboard" || event.isComposing || event.altKey || !["Enter", "ArrowDown", "ArrowUp"].includes(event.key)) return;
+  const target = event.target as HTMLElement;
+  const fromSearch = target.id === "search";
+  if (!fromSearch && !target.dataset.clipboardPaste) return;
+  const entries = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-clipboard-paste]"));
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const direction = event.key === "ArrowDown" ? 1 : -1;
+    const index = entries.indexOf(target as HTMLButtonElement);
+    const next = fromSearch ? (direction === 1 ? 0 : entries.length - 1) : index + direction;
+    (entries[next] ?? el("search")).focus();
+  } else if (event.key === "Enter") {
+    event.preventDefault();
+    if (event.repeat) return;
+    const request = clipboardRequest;
+    // A typed query can still be loading. Background refreshes must keep the visible row.
+    const typed = fromSearch && !state.clipboardHistory;
+    const id = typed ? undefined : (fromSearch ? entries[0] : target)?.dataset.clipboardPaste;
+    if (!typed && (!id || displayedClipboard !== state.clipboardHistory)) return;
+    void clipboardSearch.then(async () => {
+      if (typed) await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      if (request !== clipboardRequest || document.activeElement !== target || state.clipboardReadError) return;
+      const history = displayedClipboard;
+      if (history !== state.clipboardHistory) return;
+      const rows = state.clipboardMode === "snippets" ? history?.clipboardSnippets : history?.items;
+      const item = id ? rows?.find(row => row.id === id) : rows?.[0];
+      if (!item) return;
+      const intent = clipboardIntent(event.metaKey || event.ctrlKey, event.shiftKey, !!item.clipboardImage && !item.clipboardImageText);
+      if (intent === "unsupported") { state.clipboardError = "只有文本可以去除格式。"; render(); return; }
+      void runClipboardAction(intent, item.id);
+    });
+  }
+});
 document.addEventListener("keydown", event => {
   if ((event.metaKey || event.ctrlKey) && event.key === ",") { event.preventDefault(); void navigate("settings"); }
 });
@@ -879,15 +1025,20 @@ if (isMyGo()) {
       } else void loadClipboard();
     }
     if (!document.hidden && queuedSnapshot && !state.paused) void receive(queuedSnapshot);
-    if (!document.hidden && state.page === "settings") void loadStartupSettings();
+    if (!document.hidden && state.page === "settings") void loadSettingsStatus();
     if (!document.hidden && state.page === "launcher") void loadLauncherSettings();
   });
   window.addEventListener("focus", () => {
-    if (state.page === "settings") void loadStartupSettings();
+    if (state.page === "clipboard") void loadClipboard();
+    if (state.page === "settings") void loadSettingsStatus();
     if (state.page === "launcher") void loadLauncherSettings();
     if (state.page === "devices") void loadDevices(true);
   });
   const off = events.metricsChanged.on(snapshot => { void receive(snapshot); });
+  const offAlerts = events.alertErrorChanged.on(status => {
+    state.alertError = status;
+    if (state.page === "settings") render();
+  });
   const offSettings = events.settingsOpened.on(() => { void navigate("settings"); });
   const offMenuBarSettings = events.menuBarSettingsOpened.on(() => { void navigate("menubar"); });
   const offClipboard = events.clipboardHistoryChanged.on(() => { void loadClipboard(); });
@@ -896,7 +1047,7 @@ if (isMyGo()) {
     if (state.page === "calculator" && !navigationTarget) render();
     else void navigate("calculator");
   });
-  window.addEventListener("pagehide", () => { stopped = true; off(); offSettings(); offMenuBarSettings(); offClipboard(); offCalculator(); offLocale(); }, { once: true });
+  window.addEventListener("pagehide", () => { stopped = true; off(); offAlerts(); offSettings(); offMenuBarSettings(); offClipboard(); offCalculator(); offLocale(); }, { once: true });
   void loadSettings();
   void refresh();
 } else {

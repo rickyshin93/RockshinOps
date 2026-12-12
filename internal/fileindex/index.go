@@ -85,7 +85,7 @@ type Index struct {
 	extraChildren    map[int32][]int32
 	spelledData      []byte
 	spelledAt        map[int32]spelledSpan
-	deleted          int
+	visible          int
 	included         []string // root-relative included places found by Build
 	includedPrefixes []string
 }
@@ -108,7 +108,7 @@ func New(root string, rules Rules) *Index {
 func (ix *Index) Len() int {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
-	return len(ix.entries) - ix.deleted
+	return ix.visible
 }
 
 // Roots are the folders to watch: the root, and the included places, which
@@ -148,27 +148,49 @@ func (ix *Index) skip(rel, name string) bool {
 	return false
 }
 
+// directoryPrefix stops before the first missing, non-directory or symlink
+// component. A hint may refer to a subtree whose ancestor was replaced.
+func directoryPrefix(root, rel string) string {
+	current := root
+	prefix := ""
+	for part := range strings.SplitSeq(rel, "/") {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if err != nil || !info.IsDir() {
+			break
+		}
+		prefix = join(prefix, part)
+	}
+	return prefix
+}
+
+// IncludedFolders expands the relative pattern only, even if the home directory
+// name contains glob characters. Like the normal walk, skip symlinked folders.
+func IncludedFolders(root, pattern string) ([]string, error) {
+	found, err := fs.Glob(os.DirFS(root), pattern)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(found, func(rel string) bool {
+		return rel == "." || directoryPrefix(root, rel) != rel
+	}), nil
+}
+
 // Build indexes the root from scratch, then the included places.
 func (ix *Index) Build(ctx context.Context) error {
 	ix.mu.Lock()
-	ix.entries, ix.names, ix.dirSpans, ix.extraChildren, ix.spelledData, ix.spelledAt, ix.deleted, ix.included, ix.includedPrefixes = nil, nil, nil, nil, nil, map[int32]spelledSpan{}, 0, nil, nil
+	ix.entries, ix.names, ix.dirSpans, ix.extraChildren, ix.spelledData, ix.spelledAt, ix.visible, ix.included, ix.includedPrefixes = nil, nil, nil, nil, nil, map[int32]spelledSpan{}, 0, nil, nil
 	ix.addRaw(-1, "", 0, flagDir|flagHidden)
 	ix.mu.Unlock()
 	ix.scan(ctx, 0, ix.root, "")
 	dirs := map[string]string{}
 	for _, pattern := range ix.include {
-		found, err := filepath.Glob(filepath.Join(ix.root, filepath.FromSlash(pattern)))
+		found, err := IncludedFolders(ix.root, pattern)
 		if err != nil {
 			return err
 		}
-		for _, abs := range found {
-			if info, err := os.Lstat(abs); err != nil || !info.IsDir() {
-				continue
-			}
-			rel, _ := filepath.Rel(ix.root, abs)
-			if rel != "." {
-				dirs[filepath.ToSlash(rel)] = abs
-			}
+		for _, rel := range found {
+			dirs[rel] = filepath.Join(ix.root, filepath.FromSlash(rel))
 		}
 	}
 	// An ancestor already scanned will have indexed its traversable descendants.
@@ -377,6 +399,9 @@ func (ix *Index) addRaw(parent int32, name string, mod uint32, flags uint8) int3
 		}
 	}
 	ix.entries = append(ix.entries, e)
+	if flags&flagHidden == 0 {
+		ix.visible++
+	}
 	return idx
 }
 
@@ -422,7 +447,9 @@ func (ix *Index) removeSubtree(i int32) {
 		return
 	}
 	e.flags |= flagDeleted
-	ix.deleted++
+	if e.flags&flagHidden == 0 {
+		ix.visible--
+	}
 	ix.forEachChild(i, func(c int32) bool {
 		ix.removeSubtree(c)
 		return true
@@ -550,6 +577,16 @@ func (ix *Index) Refresh(abs string) {
 		}
 	}
 	ix.mu.RUnlock()
+	if known != "" {
+		if prefix := directoryPrefix(ix.root, known); prefix != known {
+			ix.mu.RLock()
+			for known != prefix {
+				idx = ix.entries[idx].parent
+				known = known[:max(strings.LastIndexByte(known, '/'), 0)]
+			}
+			ix.mu.RUnlock()
+		}
+	}
 	ix.refresh(idx, filepath.Join(ix.root, filepath.FromSlash(known)), known)
 }
 
@@ -815,4 +852,24 @@ func (ix *Index) path(i int32) string {
 	}
 	slices.Reverse(parts)
 	return filepath.Join(append([]string{ix.root}, parts...)...)
+}
+
+// Indexed reports whether path is a visible entry in this specific index.
+// Remembered paths must not bypass disabled roots, deletions or private scopes.
+func (ix *Index) Indexed(path string) (dir, ok bool) {
+	rel, err := filepath.Rel(ix.root, path)
+	if err != nil || !filepath.IsLocal(rel) || rel == "." {
+		return false, false
+	}
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+	var i int32
+	for part := range strings.SplitSeq(filepath.ToSlash(rel), "/") {
+		i, ok = ix.child(i, part)
+		if !ok {
+			return false, false
+		}
+	}
+	flags := ix.entries[i].flags
+	return flags&flagDir != 0, flags&flagHidden == 0
 }

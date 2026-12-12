@@ -11,10 +11,11 @@ import (
 func setLauncherPanelLevel(*mygo.Window) {}
 
 func (l *launcher) launchApp(app mygo.InstalledApp) error {
+	version := l.panelVersion.Load()
 	if err := mygo.Shell.LaunchApp(app); err != nil {
 		return err
 	}
-	l.hide()
+	l.hideIfCurrent(version)
 	return nil
 }
 
@@ -24,3 +25,6 @@ func spotlightHoldsShortcut(string) bool { return false }
 func (s *System) OpenShortcutSettings() error {
 	return errors.New("shortcut settings are available on macOS only")
 }
+
+func toggleSystemAppearance() error { return errors.ErrUnsupported }
+func lockScreen() error             { return errors.ErrUnsupported }

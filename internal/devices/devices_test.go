@@ -121,3 +121,20 @@ func TestSetActivePausesBackgroundPolling(t *testing.T) {
 		t.Fatal("expected refresh after reactivating")
 	}
 }
+
+func TestLauncherBluetoothLookupDoesNotStartSamplingOrRequestPermission(t *testing.T) {
+	m := NewMonitor(time.Hour)
+	defer m.Stop()
+	calls := 0
+	m.call = func(req request) (response, error) {
+		calls++
+		if req.Action != "pairedBluetooth" {
+			t.Fatalf("unexpected control or full device read: %s", req.Action)
+		}
+		return response{State: DeviceState{Bluetooth: BluetoothState{Authorization: "notDetermined"}}}, nil
+	}
+	bt, err := m.PairedBluetooth()
+	if err != nil || calls != 1 || bt.Authorization != "notDetermined" || m.started.Load() {
+		t.Fatalf("lookup=%+v calls=%d sampling=%t error=%v", bt, calls, m.started.Load(), err)
+	}
+}

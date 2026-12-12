@@ -10,14 +10,14 @@ int64_t rockshin_clipboard_change_count(void);
 bool rockshin_clipboard_peek(int64_t previous, bool *accessRequired);
 char *rockshin_clipboard_read(int64_t *change, int maxText, int maxImage, int *length,
                              char **format, bool *accessRequired, bool *tooLarge);
-bool rockshin_clipboard_write(const char *format, const void *bytes, int length);
+bool rockshin_clipboard_write(const char *format, const void *bytes, int length, const void *rich, int richLength);
 char *rockshin_clipboard_preview(const char *path, int pixels, int *length);
 */
 import "C"
 
 import (
 	"errors"
-	"unicode/utf8"
+	"strings"
 	"unsafe"
 )
 
@@ -40,10 +40,7 @@ func readClipboardChange(previous int64, maxText, maxImage int) clipboardChange 
 		return result
 	}
 	defer C.free(unsafe.Pointer(data))
-	content := clipboardContent{format: C.GoString(format), data: C.GoBytes(unsafe.Pointer(data), length)}
-	if content.format != "txt" || utf8.Valid(content.data) {
-		result.content = content
-	}
+	result.content = clipboardContent{format: C.GoString(format), data: C.GoBytes(unsafe.Pointer(data), length)}
 	return result
 }
 
@@ -53,7 +50,16 @@ func writeClipboardContent(content clipboardContent) error {
 	}
 	format := C.CString(content.format)
 	defer C.free(unsafe.Pointer(format))
-	if !C.rockshin_clipboard_write(format, unsafe.Pointer(unsafe.SliceData(content.data)), C.int(len(content.data))) {
+	data := content.data
+	var rich []byte
+	if clipboardTextFormat(content.format) || strings.HasSuffix(content.format, "+txt") {
+		var err error
+		data, rich, err = content.textParts()
+		if err != nil {
+			return err
+		}
+	}
+	if !C.rockshin_clipboard_write(format, unsafe.Pointer(unsafe.SliceData(data)), C.int(len(data)), unsafe.Pointer(unsafe.SliceData(rich)), C.int(len(rich))) {
 		return errors.New("macOS did not write the clipboard item")
 	}
 	return nil

@@ -15,6 +15,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"golang.org/x/text/unicode/norm"
+	"rockshinops/internal/metrics"
 )
 
 func (s *System) InstalledApps() ([]InstalledApp, error) {
@@ -364,11 +365,11 @@ func (s *System) RemoveAppFiles(ctx context.Context, id uint64, paths []string) 
 	if err := checkSelection(review.files, paths); err != nil {
 		return FileOutcome{}, err
 	}
-	processes := s.monitor.Processes()
-	if processes.Error != "" {
-		return FileOutcome{}, fmt.Errorf("cannot verify running processes: %s", processes.Error)
+	processes, err := metrics.ProcessIdentities()
+	if err != nil {
+		return FileOutcome{}, fmt.Errorf("cannot verify running processes: %w", err)
 	}
-	for _, process := range processes.Items {
+	for _, process := range processes {
 		if process.App == review.app {
 			return FileOutcome{}, fmt.Errorf("quit the app before removing its files")
 		}

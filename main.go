@@ -19,6 +19,7 @@ import (
 	"github.com/egoist/mygo/plugins/updater"
 	"rockshinops/internal/appicon"
 	"rockshinops/internal/devices"
+	"rockshinops/internal/displays"
 	"rockshinops/internal/inputsource"
 	"rockshinops/internal/localization"
 	"rockshinops/internal/menubar"
@@ -28,6 +29,7 @@ import (
 )
 
 var MetricsChanged = mygo.NewEvent[metrics.Snapshot]("metricsChanged")
+var AlertErrorChanged = mygo.NewEvent[string]("alertErrorChanged")
 var SettingsOpened = mygo.NewEvent[bool]("settingsOpened")
 var MenuBarSettingsOpened = mygo.NewEvent[bool]("menuBarSettingsOpened")
 
@@ -108,12 +110,16 @@ type Bootstrap struct {
 
 type System struct {
 	devices           *devices.Monitor
+	displays          *displays.Controller
 	startup           *startupSettings
 	preferences       Preferences
 	preferencesPath   string
 	mu                sync.Mutex
 	refreshMu         sync.Mutex
 	monitor           *metrics.Monitor
+	alerts            alertMonitor
+	alertContext      context.Context
+	alertError        string
 	config            Config
 	info              AppInfo
 	machineReady      chan struct{}
@@ -126,6 +132,7 @@ type System struct {
 	traySequence      uint64
 	files             fileOperations
 	launcher          *launcher
+	awake             *keepAwake
 	clipboard         *clipboardHistory
 	calculatorMu      sync.Mutex
 	calculatorInput   calculatorInput
@@ -233,6 +240,12 @@ func (s *System) refresh(force bool) metrics.Snapshot {
 	snapshot := s.monitor.Refresh(force)
 	s.mu.Lock()
 	frame, publish := s.trayFrameLocked(snapshot)
+	if enabled := s.preferences.Alerts; enabled != (AlertPreferences{}) {
+		for _, notice := range s.alerts.check(enabled, &s.config, snapshot, s.monitor.Processes()) {
+			ctx := s.alerts.begin(s.alertContext, notice.ID)
+			go s.deliverAlert(ctx, notice)
+		}
+	}
 	s.mu.Unlock()
 	if s.mainVisible.Load() {
 		if err := MetricsChanged.Broadcast(snapshot); err != nil {
@@ -286,6 +299,7 @@ func main() {
 	}), info: AppInfo{Version: mygo.App.Version(), LocalUpdates: usesLocalUpdates(), RefreshSeconds: cfg.MetricsIntervalSeconds,
 		DiskRefreshSeconds: cfg.SampleIntervalSeconds, ProcessRefreshSeconds: cfg.ProcessIntervalSeconds,
 		HistorySeconds: cfg.HistorySeconds, ScanTargets: targets, PowerAssertionRefreshSeconds: cfg.PowerAssertionIntervalSeconds}}
+	service.monitor.SetBackgroundProcesses(preferences.Alerts.CPU)
 	go func() {
 		machine := metrics.ReadMachine(time.Duration(cfg.MachineInfoTimeoutSeconds) * time.Second)
 		service.mu.Lock()
@@ -294,6 +308,7 @@ func main() {
 		close(machineReady)
 	}()
 	configureUpdateProxy(service, systemUpdateProxy)
+	service.displays = displays.New(cfg.DisplayStepPercent, time.Duration(cfg.DeviceRefreshSeconds)*time.Second)
 	service.startup = newStartupSettings(configDir)
 	service.launcher, err = newLauncher(filepath.Join(configDir, "launcher.json"),
 		launcherPrefs{Enabled: cfg.Launcher.DefaultEnabled, Files: cfg.Launcher.DefaultFiles, Shortcut: cfg.Launcher.DefaultShortcut[runtime.GOOS]},
@@ -301,6 +316,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	service.launcher.usage = loadLauncherUsage(configDir, cfg.Launcher)
 	if runtime.GOOS == "darwin" {
 		store := clipboardStore{dir: filepath.Join(configDir, "clipboard"), config: cfg.ClipboardHistory}
 		service.clipboard = &clipboardHistory{store: store}
@@ -321,6 +337,12 @@ func main() {
 	// Start as a menu bar app until the launch event tells us to show a window.
 	mygo.App.Dock.Hide()
 	mygo.App.WhenReady(func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		service.alertContext = ctx
+		observePasteTargets()
+		if preferences.DisplayKeys {
+			service.displays.Enable(true)
+		}
 		openedAtLogin := mygo.App.WasOpenedAtLogin() || hasLoginLaunchEvent()
 		applyLanguage(preferences.Language)
 		localization.SetLanguage(mygo.App.Locale())
@@ -468,8 +490,15 @@ func main() {
 		var awake *keepAwake
 		if runtime.GOOS == "darwin" {
 			awake = newKeepAwake(cfg.KeepAwakeMinutes, cfg.KeepAwakeExtendMinutes)
+			service.awake = awake
 			awake.dispatch = mygo.RunOnMain
-			trayItems = append(trayItems, awake.menu, &mygo.MenuItem{Label: "剪贴板历史", Click: func(*mygo.MenuItem, *mygo.Window) {
+			awake.path = filepath.Join(configDir, "keep-awake.json")
+			awake.rules, err = readAwakeRules(awake.path, cfg.DefaultAwakeRules)
+			if err != nil {
+				awake.rules = cfg.DefaultAwakeRules
+				awakeMenuError("无法读取自动唤醒设置", err)
+			}
+			trayItems = append(trayItems, awake.menu, awake.stopItem, &mygo.MenuItem{Label: "剪贴板历史", Click: func(*mygo.MenuItem, *mygo.Window) {
 				service.launcher.show(true)
 			}}, mygo.Separator())
 		}
@@ -495,28 +524,15 @@ func main() {
 		var lastImage []byte
 		var lastCapacityLabel, lastActivityLabel, lastUpdatedLabel, lastToolTip string
 		language := preferences.Language
-		publish := newTrayPublisher(mygo.RunOnMain, func(frame trayFrame) {
-			if language != frame.preferences.Language {
-				language = frame.preferences.Language
-				applyLanguage(language)
-			}
-			hideDockOnClose = frame.preferences.HideDockOnClose
-			s := frame.snapshot
-			selectedTitle := menuBarTitle(frame.preferences, s)
-			selectedItems := frame.preferences.MenuBarItems
-			var capacityLabel string
-			if s.Disk.CapacityError == "" {
-				title := storage.FormatCapacity(s.Disk.Volume.Available)
-				capacityLabel = localization.T("剩余 ") + title + localization.T(" / 共 ") + storage.FormatCapacity(s.Disk.Volume.Total)
-			} else {
-				capacityLabel = localization.T("容量读取失败")
-			}
-			if capacityLabel != lastCapacityLabel {
-				capacityItem.SetLabel(capacityLabel)
-				lastCapacityLabel = capacityLabel
+		var latest trayFrame
+		paintIcon := func(frame trayFrame) {
+			selectedTitle := menuBarTitle(frame.preferences, frame.snapshot)
+			active := awake != nil && awake.assertion != 0
+			if active {
+				selectedTitle = strings.TrimPrefix(selectedTitle+" · "+awake.menu.Label, " · ")
 			}
 			// macOS shows icons with values as one template image; elsewhere, or if drawing fails, the labeled text title.
-			image := menuBarImage(selectedItems, s)
+			image := menuBarImage(frame.preferences.MenuBarItems, frame.snapshot, active)
 			if image != nil && !bytes.Equal(image, lastImage) {
 				if err := tray.SetIcon(image, true); err != nil {
 					log.Printf("set menu bar image: %v", err)
@@ -544,6 +560,40 @@ func main() {
 			if toolTip != lastToolTip {
 				tray.SetToolTip(toolTip)
 				lastToolTip = toolTip
+			}
+		}
+		if awake != nil {
+			awake.onChange = func() {
+				if !quitting && latest.sequence != 0 {
+					paintIcon(latest)
+				}
+			}
+		}
+		publish := newTrayPublisher(mygo.RunOnMain, func(frame trayFrame) {
+			if language != frame.preferences.Language {
+				language = frame.preferences.Language
+				applyLanguage(language)
+			}
+			hideDockOnClose = frame.preferences.HideDockOnClose
+			s := frame.snapshot
+			if quitting {
+				return
+			}
+			latest = frame
+			if awake != nil {
+				awake.evaluate(s.Battery)
+			}
+			paintIcon(frame)
+			var capacityLabel string
+			if s.Disk.CapacityError == "" {
+				title := storage.FormatCapacity(s.Disk.Volume.Available)
+				capacityLabel = localization.T("剩余 ") + title + localization.T(" / 共 ") + storage.FormatCapacity(s.Disk.Volume.Total)
+			} else {
+				capacityLabel = localization.T("容量读取失败")
+			}
+			if capacityLabel != lastCapacityLabel {
+				capacityItem.SetLabel(capacityLabel)
+				lastCapacityLabel = capacityLabel
 			}
 			var activityLabel string
 			if s.CPU.Ready && s.Memory.Error == "" {
@@ -576,21 +626,25 @@ func main() {
 			}
 			go service.refresh(true)
 		})
-		ctx, cancel := context.WithCancel(context.Background())
-		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		mygo.App.OnBeforeQuit(func(event *mygo.QuitEvent) {
+			if awake != nil {
+				if err := awake.endSession(); err != nil {
+					if !event.SessionEnding {
+						event.PreventDefault()
+						awakeMenuError("无法结束保持唤醒", err)
+						return
+					}
+					log.Printf("stop keeping awake on quit: %v", err)
+				}
+			}
 			quitting = true
 			cancelReclaim()
 			service.calculatorInput.page = false
 			setCalculatorFocus(false)
+			service.displays.Stop()
 			service.devices.Stop()
 			if service.clipboard != nil {
 				service.clipboard.setRecording(false)
-			}
-			if awake != nil {
-				awake.stopTicker()
-				if err := awake.stop(); err != nil {
-					log.Printf("stop keeping awake on quit: %v", err)
-				}
 			}
 			cancel()
 			_, _ = menubar.Native("stop", nil)
@@ -600,10 +654,16 @@ func main() {
 				openWindow()
 			}
 		})
-		mygo.Power.OnResume(func() {
-			if awake != nil {
-				awake.refresh()
+		verifyAwake := func() {
+			if awake != nil && !quitting {
+				awakeMenuError("无法保持唤醒", awake.verify())
 			}
+		}
+		mygo.Power.OnLockScreen(verifyAwake)
+		mygo.Power.OnUnlockScreen(verifyAwake)
+		mygo.Power.OnResume(func() {
+			service.displays.Invalidate()
+			verifyAwake()
 			go service.refresh(true)
 		})
 		go func() {

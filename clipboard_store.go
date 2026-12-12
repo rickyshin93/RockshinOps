@@ -44,7 +44,7 @@ func clipboardFileFormat(name string) string {
 		return ""
 	}
 	switch format {
-	case "txt", "png", "tiff", "jpeg":
+	case "txt", "html", "rtf", "png", "tiff", "jpeg", "png+txt", "jpeg+txt", "tiff+txt":
 		return format
 	default:
 		return ""
@@ -193,8 +193,17 @@ func (s clipboardStore) clearGeneration() (string, error) {
 }
 
 func (s clipboardStore) record(content clipboardContent, at time.Time, generation string) (bool, error) {
-	if len(content.data) == 0 || (content.format == "txt" && strings.TrimSpace(string(content.data)) == "") {
+	if len(content.data) == 0 {
 		return false, nil
+	}
+	if clipboardTextFormat(content.format) {
+		plain, _, err := content.textParts()
+		if err != nil {
+			return false, err
+		}
+		if strings.TrimSpace(string(plain)) == "" {
+			return false, nil
+		}
 	}
 	digest := sha256.Sum256(content.data)
 	name := hex.EncodeToString(digest[:]) + "." + content.format

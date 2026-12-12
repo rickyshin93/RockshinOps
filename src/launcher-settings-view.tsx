@@ -36,5 +36,10 @@ export function LauncherSettingsView({ state, isMacOS, onLauncherShortcut }: { s
       <Row id="launcher-files-label" label={t("搜索文件")} description={isMacOS ? t("只索引个人文件夹中的文件名，不读取内容；包含 iCloud 云盘，跳过依赖、缓存和其他 App 的私有目录。") : t("只索引个人文件夹中的文件名，不读取内容；跳过依赖和缓存。")}><span className="setting-value">{state.launcher.files ? state.launcher.indexing ? t("正在建立索引…") : t("{{count}} 个项目", { count: state.launcher.fileCount.toLocaleString() }) : ""}</span><Switch on={state.launcher.files} labelledBy="launcher-files-label" action="toggle-launcher-files" disabled={state.launcherBusy} /></Row>
       {isMacOS && <Row id="launcher-wechat-label" label={t("搜索微信文件（仅本次运行）")} description={t("手动开启后索引微信收到的文件，macOS 可能请求访问其他 App 的数据。退出应用后自动关闭，下次启动不会扫描微信目录。")}><Switch on={state.launcher.weChat} labelledBy="launcher-wechat-label" action="toggle-launcher-wechat" disabled={state.launcherBusy || !state.launcher.files} /></Row>}
     </Group>}
+    {state.launcher.enabled && <Group id="launcher-commands" title={t("快捷动作与换算")} note={t("常用应用和文件会优先显示。使用记录仅保存在本机。")}>
+      <Row id="launcher-convert" label={t("回车复制换算结果")} description="now · 1700000000 · 1 GiB to MiB · 255 to hex · base64 hello · url decode a%20b">{null}</Row>
+      <Row id="launcher-process" label={t("查端口或进程")} description={t("试试 :3000 或 kill 1234。强制退出前需确认进程名和 PID。")}>{null}</Row>
+      {isMacOS && <Row id="launcher-mac" label={t("本机动作")} description={t("输入蓝牙设备名、awake、theme 或 lock。按 ⌘4 查看剪贴板。")}>{null}</Row>}
+    </Group>}
   </div>;
 }

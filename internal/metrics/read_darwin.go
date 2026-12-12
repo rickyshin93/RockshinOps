@@ -159,14 +159,17 @@ func readProcesses() ([]rawProcess, int, error) {
 			}
 			path := C.GoString(&pathBuf[0])
 			app := ""
-			if index := strings.Index(path, ".app/"); index >= 0 {
-				app = path[:index+4]
+			for i := 4; i < len(path); i++ {
+				if path[i] == '/' && strings.EqualFold(path[i-4:i], ".app") {
+					app = path[:i]
+					break
+				}
 			}
 			meta = procMeta{name: name, path: path, app: app}
 		}
 		nextCache[key] = meta
 		result = append(result, rawProcess{Process: Process{PID: int(p.pid), Name: meta.name, Path: meta.path, App: meta.app,
-			Memory: uint64(p.memory), ReadBytes: uint64(p.read), WriteBytes: uint64(p.write), Threads: int(p.threads), UserID: uint32(p.uid), Own: uint32(p.uid) == ownUID},
+			Memory: uint64(p.memory), ReadBytes: uint64(p.read), WriteBytes: uint64(p.write), Threads: int(p.threads), UserID: int64(p.uid), Own: uint32(p.uid) == ownUID},
 			start: uint64(p.start), cpuTime: uint64(p.cpu_time)})
 	}
 

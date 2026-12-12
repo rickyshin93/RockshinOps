@@ -18,11 +18,13 @@ import (
 )
 
 type Preferences struct {
-	HideDockOnClose      bool         `json:"hideDockOnClose"`
-	UpdateUseSystemProxy bool         `json:"updateUseSystemProxy"`
-	Language             string       `json:"language"`
-	MenuBarItems         []string     `json:"menuBarItems"`
-	SidebarTools         SidebarTools `json:"sidebarTools"`
+	Alerts               AlertPreferences `json:"alerts"`
+	DisplayKeys          bool             `json:"displayKeys"`
+	HideDockOnClose      bool             `json:"hideDockOnClose"`
+	UpdateUseSystemProxy bool             `json:"updateUseSystemProxy"`
+	Language             string           `json:"language"`
+	MenuBarItems         []string         `json:"menuBarItems"`
+	SidebarTools         SidebarTools     `json:"sidebarTools"`
 }
 
 type SidebarTools struct {
@@ -142,6 +144,13 @@ func (s *System) SavePreferences(p Preferences) (Preferences, error) {
 		s.mu.Unlock()
 		return Preferences{}, err
 	}
+	if p.DisplayKeys != s.preferences.DisplayKeys {
+		s.displays.Enable(p.DisplayKeys)
+	}
+	if p.Alerts != s.preferences.Alerts {
+		s.monitor.SetBackgroundProcesses(p.Alerts.CPU)
+		s.alerts.resetDisabled(p.Alerts)
+	}
 	s.preferences = p
 	s.preferences.MenuBarItems = append([]string{}, p.MenuBarItems...)
 	frame, publish := s.trayFrameLocked(s.monitor.Current())
@@ -218,11 +227,14 @@ func menuBarTitle(p Preferences, s metrics.Snapshot) string {
 }
 
 // menuBarImage draws the readings as SF Symbols with values; nil where no image renderer exists.
-func menuBarImage(items []string, s metrics.Snapshot) []byte {
+func menuBarImage(items []string, s metrics.Snapshot, awake bool) []byte {
 	readings := menuBarReadings(items, s)
 	tray := make([]trayimage.Item, len(readings))
 	for i, r := range readings {
 		tray[i] = trayimage.Item{Symbol: r.symbol, Text: r.value}
+	}
+	if awake {
+		tray = append(tray, trayimage.Item{Symbol: "cup.and.saucer.fill"})
 	}
 	png, err := trayimage.Render(tray)
 	if err != nil {
@@ -241,7 +253,7 @@ type MenuBarPreview struct {
 func (s *System) MenuBarPreview(items []string) MenuBarPreview {
 	snapshot := s.monitor.Current()
 	preview := MenuBarPreview{Text: menuBarTitle(Preferences{MenuBarItems: items}, snapshot)}
-	if png := menuBarImage(items, snapshot); png != nil {
+	if png := menuBarImage(items, snapshot, false); png != nil {
 		preview.Image = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
 	}
 	return preview

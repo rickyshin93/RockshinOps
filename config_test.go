@@ -70,3 +70,24 @@ func TestConnectionSampleIntervalFitsTimeout(t *testing.T) {
 		}
 	}
 }
+
+func TestDisplayKeyDefaultsAndStep(t *testing.T) {
+	cfg, err := parseConfig(configJSON)
+	if err != nil || cfg.defaultPreferences().DisplayKeys || cfg.DisplayStepPercent != 5 {
+		t.Fatalf("display defaults: keys=%v step=%d err=%v", cfg.DefaultDisplayKeys, cfg.DisplayStepPercent, err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal(configJSON, &config); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []int{-1, 0, 101} {
+		config["displayStepPercent"] = step
+		data, err := json.Marshal(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parseConfig(data); err == nil {
+			t.Fatalf("accepted step %d", step)
+		}
+	}
+}

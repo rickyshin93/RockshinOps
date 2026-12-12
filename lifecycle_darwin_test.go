@@ -53,14 +53,35 @@ func TestMain(m *testing.M) {
 			fmt.Fprintf(os.Stderr, "launcher window level %d is covered by Launchpad and its Dock (levels 27 and 29)\n", level)
 			os.Exit(2)
 		}
-		panel.Close()
-		mygo.RunOnMain(func() {
+		closeAndQuit := func() {
+			panel.Close()
 			if panel.IsVisible() || len(mygo.Windows()) != 1 {
 				fmt.Fprintln(os.Stderr, "ordinary close must hide and retain the launcher")
 				os.Exit(2)
 			}
 			mygo.App.Quit()
+		}
+		if lazyStartup {
+			// Simulate reopening the launcher before a slow device operation returns.
+			l.actions = map[string]launcherAction{"quick:test": {run: func() error {
+				panel.Hide()
+				l.show(false)
+				return nil
+			}}}
+			if err := l.runQuickAction("quick:test", "open"); err != nil || !panel.IsVisible() {
+				fmt.Fprintln(os.Stderr, "previous action dismissed a newer launcher invocation", err)
+				os.Exit(2)
+			}
+			closeAndQuit()
+			return
+		}
+		// A failed Keep Awake release may cancel the first quit attempt.
+		off := mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) { e.PreventDefault() })
+		mygo.App.OnQuitCanceled(func() {
+			off()
+			closeAndQuit()
 		})
+		mygo.App.Quit()
 	})
 	go func() {
 		time.Sleep(20 * time.Second)

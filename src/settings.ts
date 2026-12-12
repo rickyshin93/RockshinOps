@@ -1,6 +1,8 @@
 import type { LauncherSettings, MenuBarPreview, Preferences, StartupSettings } from "./mygo";
 import type { Language } from "./i18n";
 
+export const alertKinds = ["cpu", "disk", "power"] as const;
+
 export const menuBarChoices = [
   ["disk", "磁盘剩余", "当前用户可写的剩余容量"],
   ["cpu", "CPU", "全部逻辑核心的总使用率"],
@@ -18,11 +20,14 @@ export interface SettingsState {
   launcherBusy: boolean;
   launcherError: string;
   preferences: Preferences | null;
+  alertDraft: Preferences["alerts"];
+  alertError: string;
   menuBarDraft: string[];
   trayPreview: MenuBarPreview | null;
   languageDraft: Language;
   updateProxyDraft: boolean;
   hideDockDraft: boolean;
+  displayKeysDraft: boolean;
   sidebarToolsDraft: Preferences["sidebarTools"];
   preferencesBusy: boolean;
   preferencesError: string;
@@ -31,6 +36,8 @@ export interface SettingsState {
 export function preferencesDirty(state: SettingsState): boolean {
   const saved = state.preferences;
   return !!saved && (
+    alertKinds.some(kind => state.alertDraft[kind] !== saved.alerts[kind]) ||
+    state.displayKeysDraft !== saved.displayKeys ||
     state.hideDockDraft !== saved.hideDockOnClose ||
     state.updateProxyDraft !== saved.updateUseSystemProxy ||
     state.languageDraft !== saved.language ||

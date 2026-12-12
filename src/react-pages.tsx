@@ -74,7 +74,9 @@ export function renderReactPage(container: HTMLElement, state: ViewState, onLang
     menuProps = null;
     cleanupProps = null;
     calculatorProps = null;
-    root.render(wrap(createElement(SettingsView, { state, version: state.info?.version ?? "", localUpdates: state.info?.localUpdates ?? false, isMacOS, onLanguage, hasClipboardHistory })));
+    const battery = state.snapshot?.battery;
+    const hasPowerReading = !!battery?.present && !battery.error && battery.watts != null;
+    root.render(wrap(createElement(SettingsView, { state, version: state.info?.version ?? "", localUpdates: state.info?.localUpdates ?? false, isMacOS, onLanguage, hasClipboardHistory, hasPowerReading })));
   }
 }
 

@@ -16,13 +16,13 @@ func TestAwakeCountdownShowsRemainingAndLocalEnd(t *testing.T) {
 		end      time.Time
 		want     string
 	}{
-		{"en", now.Add(time.Hour + 30*time.Minute + 30*time.Second), "1h 30min 30s remaining · Ends at 23:00"},
-		{"zh", now.Add(time.Hour), "剩余 1h 0min 0s · 22:30 结束"},
-		{"zh", now.Add(59*time.Minute + 59*time.Second), "剩余 59min 59s · 22:29 结束"},
-		{"en", now.Add(59 * time.Second), "59s remaining · Ends at 21:30"},
-		{"zh", now.Add(200 * time.Millisecond), "剩余 1s · 21:30 结束"},
-		{"zh", now.Add(3 * time.Hour), "剩余 3h 0min 0s · 11月25日 00:30 结束"},
-		{"en", now.Add(3 * time.Hour), "3h 0min 0s remaining · Ends at Nov 25, 00:30"},
+		{"en", now.Add(time.Hour + 30*time.Minute + 30*time.Second), "01:30:30 remaining · Ends at 23:00"},
+		{"zh", now.Add(time.Hour), "剩余 01:00:00 · 22:30 结束"},
+		{"zh", now.Add(59*time.Minute + 59*time.Second), "剩余 00:59:59 · 22:29 结束"},
+		{"en", now.Add(59 * time.Second), "00:00:59 remaining · Ends at 21:30"},
+		{"zh", now.Add(200 * time.Millisecond), "剩余 00:00:01 · 21:30 结束"},
+		{"zh", now.Add(3 * time.Hour), "剩余 03:00:00 · 11月25日 00:30 结束"},
+		{"en", now.Add(3 * time.Hour), "03:00:00 remaining · Ends at Nov 25, 00:30"},
 	} {
 		localization.SetLanguage(tc.language)
 		if got := awakeCountdownLabel(now, tc.end); got != tc.want {
@@ -41,17 +41,20 @@ func TestKeepAwakeListsAllPresetsDirectly(t *testing.T) {
 	awake.localize()
 	var entries []string
 	for _, item := range awake.menu.Submenu {
-		if item.IsVisible() {
+		if len(item.Submenu) != 0 {
+			t.Errorf("%q opens a third column", item.Label)
+		}
+		if slices.Contains(awake.presets, item) && item.IsVisible() && item.Click != nil {
 			entries = append(entries, item.Label)
-			if len(item.Submenu) != 0 || item.Click == nil {
-				t.Errorf("%q is not a direct action", item.Label)
-			}
 		}
 	}
-	want := []string{"30 min", "1 hour", "2 hours", "3 hours", "4 hours", "5 hours", "6 hours",
-		"7 hours", "8 hours", "9 hours", "10 hours", "11 hours", "12 hours", "24 hours", "无限期"}
+	want := []string{"15 min", "30 min", "1 hour", "2 hours", "3 hours", "4 hours", "5 hours", "6 hours", "7 hours",
+		"8 hours", "9 hours", "10 hours", "11 hours", "12 hours", "24 hours"}
 	if !slices.Equal(entries, want) {
-		t.Errorf("idle menu labels = %v, want %v", entries, want)
+		t.Errorf("direct presets = %v, want %v", entries, want)
+	}
+	if cfg.DefaultAwakeRules.enabled() {
+		t.Fatal("first launch must not keep the Mac awake")
 	}
 }
 

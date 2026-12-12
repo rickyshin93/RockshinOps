@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -49,7 +50,7 @@ func readLinuxBattery(root string) Battery {
 	// from the system battery that was read successfully.
 	b.Error = ""
 	b.Present = true
-	percent, err := strconv.ParseFloat(battery["CAPACITY"], 64)
+	percent, err := parseSysNumber(battery["CAPACITY"])
 	if err != nil || percent < 0 || percent > 100 {
 		b.Error = localization.T("Battery charge unavailable")
 		return b
@@ -60,8 +61,15 @@ func readLinuxBattery(root string) Battery {
 		b.Error = localization.T("Battery status unavailable")
 	}
 	optional := func(key string) *float64 {
-		value, err := strconv.ParseFloat(battery[key], 64)
-		if err != nil || value < 0 {
+		value, err := parseSysNumber(battery[key])
+		if err != nil {
+			return nil
+		}
+		// Use a positive magnitude for the time estimate. STATUS determines
+		// the direction of the published power, even on signed drivers.
+		if key == "POWER_NOW" || key == "CURRENT_NOW" {
+			value = math.Abs(value)
+		} else if key != "TEMP" && value < 0 {
 			return nil
 		}
 		return &value
@@ -96,12 +104,20 @@ func readLinuxBattery(root string) Battery {
 	return b
 }
 
+func parseSysNumber(text string) (float64, error) {
+	value, err := strconv.ParseFloat(text, 64)
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return 0, strconv.ErrRange
+	}
+	return value, err
+}
+
 func readSysNumber(path string) (float64, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return 0, err
 	}
-	value, err := strconv.ParseFloat(strings.TrimSpace(string(data)), 64)
+	value, err := parseSysNumber(strings.TrimSpace(string(data)))
 	if err != nil {
 		return 0, fmt.Errorf("%s: %w", path, err)
 	}

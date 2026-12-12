@@ -196,4 +196,35 @@ func TestBackgroundModeSkipsProcessesAndAssertions(t *testing.T) {
 	if processCalls != 1 || assertionCalls != 1 || fullSensorsCalls != 1 {
 		t.Fatalf("active mode did not resume collectors: proc=%d assert=%d full=%d", processCalls, assertionCalls, fullSensorsCalls)
 	}
+
+	m.SetActive(false)
+	m.SetBackgroundProcesses(true)
+	bg := m.refreshAt(now.Add(20*time.Second), false)
+	if processCalls != 2 || !bg.ProcessUpdatedAt.Equal(bg.UpdatedAt) || bg.Disk.CapacityFresh || assertionCalls != 1 || fullSensorsCalls != 1 {
+		t.Fatalf("CPU alerts should only resume process sampling: proc=%d assert=%d full=%d", processCalls, assertionCalls, fullSensorsCalls)
+	}
+	m.SetBackgroundProcesses(false)
+	bg = m.refreshAt(now.Add(30*time.Second), false)
+	if processCalls != 2 || !bg.Disk.CapacityFresh || bg.ProcessUpdatedAt.Equal(bg.UpdatedAt) {
+		t.Fatal("disabling CPU alerts should leave only the scheduled capacity refresh")
+	}
+}
+
+func TestAppGroupRecognizesBundleExtensionCase(t *testing.T) {
+	groups := GroupApps([]Process{{App: "/Applications/Fixture.APP"}})
+	if len(groups) != 1 || groups[0].Name != "Fixture" {
+		t.Fatalf("inconsistent app name: %+v", groups)
+	}
+}
+
+func TestProcessRatesRequireKnownIdentity(t *testing.T) {
+	m := performanceMonitor()
+	p := rawProcess{Process: Process{PID: 42}}
+	m.readProcesses = func() ([]rawProcess, int, error) { return []rawProcess{p}, 1, nil }
+	at := time.Now()
+	m.refreshProcesses(at)
+	p.cpuTime, p.ReadBytes = 1e9, 1000
+	if got := m.refreshProcesses(at.Add(time.Second)).Items[0]; got.CPUReady || got.IOReady {
+		t.Fatalf("unknown identity retained rates: %+v", got)
+	}
 }

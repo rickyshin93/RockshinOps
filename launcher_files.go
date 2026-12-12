@@ -69,7 +69,7 @@ func (l *launcher) setWeChat(enabled bool) error {
 			if _, err := os.ReadDir(filepath.Join(l.home, filepath.FromSlash(prefix))); err != nil {
 				return fmt.Errorf("%s%w", localization.T("无法访问微信文件："), err)
 			}
-			matches, err := filepath.Glob(filepath.Join(l.home, filepath.FromSlash(pattern)))
+			matches, err := fileindex.IncludedFolders(l.home, pattern)
 			if err != nil {
 				return err
 			}

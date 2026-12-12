@@ -52,3 +52,9 @@ body { padding: var(--margin) var(--margin) 20px; }
 [aria-selected="true"] .launcher-hint { visibility: visible; }
 
 .launcher-empty { margin: 0; padding: 14px var(--content-inset) 16px; border-top: 1px solid var(--line); color: var(--ui-secondary-ink); }
+#launcher-paste-target { flex: 1; min-width: 0; align-self: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-secondary-ink); font-size: var(--ui-text-caption); }
+.launcher[data-confirming="true"] .launcher-results-scroll { max-height: 300px; overflow-y: auto; overscroll-behavior: contain; }
+.launcher[data-confirming="true"] .launcher-empty { color: #a32e20; overflow-wrap: anywhere; }
+.launcher[data-confirming="true"] .launcher-hint { visibility: hidden; }
+.launcher[data-clipboard="true"]:has(.launcher-empty:not([hidden])) .launcher-results-scroll { max-height: 320px; }
+.launcher-results li[data-kind="conversion"] .launcher-title { white-space: pre; }
