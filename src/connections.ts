@@ -19,8 +19,10 @@ export function connectionRows(items: Connection[], processes: Process[], query:
   const byPID = new Map(processes.map(process => [process.pid, process]));
   const search = query.trim().toLowerCase();
   const rows = items.map(connection => {
-    const process = byPID.get(connection.pid);
-    return { ...connection, process: process?.name || connection.process, path: process?.app || "" };
+    const sampled = byPID.get(connection.pid);
+    const stale = !!connection.processIdentity && connection.processIdentity !== sampled?.identity;
+    const process = stale ? undefined : sampled;
+    return { ...connection, stale, process: process?.name || connection.process, path: process?.app || "" };
   }).filter(connection => !search || `${connection.process} ${connection.pid} ${connection.path} ${connection.protocol} ${connection.local} ${connection.remote} ${connection.state}`.toLowerCase().includes(search));
   if (sort) {
     const value = (row: typeof rows[number]) => sort.key === "host" || sort.key === "port"

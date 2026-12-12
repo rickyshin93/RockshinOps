@@ -255,3 +255,71 @@ func TestSearchPreservesNamesWithDifferentCaseFoldLengths(t *testing.T) {
 		}
 	}
 }
+
+func TestCountIncludesOnlySearchableEntries(t *testing.T) {
+	root := t.TempDir()
+	ix := built(t, root)
+	if got := ix.Len(); got != 0 {
+		t.Errorf("empty index reports %d entries", got)
+	}
+	write(t, filepath.Join(root, wechat, "report.txt"), time.Now())
+	ix = built(t, root)
+	if got := ix.Len(); got != 1 {
+		t.Errorf("hidden ancestors counted as results: %d", got)
+	}
+	if err := os.Rename(filepath.Join(root, "Library"), filepath.Join(root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	ix.Refresh(root)
+	if got := ix.Len(); got != 0 {
+		t.Errorf("removed tree still counted: %d", got)
+	}
+}
+
+func TestIncludePatternsTreatHomeAsLiteral(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "user[1]")
+	write(t, filepath.Join(root, wechat, "mine.txt"), time.Now())
+	write(t, filepath.Join(base, "user1", wechat, "another-home.txt"), time.Now())
+	ix := built(t, root)
+	if got := ix.Search("another-home", 9); len(got) != 0 {
+		t.Errorf("included a sibling home: %+v", got)
+	}
+	if got := ix.Search("mine.txt", 9); len(got) != 1 {
+		t.Errorf("missing included file under literal home: %+v", got)
+	}
+}
+
+func TestIndexSkipsRedirectedAncestors(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	write(t, filepath.Join(outside, "Nested", "outside.txt"), time.Now())
+	redirect := func(path string) {
+		t.Helper()
+		if err := os.Symlink(outside, path); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+	}
+	redirect(filepath.Join(root, "Library"))
+	ix := New(root, Rules{SkipPaths: []string{"Library"}, Include: []string{"Library/Nested"}})
+	if err := ix.Build(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := ix.Search("outside", 9); len(got) != 0 || len(ix.Roots()) != 1 {
+		t.Errorf("initial scan followed redirected include: %+v", got)
+	}
+	folder := filepath.Join(root, "Documents")
+	write(t, filepath.Join(folder, "Nested", "before.txt"), time.Now())
+	ix = built(t, root)
+	if err := os.Rename(folder, filepath.Join(root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	redirect(folder)
+	ix.Refresh(filepath.Join(folder, "Nested"))
+	if got := ix.Search("outside", 9); len(got) != 0 {
+		t.Errorf("refresh followed replacement symlink: %+v", got)
+	}
+	if got := ix.Search("before.txt", 9); len(got) != 0 {
+		t.Errorf("refresh retained removed files: %+v", got)
+	}
+}

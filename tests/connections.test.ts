@@ -17,6 +17,12 @@ test.each([
 const connection: Connection = { pid: 42, process: "Chrome He", userId: "501", protocol: "TCP", family: "IPv6", local: "[::1]:54321", remote: "[2001:db8::1]:443", state: "ESTABLISHED" };
 const process = { pid: 42, name: "Chrome Helper", app: "/Applications/Chrome.app", path: "/Applications/Chrome.app/Contents/Helper" } as Process;
 
+test("a stale listener keeps its sampled name when another process reuses its PID", () => {
+  const bound = { ...connection, state: "LISTEN", processIdentity: "111", remote: "" };
+  const rows = connectionRows([bound], [{ ...process, name: "Replacement", identity: "222" }], "");
+  expect(rows[0]).toMatchObject({ process: connection.process, path: "" });
+});
+
 test("header sorting toggles direction and sorts numeric ports with missing values last", () => {
   const items = [443, 80, 9].map((port, index) => ({ ...connection, pid: index, remote: `127.0.0.1:${port}` }));
   items.push({ ...connection, pid: 3, remote: "", local: "host" });
@@ -82,6 +88,11 @@ test("connection view keeps unavailable telemetry explicit and exposes pause wit
     expect(html).toContain("appicon://localhost/?path=%2FApplications%2FChrome.app");
     expect(html).toContain("PID 42");
     expect(html).toContain("[::1]:54321");
+    const listener = { ...state.connections!, items: [{ ...connection, state: "LISTEN", processIdentity: "111", remote: "" }] };
+    const owner = (identity: string) => renderBody({ ...state, connections: listener, processes: { ...state.processes!, items: [{ ...process, identity }] } });
+    expect(owner("111")).toContain('data-process="42"');
+    expect(owner("222")).not.toContain('data-process="42"');
+    expect(owner("222")).toContain('class="connection-process" disabled');
     expect(actionControls(state)).toContain('data-action="pause"');
     expect(actionControls(state)).not.toContain("data-range=");
     expect(actionControls({ ...state, paused: true })).toContain('aria-pressed="true"');
@@ -96,7 +107,7 @@ test("process details show measured values and handle a process leaving the snap
   globalThis.document = { createElementNS: () => ({ setAttribute() {}, appendChild() {}, outerHTML: "<svg></svg>" }) } as unknown as Document;
   try {
     const item = { ...process, identity: "123456", cpu: 12, cpuReady: true, memory: 1024, threads: 3, userId: 501, ioReady: false, own: true } as Process;
-    const state = { page: "processes", snapshot: {}, processes: { items: [item], total: 1, skipped: 0, updatedAt: "2026-10-29T01:00:00Z" }, selectedProcess: 42, info: { machine: { platform: "darwin" } }, query: "", sort: "cpu", paused: false } as ViewState;
+    const state = { page: "processes", snapshot: {}, processes: { items: [item], total: 1, skipped: 0, updatedAt: "2026-10-29T01:00:00Z" }, selectedProcess: { pid: 42, identity: item.identity }, info: { machine: { platform: "darwin" } }, query: "", sort: "cpu", paused: false } as ViewState;
     const html = renderBody(state);
     expect(html).toContain('data-select-process="42" aria-pressed="true"');
     expect(html).toContain("PID 42");
@@ -106,11 +117,28 @@ test("process details show measured values and handle a process leaving the snap
     expect(html).not.toContain("data-action=\"kill");
     expect(html).toContain('data-action="quit-process"  title=');
     expect(html).toContain('data-action="force-quit-process"  class=');
-    const pending = renderBody({ ...state, processAction: { pid: 42, busy: true, error: false, message: "Sending" } });
+    const reused = renderBody({ ...state, processes: { ...state.processes!, items: [{ ...item, identity: "999", name: "Replacement" }] } });
+    expect(reused).toContain(t("进程可能已退出或不再可见。"));
+    expect(reused).not.toContain('aria-pressed="true"');
+    expect(reused).not.toContain('data-action="force-quit-process"');
+    const other = renderBody({ ...state, processAction: { pid: 42, identity: "999", busy: false, error: false, message: "sent to another process" } });
+    expect(other).not.toContain("sent to another process");
+    for (const invalid of [{ ...item, identity: "0" }, { ...item, pid: 1 }, { ...item, name: "" }]) {
+      const readOnly = renderBody({ ...state, selectedProcess: invalid, processes: { ...state.processes!, items: [invalid] } });
+      expect(readOnly).toContain('data-action="force-quit-process" disabled');
+    }
+    const unknownUID = renderBody({ ...state, processes: { ...state.processes!, items: [{ ...item, userId: -1 }] } });
+    expect(unknownUID).not.toContain("UID -1");
+    expect(unknownUID).not.toContain("<td>-1</td>");
+    const root = renderBody({ ...state, processes: { ...state.processes!, items: [{ ...item, userId: 0 }] } });
+    expect(root).toContain("UID 0");
+    const app = renderBody({ ...state, page: "apps", processes: { ...state.processes!, items: [{ ...item, app: "/Applications/Fixture.APP" }] } });
+    expect(app).toContain("<strong>Fixture</strong>");
+    const pending = renderBody({ ...state, processAction: { pid: 42, identity: item.identity, busy: true, error: false, message: "Sending" } });
     expect(pending).toContain('data-action="quit-process" disabled');
     expect(pending).toContain('data-action="force-quit-process" disabled');
     expect(pending).toContain('role="status">Sending');
-    expect(renderBody({ ...state, processAction: { pid: 42, busy: false, error: true, message: "Permission denied" } })).toContain('role="alert">Permission denied');
+    expect(renderBody({ ...state, processAction: { pid: 42, identity: item.identity, busy: false, error: true, message: "Permission denied" } })).toContain('role="alert">Permission denied');
     expect(actionControls(state)).toContain('data-action="pause"');
     expect(renderBody({ ...state, processes: { ...state.processes!, items: [] } })).toContain(t("进程可能已退出或不再可见。"));
     const scoped = { ...state, selectedProcess: null, processes: { ...state.processes!, items: [item, { ...item, pid: 9, name: "daemon", app: "", own: false, memory: 2048 }, { ...item, pid: 7, name: "shell", app: "" }] } };
@@ -121,5 +149,14 @@ test("process details show measured values and handle a process leaving the snap
     expect(visiblePids({ ...scoped, processOrder: { key: "memory", descending: true } })).toEqual([9, 7, 42]);
     expect(visiblePids({ ...scoped, processOrder: { key: "pid", descending: false } })).toEqual([7, 9, 42]);
     expect(visiblePids({ ...scoped, query: "shell" })).toEqual([7]);
+    const mixed = { ...state, processes: { ...state.processes!, items: [
+      { ...item, pid: 1, cpu: 0, cpuReady: false, userId: -1 },
+      { ...item, pid: 2, cpu: 0, userId: 0 }, item,
+    ] } };
+    for (const key of ["cpu", "userId"] as const) {
+      expect(visiblePids({ ...mixed, processOrder: { key, descending: false } })).toEqual([2, 42, 1]);
+      expect(visiblePids({ ...mixed, processOrder: { key, descending: true } })).toEqual([42, 2, 1]);
+    }
+    expect(visiblePids({ ...mixed, sort: "cpu" })).toEqual([42, 2, 1]);
   } finally { globalThis.document = previousDocument; }
 });

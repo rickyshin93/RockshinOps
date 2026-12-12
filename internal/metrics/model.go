@@ -39,6 +39,7 @@ type GPU struct {
 }
 
 type Disk struct {
+	CapacityFresh bool           `json:"-"`
 	Volume        storage.Volume `json:"volume"`
 	CapacityError string         `json:"capacityError"`
 	ReadBytes     uint64         `json:"readBytes"`
@@ -100,7 +101,7 @@ type Process struct {
 	ReadRate   float64 `json:"readRate"`
 	WriteRate  float64 `json:"writeRate"`
 	Threads    int     `json:"threads"`
-	UserID     uint32  `json:"userId"`
+	UserID     int64   `json:"userId"` // -1 when the OS does not supply a numeric UID.
 	Own        bool    `json:"own"`
 }
 

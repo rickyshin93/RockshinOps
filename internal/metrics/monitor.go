@@ -43,6 +43,7 @@ type Monitor struct {
 	readAssertions        func() PowerAssertions
 	assertionsAt          time.Time
 	active                atomic.Bool
+	backgroundProcesses   atomic.Bool
 }
 
 func NewMonitor(options Options) *Monitor {
@@ -57,9 +58,11 @@ func NewMonitor(options Options) *Monitor {
 	return m
 }
 
-// SetActive controls whether UI-only collectors (processes, power assertions,
-// and full sensor details) run during regular sampling ticks.
+// SetActive enables the full set of collectors while the main window is open.
 func (m *Monitor) SetActive(active bool) { m.active.Store(active) }
+
+// SetBackgroundProcesses keeps process counters live for CPU alerts only.
+func (m *Monitor) SetBackgroundProcesses(enabled bool) { m.backgroundProcesses.Store(enabled) }
 
 func (m *Monitor) Current() Snapshot { m.mu.RLock(); defer m.mu.RUnlock(); return m.snapshot }
 func (m *Monitor) History() []Trend {
@@ -129,6 +132,7 @@ func (m *Monitor) refreshAt(now time.Time, force bool) Snapshot {
 	s.Disk = Disk{Volume: m.snapshot.Disk.Volume, CapacityError: m.snapshot.Disk.CapacityError, Error: raw.diskError}
 	if force || m.capacityAt.IsZero() || now.Sub(m.capacityAt) >= m.options.DiskInterval {
 		volume, err := m.readVolume()
+		s.Disk.CapacityFresh = true
 		s.Disk.Volume = volume
 		s.Disk.CapacityError = ""
 		if err != nil {
@@ -166,7 +170,7 @@ func (m *Monitor) refreshAt(now time.Time, force bool) Snapshot {
 	}
 	active := force || m.active.Load()
 	processes := m.processes
-	processChanged := active && (force || m.processAt.IsZero() || now.Sub(m.processAt) >= m.options.ProcessInterval)
+	processChanged := (active || m.backgroundProcesses.Load()) && (force || m.processAt.IsZero() || now.Sub(m.processAt) >= m.options.ProcessInterval)
 	if processChanged {
 		processes = m.refreshProcesses(now)
 	}
@@ -283,7 +287,7 @@ func (m *Monitor) refreshProcesses(now time.Time) ProcessList {
 	for _, raw := range items {
 		p := raw.Process
 		p.Identity = strconv.FormatUint(raw.start, 10)
-		if old, exists := m.processPrevious[p.PID]; exists && old.start == raw.start && continuous && raw.cpuTime >= old.cpuTime {
+		if old, exists := m.processPrevious[p.PID]; exists && raw.start != 0 && old.start == raw.start && continuous && raw.cpuTime >= old.cpuTime {
 			p.CPU = float64(raw.cpuTime-old.cpuTime) / 1e9 / seconds * 100
 			p.CPUReady = true
 			if raw.IOError == "" && old.ioValid && raw.ReadBytes >= old.read && raw.WriteBytes >= old.write {
@@ -308,7 +312,11 @@ func GroupApps(processes []Process) []AppUsage {
 		}
 		app := groups[p.App]
 		if app == nil {
-			app = &AppUsage{Name: strings.TrimSuffix(filepath.Base(p.App), ".app"), Path: p.App, CPUReady: true}
+			name := filepath.Base(p.App)
+			if ext := filepath.Ext(name); strings.EqualFold(ext, ".app") {
+				name = strings.TrimSuffix(name, ext)
+			}
+			app = &AppUsage{Name: name, Path: p.App, CPUReady: true}
 			groups[p.App] = app
 		}
 		app.Processes++

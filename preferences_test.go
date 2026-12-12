@@ -266,3 +266,22 @@ func TestSidebarToolsDefaultMigrationAndPersistence(t *testing.T) {
 		t.Fatalf("restored sidebar tools: %+v %v", restored, err)
 	}
 }
+
+func TestDisplayKeysPreferenceRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	cfg, err := parseConfig(configJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := cfg.defaultPreferences()
+	for _, enabled := range []bool{true, false} {
+		p.DisplayKeys = enabled
+		if err := writePreferences(path, p); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := readPreferences(path, cfg.defaultPreferences())
+		if err != nil || !reflect.DeepEqual(saved, p) {
+			t.Fatalf("display key preference: %+v %v", saved, err)
+		}
+	}
+}

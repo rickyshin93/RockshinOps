@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"rockshinops/internal/metrics"
 )
 
 func BenchmarkInstalledApps(b *testing.B) {
@@ -424,6 +427,45 @@ func BenchmarkSearchAppRoots(b *testing.B) {
 						}
 					}
 				}
+			}
+		})
+	}
+}
+
+func TestRemovalRechecksRunningAppsAfterReview(t *testing.T) {
+	for _, extension := range []string{".app", ".APP"} {
+		t.Run(extension, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			app := filepath.Join(root, "Fixture"+extension)
+			bin := filepath.Join(app, "Contents", "MacOS", "cat")
+			if err := os.MkdirAll(filepath.Dir(bin), 0700); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile("/bin/cat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(bin, data, 0700); err != nil {
+				t.Fatal(err)
+			}
+			// The missing test path can never be moved, even with a stale check.
+			missing := filepath.Join(root, "missing")
+			s := &System{monitor: metrics.NewMonitor(metrics.Options{})}
+			s.files.app = appRemoval{app: app, id: 1, files: map[string]os.FileInfo{missing: nil}}
+			cmd := exec.Command(bin)
+			in, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() { in.Close(); cmd.Wait() }()
+			if result, err := s.RemoveAppFiles(context.Background(), 1, []string{missing}); err == nil || !strings.Contains(err.Error(), "quit the app") {
+				t.Fatalf("missed newly started app, proceeded to file checks: %+v, %v", result, err)
 			}
 		})
 	}

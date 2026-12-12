@@ -1,17 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" fill="none">
-  <title>RockshinOps</title>
-  <defs>
-    <linearGradient id="tile" x1="512" y1="48" x2="512" y2="976" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#58AAFF"/>
-      <stop offset=".48" stop-color="#338EF5"/>
-      <stop offset="1" stop-color="#1767D4"/>
-    </linearGradient>
-    <linearGradient id="signal" x1="770" y1="208" x2="770" y2="352" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#77E08A"/>
-      <stop offset="1" stop-color="#24B73F"/>
-    </linearGradient>
-  </defs>
-  <rect x="48" y="48" width="928" height="928" rx="216" fill="url(#tile)"/>
-  <path d="M298 754V278H474C590 278 654 328 654 418C654 508 590 558 474 558H298M474 558L676 754" stroke="#FFFFFF" stroke-width="100" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="774" cy="272" r="72" fill="url(#signal)"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100" fill="none"><title>RockshinOps · 双色蓝底 · 晴空蓝</title><defs><linearGradient id="tile" x1="0" y1="0" x2="3" y2="100" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#56ACFF"/><stop offset="0.48" stop-color="#338DFA"/><stop offset="1" stop-color="#1665DA"/></linearGradient><radialGradient id="glow" cx="27%" cy="1%" r="85%"><stop stop-color="#e1f7ff" stop-opacity=".11"/><stop offset=".89" stop-color="#b4f7ff" stop-opacity="0"/></radialGradient><linearGradient id="rim" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".3"/><stop offset=".2" stop-color="#fff" stop-opacity=".05"/><stop offset=".78" stop-color="#042575" stop-opacity=".035"/><stop offset="1" stop-color="#061976" stop-opacity=".22"/></linearGradient><linearGradient id="dot" x2="0" y2="1"><stop stop-color="#9AF77B"/><stop offset=".48" stop-color="#69E879"/><stop offset="1" stop-color="#2ED26D"/></linearGradient></defs><rect width="100" height="100" rx="23.25" fill="url(#tile)"/><rect width="100" height="100" rx="23.25" fill="url(#glow)"/><rect x=".55" y=".55" width="98.9" height="98.9" rx="22.75" stroke-width="1.1" stroke="url(#rim)" fill="none"/><g stroke-linecap="round" stroke-linejoin="round"><g transform="translate(50 50) scale(0.96) translate(-50 -50)"><g color="#FFFFFF" fill="currentColor"><path d="M16 53H30L41 25 55 75 67 48" stroke="currentColor" stroke-width="11" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g><g color="#80F6AC" fill="currentColor"><circle cx="83" cy="48" r="7.5"/></g></g></g></svg>

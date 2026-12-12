@@ -16,9 +16,19 @@ describe("language selection", () => {
   });
   test("changing an individual preference makes settings saveable", () => {
     const sidebarTools = { calculator: true, clipboard: true };
-    const preferences = { language: "system", menuBarItems: ["disk"], hideDockOnClose: false, updateUseSystemProxy: false, sidebarTools };
-    const state: SettingsState = { startup: { enabled: true, available: true, error: "" }, startupBusy: false, startupError: "", launcher: null, launcherBusy: false, launcherError: "", preferences, languageDraft: "system", menuBarDraft: ["disk"], hideDockDraft: false, trayPreview: null, updateProxyDraft: false, sidebarToolsDraft: { ...sidebarTools }, preferencesBusy: false, preferencesError: "" };
+    const alerts = { cpu: false, disk: false, power: false };
+    const preferences = { alerts, language: "system", menuBarItems: ["disk"], displayKeys: false, hideDockOnClose: false, updateUseSystemProxy: false, sidebarTools };
+    const state: SettingsState = { startup: { enabled: true, available: true, error: "" }, startupBusy: false, startupError: "", launcher: null, launcherBusy: false, launcherError: "", preferences, alertDraft: { ...alerts }, alertError: "", languageDraft: "system", menuBarDraft: ["disk"], displayKeysDraft: false, hideDockDraft: false, trayPreview: null, updateProxyDraft: false, sidebarToolsDraft: { ...sidebarTools }, preferencesBusy: false, preferencesError: "" };
     expect(preferencesDirty(state)).toBe(false);
+    for (const kind of ["cpu", "disk", "power"] as const) {
+      state.alertDraft[kind] = true;
+      expect(preferencesDirty(state)).toBe(true);
+      state.alertDraft[kind] = false;
+      expect(preferencesDirty(state)).toBe(false);
+    }
+    state.displayKeysDraft = true;
+    expect(preferencesDirty(state)).toBe(true);
+    state.displayKeysDraft = false;
     state.languageDraft = "en";
     expect(preferencesDirty(state)).toBe(true);
     state.preferences = { ...preferences, language: "en" };

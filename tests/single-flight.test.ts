@@ -27,3 +27,16 @@ test("failed preload is reported to all waiters and permits a later refresh", as
   expect(calls).toBe(1);
   expect(await read()).toBe(7);
 });
+
+test("a forced read after a user action waits for the earlier sample and supersedes it", async () => {
+  const previous = Promise.withResolvers<number>();
+  let calls = 0;
+  const read = singleFlight(async () => ++calls === 1 ? previous.promise : 2);
+  const live = read();
+  const forced = read(true);
+  expect(read()).toBe(forced);
+  previous.resolve(1);
+  expect(await live).toBe(1);
+  expect(await forced).toBe(2);
+  expect(calls).toBe(2);
+});

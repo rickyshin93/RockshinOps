@@ -60,7 +60,7 @@ func Handler() http.Handler {
 			return
 		}
 		path := r.URL.Query().Get("path")
-		if !filepath.IsAbs(path) || filepath.Clean(path) != path || !strings.HasSuffix(path, ".app") {
+		if !filepath.IsAbs(path) || filepath.Clean(path) != path || !strings.EqualFold(filepath.Ext(path), ".app") {
 			http.Error(w, "an absolute .app path is required", http.StatusBadRequest)
 			return
 		}

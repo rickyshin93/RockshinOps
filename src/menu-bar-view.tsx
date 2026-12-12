@@ -11,8 +11,8 @@ type Tab = typeof tabs[number][0];
 function ActionButton({ blocked, disabled, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { blocked: boolean }) {
   return <button {...props} disabled={disabled || blocked} data-pending={blocked && !disabled || undefined} />;
 }
-function Row({ label, description, children }: { label: string; description?: string; children: ReactNode }) {
-  return <div className="settings-row"><div className="setting-copy"><span className="setting-label">{label}</span>{description && <p>{description}</p>}</div><div className="setting-control">{children}</div></div>;
+function Row({ label, description, lead, children }: { label: string; description?: string; lead?: ReactNode; children: ReactNode }) {
+  return <div className={lead ? "settings-row with-lead" : "settings-row"}>{lead}<div className="setting-copy"><span className="setting-label">{label}</span>{description && <p>{description}</p>}</div><div className="setting-control">{children}</div></div>;
 }
 function Toggle({ label, on, disabled, change }: { label: string; on: boolean; disabled: boolean; change: () => void }) {
   return <button type="button" className="switch" role="switch" aria-label={label} aria-checked={on} data-pending={disabled || undefined} disabled={disabled} onClick={change}><span /></button>;
@@ -347,12 +347,12 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
       <h2 id="menu-permissions">{t("权限")}</h2>
       <div className="settings-card">
         {([["accessibility", "辅助功能", "允许移动和打开其他应用的菜单栏图标。"], ["screenRecording", "屏幕录制", "仅捕获菜单栏图标窗口，用于布局预览与展开栏。"]] as const).map(([key, label, description]) => (
-          <Row key={key} label={t(label)} description={t(description)}>
-            {state?.[key] ? <span className="menu-granted">{t("已授权")}</span> : (
-              <ActionButton blocked={busy || moving !== null} className="secondary-button" onClick={() => void run(() => {
+          <Row key={key} label={t(label)} description={t(description)} lead={<span className={`content-icon ${key}`} aria-hidden="true" dangerouslySetInnerHTML={{ __html: icon(key) }} />}>
+            {state?.[key] ? <span className="menu-granted"><span dangerouslySetInnerHTML={{ __html: icon("check") }} />{t("已授权")}</span> : (
+              <ActionButton blocked={busy || moving !== null} className="menu-grant" onClick={() => void run(() => {
                 if (key === "screenRecording") setRequestedScreenRecording(true);
                 return System.menuBarPermission(key);
-              })}>{t("授权")}</ActionButton>
+              })}>{t("授权")}<span dangerouslySetInnerHTML={{ __html: icon("chevron") }} /></ActionButton>
             )}
           </Row>
         ))}

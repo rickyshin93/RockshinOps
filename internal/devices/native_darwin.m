@@ -201,6 +201,7 @@ static NSDictionary *ReadState(void) {
 }
 static NSString *Perform(NSDictionary *request,NSMutableDictionary *result) {
  NSString *action=request[@"action"],*target=request[@"id"];
+ if([action isEqualToString:@"pairedBluetooth"]) { result[@"state"]=@{@"bluetooth":ReadBluetooth()}; return nil; }
  if([action isEqualToString:@"read"]) { result[@"state"]=ReadState(); return nil; }
  if([action isEqualToString:@"location"] || [action isEqualToString:@"bluetoothPermission"]) {
   BOOL location=[action isEqualToString:@"location"];

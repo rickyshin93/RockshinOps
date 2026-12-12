@@ -7,6 +7,16 @@
   "defaultMenuBarItems": [
     "disk"
   ],
+  "defaultAlerts": { "cpu": false, "disk": false, "power": false },
+  "alertRules": {
+    "cpuPercent": 90,
+    "cpuSeconds": 60,
+    "diskGB": 20,
+    "diskSeconds": 30,
+    "powerWatts": 25,
+    "powerSeconds": 120,
+    "recoverySeconds": 60
+  },
   "defaultSidebarTools": {
     "calculator": true,
     "clipboard": true
@@ -14,6 +24,8 @@
   "sampleIntervalSeconds": 30,
   "metricsIntervalSeconds": 2,
   "deviceRefreshSeconds": 5,
+  "defaultDisplayKeys": false,
+  "displayStepPercent": 5,
   "wifiSignalThresholds": {
     "strongDbm": -67,
     "fairDbm": -70
@@ -28,10 +40,12 @@
   "connectionSampleIntervalSeconds": 1,
   "machineInfoTimeoutSeconds": 5,
   "powerAssertionIntervalSeconds": 10,
-  "keepAwakeMinutes": [30, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720, 1440],
+  "defaultAwakeRules": { "from": 540, "to": 1080, "daily": false, "onPower": false, "whileApp": false, "requireAll": false, "display": false },
+  "keepAwakeMinutes": [15, 30, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720, 1440],
   "keepAwakeExtendMinutes": 15,
   "clipboardHistory": {
     "pollMilliseconds": 350,
+    "pasteFocusTimeoutMilliseconds": 800,
     "maxEntries": 100,
     "maxSnippets": 100,
     "maxItemBytes": 65536,
@@ -51,6 +65,8 @@
       "linux": "Alt+Space"
     },
     "fileRebuildMinutes": 60,
+    "usageLimit": 128,
+    "usageHalfLifeDays": 7,
     "weChatPaths": ["Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files/*/msg/file"],
     "files": {
       "darwin": {

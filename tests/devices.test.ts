@@ -63,3 +63,38 @@ test("off or disconnected Wi-Fi does not present an old signal as current", () =
     expect(html).not.toContain(`<small>${t("信号强")}</small>`);
   }
 }));
+
+const display = { id: "lcd-a", name: "<Office>", brightness: 0, brightnessError: "", volume: 43, volumeError: "", audioOutput: "hdmi" };
+const displays = { access: false, listening: false, error: "", items: [display] };
+test("display sliders keep their own identity and drafts without Accessibility access", () => withIcons(() => {
+  const drafts = new Map([["display-lcd-b-brightness", 32]]);
+  const html = devicesView({ devices: data, displayKeysDraft: true, displayDrafts: drafts,
+    displays: { ...displays, items: [display, { ...display, id: "lcd-b", volume: null, volumeError: "unsupported" }] } });
+  expect(html).toContain('data-device-settings="accessibility"');
+  expect(html).toContain("&lt;Office&gt;");
+  expect(html).toMatch(/id="display-lcd-a-brightness"[^>]*value="0"/);
+  expect(html).toMatch(/id="display-lcd-b-brightness"[^>]*value="32"/);
+  expect(html).not.toContain('id="display-lcd-b-volume"');
+  expect(html).toContain(t("不支持调节"));
+  expect(html).not.toContain(t("当前声音输出"));
+}));
+
+test("fixed output reports DDC volume only for the matched CoreAudio UID", () => withIcons(() => {
+  const audio = { ...data.audio, defaultId: "hdmi", volume: null, volumeSettable: false };
+  const html = devicesView({ devices: { ...data, audio }, displays });
+  expect(html).toContain("DDC/CI · " + t("音量 {{value}}%", { value: 43 }));
+  expect(html).not.toContain('data-device-volume');
+  expect(html).not.toContain('data-device-settings="accessibility"');
+  const changed = devicesView({ devices: { ...data, audio: { ...audio, defaultId: "usb" } }, displays });
+  expect(changed).toContain(t("音量未知"));
+  expect(changed).not.toContain(t("当前声音输出"));
+}));
+
+test("an absent display or unavailable DDC transport hides sliders even during a drag", () => withIcons(() => {
+  const displayDrafts = new Map([["display-lcd-a-brightness", 95], ["display-lcd-a-volume", 0]]);
+  for (const items of [[], [{ ...display, brightness: null, volume: null, brightnessError: "unavailable", volumeError: "unavailable" }]]) {
+    const html = devicesView({ devices: data, displays: { ...displays, items }, displayDrafts });
+    expect(html).not.toContain("data-display-control");
+    expect(html).toContain("DDC/CI");
+  }
+}));

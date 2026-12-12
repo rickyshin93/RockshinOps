@@ -52,7 +52,11 @@ func loadClipboardText(path string) (clipboardTextEntry, error) {
 	if err != nil {
 		return clipboardTextEntry{}, err
 	}
-	text := string(raw)
+	plain, _, err := (clipboardContent{format: clipboardFileFormat(filepath.Base(path)), data: raw}).textParts()
+	if err != nil {
+		return clipboardTextEntry{}, err
+	}
+	text := string(plain)
 	entry = clipboardTextEntry{preview: clipboardPreview(text), lower: strings.ToLower(text)}
 	clipboardCache.mu.Lock()
 	if _, exists := clipboardCache.text[path]; !exists {
@@ -118,12 +122,13 @@ var ClipboardHistoryChanged = mygo.NewEvent[bool]("clipboardHistoryChanged")
 const clipboardPreviewScheme = "clipboard-preview"
 
 type clipboardHistoryConfig struct {
-	PollMilliseconds int   `json:"pollMilliseconds"`
-	MaxEntries       int   `json:"maxEntries"`
-	MaxSnippets      int   `json:"maxSnippets"`
-	MaxItemBytes     int   `json:"maxItemBytes"`
-	MaxImageBytes    int   `json:"maxImageBytes"`
-	MaxHistoryBytes  int64 `json:"maxHistoryBytes"`
+	PasteFocusTimeoutMilliseconds int   `json:"pasteFocusTimeoutMilliseconds"`
+	PollMilliseconds              int   `json:"pollMilliseconds"`
+	MaxEntries                    int   `json:"maxEntries"`
+	MaxSnippets                   int   `json:"maxSnippets"`
+	MaxItemBytes                  int   `json:"maxItemBytes"`
+	MaxImageBytes                 int   `json:"maxImageBytes"`
+	MaxHistoryBytes               int64 `json:"maxHistoryBytes"`
 }
 
 type clipboardChange struct {
@@ -255,7 +260,7 @@ func (s clipboardStore) search(query string, limit int, includeSnippets bool, re
 				break
 			}
 			item := LauncherResult{ID: "clipboard:" + file.name, Kind: "clipboard", Subtitle: file.at.Local().Format("01-02 15:04"), ClipboardPinned: file.pinned}
-			if file.format == "txt" {
+			if clipboardTextFormat(file.format) {
 				entry, err := loadClipboardText(filepath.Join(s.dir, file.name))
 				if err != nil {
 					return err
@@ -269,6 +274,7 @@ func (s clipboardStore) search(query string, limit int, includeSnippets bool, re
 					continue
 				}
 				item.Title, item.ClipboardImage = localization.T("图片"), true
+				item.ClipboardImageText = strings.HasSuffix(file.format, "+txt")
 				item.Subtitle = strings.ToUpper(file.format) + " · " + item.Subtitle
 			}
 			result.Items = append(result.Items, item)
@@ -296,7 +302,7 @@ func clipboardPreview(text string) string {
 
 func (s clipboardStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path, format, err := s.entryPath(r.URL.Query().Get("id"))
-	if err != nil || format == "txt" {
+	if err != nil || clipboardTextFormat(format) {
 		http.NotFound(w, r)
 		return
 	}
@@ -332,6 +338,7 @@ func (s *System) clipboardQuery(query string, limit int, includeSnippets bool) (
 			result.ClipboardStatus = "permission"
 		}
 		result.ClipboardWarning = s.clipboard.warning
+		result.PasteTarget = currentPasteTarget()
 	})
 	result.ClipboardLimit = s.clipboard.store.config.MaxHistoryBytes
 	err := s.clipboard.store.search(query, limit, includeSnippets, &result)

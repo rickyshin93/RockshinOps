@@ -47,7 +47,7 @@ func TestNativeCollectorSmoke(t *testing.T) {
 	for _, p := range m.Processes().Items {
 		if p.PID == os.Getpid() {
 			own = true
-			if !p.CPUReady || p.Memory == 0 {
+			if !p.CPUReady || p.Memory == 0 || p.UserID != int64(os.Getuid()) {
 				t.Fatalf("current process: %+v", p)
 			}
 		}

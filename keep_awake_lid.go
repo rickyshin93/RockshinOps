@@ -1,0 +1,112 @@
+package main
+
+import (
+	"context"
+	"errors"
+
+	"github.com/egoist/mygo"
+	"rockshinops/internal/localization"
+)
+
+// A lid override belongs only to the current session. Neither rules nor saved
+// preferences can start it. Authorization runs off the AppKit thread.
+type lidSession struct {
+	cancel context.CancelFunc
+	active bool
+	done   chan struct{}
+	err    error // read only after done closes
+}
+
+func (a *keepAwake) syncLidItem(active bool) {
+	pending := a.lid != nil && !a.lid.active
+	a.lidItem.SetVisible(active && a.hasLid)
+	a.lidItem.SetEnabled(!pending)
+	a.lidItem.SetChecked(a.lid != nil && a.lid.active)
+	label := "合盖时保持唤醒…"
+	if pending {
+		label = "正在请求合盖唤醒授权…"
+	} else if a.lid != nil {
+		label = "合盖时保持唤醒"
+	}
+	a.lidItem.SetLabel(localization.T(label))
+}
+
+func (a *keepAwake) toggleLid() error {
+	a.refresh()
+	// MyGo checks the item before invoking Click. Show only verified state.
+	a.syncLidItem(a.assertion != 0)
+	if a.lid != nil {
+		err := a.releaseLid()
+		a.syncActions()
+		return err
+	}
+	if a.assertion == 0 || !a.hasLid {
+		return nil
+	}
+	a.requestLid(authorizeLid)
+	return nil
+}
+
+func authorizeLid(ctx context.Context, ready func()) error {
+	t := localization.T
+	answer, err := mygo.Dialog.Message(mygo.MessageOptions{
+		Type: mygo.MessageWarning, Message: t("合盖后继续保持唤醒？"),
+		Detail:  t("需要管理员授权。本次会话期间将禁用整台 Mac 的睡眠，关闭此选项或结束会话时恢复。合盖运行会耗电并产生热量，请勿放入包内。"),
+		Buttons: []string{t("授权并开启"), t("取消")}, DefaultButton: 1, CancelButton: 1,
+	})
+	if err != nil || answer.Button != 0 || ctx.Err() != nil {
+		return err
+	}
+	return holdLid(ctx, ready)
+}
+
+func (a *keepAwake) requestLid(run func(context.Context, func()) error) {
+	ctx, cancel := context.WithCancel(context.Background())
+	lid := &lidSession{cancel: cancel, done: make(chan struct{})}
+	a.lid = lid
+	a.syncActions()
+	dispatch := a.dispatch
+	go func() {
+		lid.err = run(ctx, func() {
+			dispatch(func() {
+				a.refresh()
+				if a.lid == lid {
+					lid.active = true
+					a.syncActions()
+				}
+			})
+		})
+		close(lid.done)
+		dispatch(func() {
+			if a.lid == lid {
+				cancel()
+				a.lid = nil
+				a.syncActions()
+				err := lid.err
+				if lid.active && err == nil {
+					err = errors.New(localization.T("合盖唤醒进程意外结束"))
+				}
+				awakeMenuError("无法更改合盖唤醒状态", err)
+			} else if !lid.active && lid.err != nil {
+				// A pending request can complete while its session is ending.
+				awakeMenuError("无法更改合盖唤醒状态", lid.err)
+			}
+		})
+	}()
+}
+
+func (a *keepAwake) releaseLid() error {
+	lid := a.lid
+	if lid == nil {
+		return nil
+	}
+	a.lid = nil
+	lid.cancel()
+	// Never wait for an unanswered password prompt. Active sessions have
+	// already authorized restoration, including during application quit.
+	if !lid.active {
+		return nil
+	}
+	<-lid.done
+	return lid.err
+}

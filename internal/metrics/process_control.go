@@ -34,10 +34,13 @@ func TerminatePortProcess(ctx context.Context, timeout time.Duration, pid int, i
 	})
 }
 
+func (c Connection) ListensOn(port int) bool {
+	return c.Protocol == "TCP" && c.State == "LISTEN" && strings.HasSuffix(c.Local, ":"+strconv.Itoa(port))
+}
+
 func ownsListeningPort(items []Connection, pid, port int) bool {
-	endpoint := ":" + strconv.Itoa(port)
 	for _, item := range items {
-		if item.PID == pid && item.Protocol == "TCP" && item.State == "LISTEN" && strings.HasSuffix(item.Local, endpoint) {
+		if item.PID == pid && item.ListensOn(port) {
 			return true
 		}
 	}
@@ -73,4 +76,19 @@ func terminateProcess(pid int, identity string, force bool, verifyListener func(
 		return nil
 	}
 	return errors.New(localization.T("进程已退出或当前权限无法读取，请刷新列表。"))
+}
+
+// ProcessIdentities takes a fresh snapshot even when periodic monitoring is paused.
+// It does not advance the main monitor's CPU or I/O baselines.
+func ProcessIdentities() ([]Process, error) {
+	raw, _, err := readProcesses()
+	if err != nil {
+		return nil, err
+	}
+	items := make([]Process, 0, len(raw))
+	for _, p := range raw {
+		p.Identity = strconv.FormatUint(p.start, 10)
+		items = append(items, p.Process)
+	}
+	return items, nil
 }

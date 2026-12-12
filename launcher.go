@@ -15,10 +15,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
+	"rockshinops/internal/devices"
 	"rockshinops/internal/fileindex"
 	"rockshinops/internal/localization"
 )
@@ -47,20 +47,25 @@ type LauncherSettings struct {
 }
 
 type LauncherResult struct {
-	ID              string `json:"id"`
-	Kind            string `json:"kind"` // app, file, folder, calculation or clipboard
-	Title           string `json:"title"`
-	Subtitle        string `json:"subtitle"`
-	Path            string `json:"path"`
-	Approximate     bool   `json:"approximate,omitempty"`
-	Grouping        string `json:"grouping,omitempty"`
-	ClipboardImage  bool   `json:"clipboardImage,omitempty"`
-	ClipboardPinned bool   `json:"clipboardPinned,omitempty"`
+	ID                 string `json:"id"`
+	Kind               string `json:"kind"`
+	Title              string `json:"title"`
+	Subtitle           string `json:"subtitle"`
+	Path               string `json:"path"`
+	Action             string `json:"action,omitempty"`
+	Confirmation       string `json:"confirmation,omitempty"`
+	Approximate        bool   `json:"approximate,omitempty"`
+	Grouping           string `json:"grouping,omitempty"`
+	ClipboardImageText bool   `json:"clipboardImageText,omitempty"`
+	ClipboardImage     bool   `json:"clipboardImage,omitempty"`
+	ClipboardPinned    bool   `json:"clipboardPinned,omitempty"`
 }
 
 type LauncherSearch struct {
 	Items                []LauncherResult `json:"items"`
+	Message              string           `json:"message,omitempty"`
 	CalculatorError      string           `json:"calculatorError,omitempty"`
+	PasteTarget          *PasteTarget     `json:"pasteTarget,omitempty"`
 	ClipboardStatus      string           `json:"clipboardStatus,omitempty"`
 	ClipboardWarning     string           `json:"clipboardWarning,omitempty"`
 	ClipboardCount       int              `json:"clipboardCount,omitempty"`
@@ -87,8 +92,9 @@ type launcher struct {
 
 	panelOnce     sync.Once
 	panel         atomic.Pointer[mygo.Window]
-	panelVersion  uint64 // main thread only
+	panelVersion  atomic.Uint64
 	showClipboard atomic.Bool
+	usage         *launcherUsage
 	appsMu        sync.Mutex
 	apps          []mygo.InstalledApp
 
@@ -102,6 +108,8 @@ type launcher struct {
 	weChat      bool // session only: container access must never resume at startup
 	weChatPaths []string
 	shownMu     sync.Mutex
+	actions     map[string]launcherAction
+	bluetooth   atomic.Pointer[devices.BluetoothState]
 	shown       map[string]bool // files the last query returned, which open may act on
 	fileScope   atomic.Uint64
 }
@@ -238,6 +246,7 @@ func (l *launcher) ensurePanel() {
 		panel.SetHasShadow(false) // the page draws the card's shadow; the window grows with results
 		quitting := false         // both callbacks run on MyGo's main thread
 		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { quitting = true })
+		mygo.App.OnQuitCanceled(func() { quitting = false })
 		panel.OnClose(func(e *mygo.CloseEvent) {
 			if !quitting {
 				e.PreventDefault()
@@ -264,7 +273,8 @@ func (l *launcher) toggle() {
 }
 
 func (l *launcher) show(clipboard bool) {
-	l.panelVersion++
+	l.panelVersion.Add(1)
+	l.bluetooth.Store(nil)
 	l.showClipboard.Store(clipboard)
 	l.ensurePanel()
 	panel := l.panel.Load()
@@ -302,7 +312,7 @@ type scoredResult struct {
 	score    int
 }
 
-// query puts apps in the macOS Applications folders ahead of other matches.
+// query ranks names by match quality, application location and recent opens.
 func (l *launcher) query(q string) ([]LauncherResult, uint64) {
 	l.appsMu.Lock()
 	apps := l.apps
@@ -312,6 +322,7 @@ func (l *launcher) query(q string) ([]LauncherResult, uint64) {
 		userApplications = filepath.Join(l.home, "Applications") + string(filepath.Separator)
 	}
 	var found []scoredResult
+	weights := l.usage.weights(time.Now())
 	for _, a := range rankApps(apps, q) {
 		path := a.app.Path
 		priority := 0
@@ -326,8 +337,9 @@ func (l *launcher) query(q string) ([]LauncherResult, uint64) {
 	}
 	scope := l.fileScope.Load()
 	ix := l.index.Load()
-	if ix != nil && utf8.RuneCountInString(strings.TrimSpace(q)) >= 2 {
-		for _, m := range ix.Search(q, launcherResults) {
+	if ix != nil {
+		matches := l.fileMatches(ix, q, weights)
+		for _, m := range matches {
 			kind := "file"
 			if m.Dir {
 				kind = "folder"
@@ -336,6 +348,16 @@ func (l *launcher) query(q string) ([]LauncherResult, uint64) {
 				LauncherResult: LauncherResult{ID: "file:" + m.Path, Kind: kind, Title: m.Name, Subtitle: l.shortPath(filepath.Dir(m.Path)), Path: m.Path},
 				score:          m.Score,
 			})
+		}
+	}
+	for i := range found {
+		f := &found[i]
+		if weight := weights[f.ID]; weight > 0 {
+			f.score += weight
+			// A strong, frequently used name match can outrank Applications.
+			if f.score >= 1000 {
+				f.priority = 1
+			}
 		}
 	}
 	slices.SortStableFunc(found, func(a, b scoredResult) int {
@@ -364,6 +386,7 @@ func (l *launcher) shortPath(p string) string {
 
 // open acts on an app or file result: open it, reveal it, or copy its path.
 func (l *launcher) open(id, action string) error {
+	version := l.panelVersion.Load()
 	var app *mygo.InstalledApp
 	path, isApp := strings.CutPrefix(id, "app:")
 	if isApp {
@@ -394,14 +417,23 @@ func (l *launcher) open(id, action string) error {
 		err = mygo.Clipboard.Write(transfer.TextData(path))
 	case "open":
 		if app != nil {
-			return l.launchApp(*app)
+			err = l.launchApp(*app)
+		} else {
+			err = mygo.Shell.OpenPath(path)
 		}
-		err = mygo.Shell.OpenPath(path)
+		if err == nil && l.usage != nil && (isApp || !l.privateFile(path)) {
+			if saveErr := l.usage.record(id, time.Now()); saveErr != nil {
+				log.Printf("launcher usage: %v", saveErr)
+			}
+		}
+		if isApp {
+			return err // launchApp owns hiding and restores the panel on failure.
+		}
 	default:
 		return fmt.Errorf("unknown launcher action: %s", action)
 	}
 	if err == nil {
-		l.hide()
+		l.hideIfCurrent(version)
 	}
 	return err
 }
@@ -451,11 +483,32 @@ func (s *System) SetLauncher(enabled, files bool, shortcut string) (LauncherSett
 }
 
 func (s *System) LauncherQuery(query string) (search LauncherSearch) {
-	items, scope := s.launcher.query(query)
-	search.Items = items
+	scope := s.launcher.fileScope.Load()
+	actions, exclusive, message := s.quickActions(query)
+	search.Message = message
+	search.Items = make([]LauncherResult, 0, launcherResults)
+	for _, item := range actions[:min(len(actions), launcherResults)] {
+		search.Items = append(search.Items, item.result)
+	}
+	if !exclusive {
+		var items []LauncherResult
+		items, scope = s.launcher.query(query)
+		// A short or partial device name shouldn't displace a matching app or file.
+		if len(actions) > 0 && actions[0].result.Kind == "bluetooth" && deviceNameRank(query, actions[0].result.Title) == 0 {
+			search.Items = append(items, search.Items...)
+			actions = actions[:min(len(actions), launcherResults-len(items))]
+			search.Items = search.Items[:len(items)+len(actions)]
+		} else {
+			search.Items = append(search.Items, items[:min(len(items), launcherResults-len(search.Items))]...)
+		}
+	}
 	defer func() {
 		s.launcher.shownMu.Lock()
 		defer s.launcher.shownMu.Unlock()
+		s.launcher.actions = make(map[string]launcherAction, len(actions))
+		for _, item := range actions[:min(len(actions), launcherResults)] {
+			s.launcher.actions[item.result.ID] = item
+		}
 		if scope != s.launcher.fileScope.Load() {
 			search.Items = slices.DeleteFunc(search.Items, launcherFileResult)
 			return
@@ -468,6 +521,9 @@ func (s *System) LauncherQuery(query string) (search LauncherSearch) {
 		}
 		s.launcher.shown = shown
 	}()
+	if exclusive || len(actions) > 0 {
+		return search
+	}
 	expression := strings.TrimSpace(query)
 	exact, err := parseCalculation(expression, true, nil)
 	if err != nil {
@@ -488,6 +544,10 @@ func (s *System) LauncherQuery(query string) (search LauncherSearch) {
 
 // LauncherOpen opens, reveals or copies a result, or opens the calculator.
 func (s *System) LauncherOpen(id, action string) error {
+	version := s.launcher.panelVersion.Load()
+	if strings.HasPrefix(id, "quick:") {
+		return s.launcher.runQuickAction(id, action)
+	}
 	if strings.HasPrefix(id, "clipboard:") {
 		if action != "copy" {
 			return fmt.Errorf("unknown clipboard action: %s", action)
@@ -495,7 +555,7 @@ func (s *System) LauncherOpen(id, action string) error {
 		if err := s.CopyClipboardHistory(id); err != nil {
 			return err
 		}
-		s.LauncherHide()
+		s.launcher.hideIfCurrent(version)
 		return nil
 	}
 	expression, calculation := strings.CutPrefix(id, "calc:")
@@ -512,7 +572,7 @@ func (s *System) LauncherOpen(id, action string) error {
 		if err := copyCalculation(entry.Result.Value); err != nil {
 			return err
 		}
-		s.LauncherHide()
+		s.launcher.hideIfCurrent(version)
 		return nil
 	case "calculator":
 		if _, err := evaluateCalculation(expression, true); err != nil {
@@ -544,5 +604,15 @@ func (s *System) LauncherHide() {
 func (l *launcher) hide() {
 	if p := l.panel.Load(); p != nil {
 		p.Hide()
+	}
+}
+
+func (l *launcher) hideIfCurrent(version uint64) {
+	if panel := l.panel.Load(); panel != nil {
+		mygo.RunOnMain(func() {
+			if l.panelVersion.Load() == version {
+				panel.Hide()
+			}
+		})
 	}
 }

@@ -185,3 +185,11 @@ func (m *Monitor) Act(action, id string, value float64) (DeviceState, error) {
 	state := m.refreshLocked()
 	return state, err
 }
+
+// PairedBluetooth reads devices without starting the full periodic monitor.
+func (m *Monitor) PairedBluetooth() (BluetoothState, error) {
+	m.operation.Lock()
+	defer m.operation.Unlock()
+	result, err := m.call(request{Action: "pairedBluetooth"})
+	return result.State.Bluetooth, err
+}

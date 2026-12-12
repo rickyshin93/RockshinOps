@@ -37,7 +37,12 @@ export function clipboardView(state: ClipboardViewState, query: string): string 
   const warning = clipboardWarningKey(history?.clipboardWarning);
   const copiedLabel = e(t("已复制到剪贴板"));
   const announcement = state.clipboardCopiedId && !state.clipboardBusy ? copiedLabel : "";
+  const target = history?.pasteTarget;
+  const hint = target?.name ? t("粘贴到 {{app}}", { app: target.name }) : t("请先在目标应用中放置光标。");
   const notices = [
+    target ? `<div class="clipboard-destination"><strong>${e(hint)}</strong>
+      ${target.accessible ? `<span>${e(t("回车粘贴 · ⇧ 回车粘贴纯文本"))}</span>` : `<button type="button" class="secondary-button" data-action="clipboard-accessibility">${e(t("允许辅助功能"))}</button>`}
+    </div>` : "",
     state.clipboardReadError ? `<div class="notice error" role="alert">${e(t("无法读取剪贴板历史。"))} <button type="button" class="secondary-button" data-action="load-clipboard">${e(t("重试"))}</button></div>` : "",
     state.clipboardError ? `<p class="notice error" role="alert">${e(t(state.clipboardError))}</p>` : "",
     !snippets && history?.clipboardStatus === "permission" ? `<p class="notice warning" role="status">${e(t("请在 macOS 系统设置中始终允许 RockshinOps 访问剪贴板。"))}</p>` : "",
@@ -52,6 +57,8 @@ export function clipboardView(state: ClipboardViewState, query: string): string 
     return `${feedback}<div class="empty-state" role="status"><p>${e(t(query.trim() ? "没有找到匹配的结果" : empty))}</p></div>`;
   }
   const copy = e(t("复制"));
+  const paste = e(t("粘贴"));
+  const plain = e(t("粘贴纯文本"));
   const pin = e(t("置顶"));
   const save = e(t("另存为片段"));
   const disabled = state.clipboardBusy ? 'aria-disabled="true"' : "";
@@ -65,6 +72,8 @@ export function clipboardView(state: ClipboardViewState, query: string): string 
       : `<span class="clipboard-history-icon">${icon(snippets ? "snippet" : "clipboard")}</span>`}
     <div class="clipboard-history-preview"><p title="${e(item.title)}">${e(item.title)}</p><small>${e(item.subtitle)}</small></div>
     <div class="clipboard-row-actions">
+      <button type="button" class="icon-button clipboard-action" data-clipboard-paste="${id}" data-focus-key="paste:${id}" aria-label="${paste}" title="${paste} ↵" ${disabled}>${icon("paste")}</button>
+      ${item.clipboardImage && !item.clipboardImageText ? "" : `<button type="button" class="icon-button clipboard-action" data-clipboard-plain="${id}" data-focus-key="plain:${id}" aria-label="${plain}" title="${plain} ⇧↵" ${disabled}>${icon("paste-plain")}</button>`}
       ${snippets || item.clipboardImage ? "" : `<button type="button" class="icon-button clipboard-action" data-clipboard-snippet="${id}" data-focus-key="snippet:${id}" aria-label="${save}" title="${save}" ${disabled}>${icon("save-snippet")}</button>`}
       ${snippets ? "" : `<button type="button" class="icon-button clipboard-action${pinned ? " is-pinned" : ""}" data-clipboard-pin="${id}" data-focus-key="pin:${id}" aria-pressed="${pinned}" aria-label="${pin}" title="${pinned ? e(t("取消置顶")) : pin}" ${disabled}>${icon("pin")}</button>`}
       <button type="button" class="icon-button clipboard-action${copied ? " is-copied" : ""}" data-clipboard-id="${id}" aria-label="${copy}" title="${copy}" ${disabled}>${icon(copied ? "check" : "copy")}</button>

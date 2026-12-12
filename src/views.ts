@@ -59,9 +59,9 @@ export interface ViewState extends SettingsState, DevicesViewState, ClipboardVie
   portsError?: string;
   portMessage?: { text: string; error: boolean };
   portAction?: { key: string; busy: boolean };
-  selectedProcess: number | null;
+  selectedProcess: Pick<Process, "pid" | "identity"> | null;
   processHistory?: Trend[];
-  processAction?: { pid: number; busy: boolean; error: boolean; message: string };
+  processAction?: { pid: number; identity: string; busy: boolean; error: boolean; message: string };
   processScope?: "all" | "apps" | "mine" | "system";
   processOrder?: { key: "name" | "cpu" | "memory" | "threads" | "pid" | "userId"; descending: boolean };
   query: string;
@@ -121,17 +121,23 @@ function card(state: ViewState, page: Page, color: string, title: string, label:
   return `<button class="metric-card ${color}" data-page="${page}" type="button"><div class="card-heading"><span class="card-icon content-icon">${icon(page === "energy" ? "battery" : page)}</span><h2>${e(title)}</h2><span class="card-chevron">${icon("chevron")}</span></div><p class="metric-label">${e(label)}</p><div class="metric-value">${main}${status}</div>${stats(items)}${dots(state.history, keys, new Date(state.snapshot!.updatedAt).getTime(), state.range, title + t("历史"), max)}</button>`;
 }
 
+function hasNetworkCounters(network: Snapshot["network"]): boolean {
+  return !network.error && network.interfaces.some(item => item.included);
+}
+
 function overview(state: ViewState): string {
   const s = state.snapshot!, m = s.memory, b = s.battery;
   const memoryOK = !m.error && m.total > 0;
   const batteryOK = b.present && !b.error;
+  const networkOK = hasNetworkCounters(s.network);
+  const diskWaiting = s.disk.error ? t("不可用") : t("采样中");
   const batteryState = b.error ? t("电池不可用") : !b.present ? t("未检测到电池") : b.charging ? t("正在充电") : b.externalPower ? t("已连接电源") : t("使用电池");
   const cards = [
     card(state, "cpu", "cpu", "CPU", s.cpu.error || t("当前"), metricValue(s.cpu.ready ? s.cpu.usage : null, "%"), [[t("用户"), s.cpu.ready ? percent(s.cpu.user) : "—"], [t("系统"), s.cpu.ready ? percent(s.cpu.system) : "—"], [t("逻辑核心"), String(state.info?.machine.logicalCPUs || "—")]], ["cpu"]),
     card(state, "memory", "memory", t("内存"), memoryOK ? `${t("已使用，共")} ${formatMemory(m.total)}` : m.error, value(memoryOK ? memoryParts(m.used) : null, t("不可用")), isMac(state) ? [[t("App 内存"), memoryOK ? formatMemory(m.app) : "—"], [t("联动内存"), memoryOK ? formatMemory(m.wired) : "—"], [t("已压缩"), memoryOK ? formatMemory(m.compressed) : "—"]] : [[t("可用"), memoryOK ? formatMemory(m.available) : "—"], [t("已使用交换空间"), m.swapError ? "—" : formatMemory(m.swapUsed)], [t("交换空间总量"), m.swapError ? "—" : formatMemory(m.swapTotal)]], ["memory"], 100, memoryOK && m.pressure !== "unavailable" ? badge(t(m.pressure), m.pressure === "elevated" || m.pressure === "critical" ? "warning" : "") : ""),
     card(state, "gpu", "gpu", "GPU", s.gpu.name || t("GPU 性能"), metricValue(s.gpu.available ? s.gpu.usage : null, "%"), [[t("内存"), s.gpu.available ? formatMemory(s.gpu.memory) : "—"], [t("范围平均"), trendAverage(state, "gpu")], [t("范围峰值"), trendPeak(state, "gpu")]], ["gpu"]),
-    card(state, "disk", "disk", t("磁盘"), s.disk.capacityError || `${t("可用，共")} ${formatCapacity(s.disk.volume.total)}`, value(!s.disk.capacityError ? capacityParts(s.disk.volume.available) : null, t("不可用")), [[t("读取速度"), s.disk.ready ? formatRate(s.disk.readRate) : t("采样中")], [t("写入速度"), s.disk.ready ? formatRate(s.disk.writeRate) : t("采样中")], [t("驱动累计写入"), s.disk.error ? "—" : formatCapacity(s.disk.writeBytes)]], ["diskRead", "diskWrite"], 0),
-    card(state, "network", "network", t("网络"), t("下载速度 · 物理网络接口"), value(s.network.ready ? rateParts(s.network.download) : null), [[t("上传速度"), s.network.ready ? formatRate(s.network.upload) : t("采样中")], [t("已接收"), s.network.error ? "—" : formatCapacity(s.network.received)], [t("已发送"), s.network.error ? "—" : formatCapacity(s.network.sent)]], ["download", "upload"], 0),
+    card(state, "disk", "disk", t("磁盘"), s.disk.capacityError || `${t("可用，共")} ${formatCapacity(s.disk.volume.total)}`, value(!s.disk.capacityError ? capacityParts(s.disk.volume.available) : null, t("不可用")), [[t("读取速度"), s.disk.ready ? formatRate(s.disk.readRate) : diskWaiting], [t("写入速度"), s.disk.ready ? formatRate(s.disk.writeRate) : diskWaiting], [t("驱动累计写入"), s.disk.error ? "—" : formatCapacity(s.disk.writeBytes)]], ["diskRead", "diskWrite"], 0),
+    card(state, "network", "network", t("网络"), t("下载速度 · 物理网络接口"), value(s.network.ready ? rateParts(s.network.download) : null, networkOK ? t("采样中") : t("不可用")), [[t("上传速度"), s.network.ready ? formatRate(s.network.upload) : networkOK ? t("采样中") : t("不可用")], [t("已接收"), networkOK ? formatCapacity(s.network.received) : "—"], [t("已发送"), networkOK ? formatCapacity(s.network.sent) : "—"]], ["download", "upload"], 0),
     card(state, "energy", "memory", t("电池"), batteryState, metricValue(batteryOK ? b.percent : null, "%"), [[b.charging ? t("充满还需") : t("预计剩余"), batteryOK && b.minutes > 0 ? duration(b.minutes * 60) : t("估算中")], [t("系统负载"), b.systemWatts != null ? `${b.systemWatts.toFixed(1)} W` : "—"], [t("健康度"), b.health != null ? percent(b.health) : "—"]], ["battery"]),
   ];
   return `<div class="overview-grid">${cards.join("")}${memoryComposition(state)}${appSummary(state, s.topMemory)}${cpuSummary(s.topCPU)}</div>`;
@@ -277,18 +283,23 @@ function diskView(state: ViewState): string {
   const d = state.snapshot!.disk;
   const portion = d.volume.total ? (1 - d.volume.available / d.volume.total) : 0;
   const ioNote = isMac(state) ? t("I/O 包含外置存储和系统报告的块设备；累计计数从驱动启动计起。APFS 容量只读数据卷一次。") : t("Windows 汇总固定磁盘卷的 I/O；Linux 汇总硬件块设备，排除分区和虚拟叠加设备。容量只读取用户主目录所在文件系统，不叠加各卷。");
-  const capHero = `<div class="hw-hero"><div class="detail-value hw-hero-value">${value(!d.capacityError ? capacityParts(d.volume.available) : null, t("不可用"))}<span class="value-total">/ ${formatCapacity(d.volume.total)}</span></div>${hwBreakdown([{ label: t("不可用"), value: formatCapacity(Math.max(0, d.volume.total - d.volume.available)), dot: "primary" }, { label: t("剩余"), value: `${(100 * (1 - portion)).toFixed(1)}%`, dot: "muted" }])}</div>${hwStackedBar([{ pct: portion * 100, tone: "primary" }])}${facts([[t("文件系统"), e(d.volume.format)], [t("挂载位置"), `<span class="path">${e(d.volume.mount)}</span>`]])}`;
+  const capHero = d.capacityError ? unavailable(t("不可用")) : `<div class="hw-hero"><div class="detail-value hw-hero-value">${value(capacityParts(d.volume.available))}<span class="value-total">/ ${formatCapacity(d.volume.total)}</span></div>${hwBreakdown([{ label: t("不可用"), value: formatCapacity(Math.max(0, d.volume.total - d.volume.available)), dot: "primary" }, { label: t("剩余"), value: `${(100 * (1 - portion)).toFixed(1)}%`, dot: "muted" }])}</div>${hwStackedBar([{ pct: portion * 100, tone: "primary" }])}${facts([[t("文件系统"), e(d.volume.format)], [t("挂载位置"), `<span class="path">${e(d.volume.mount)}</span>`]])}`;
   const trayBody = `<div class="tray-preview hw-tray-preview">${icon("disk")}<strong>${d.capacityError ? "—" : formatCapacity(d.volume.available)}</strong></div><p class="body-copy">${t("关闭窗口后，容量仍会在菜单栏持续更新。")}</p><button class="secondary-button" data-action="hide">${icon("hide")}${t("收起到菜单栏")}</button>`;
-  const ioBody = `<div class="hw-hero hw-hero-compact">${hwBreakdown([{ label: t("读取"), value: d.ready ? formatRate(d.readRate) : t("采样中"), dot: "primary" }, { label: t("写入"), value: d.ready ? formatRate(d.writeRate) : t("采样中"), dot: "secondary" }, { label: t("累计写入"), value: formatCapacity(d.writeBytes) }])}</div>${chart(state, "diskRead", t("磁盘读取与写入"), 0, "diskWrite")}`;
-  const statFacts = facts([[t("容量"), t("用户主目录所在卷")], [t("I/O 范围"), isMac(state) ? t("所有块存储驱动") : t("系统磁盘计数")], [t("累计读取"), formatCapacity(d.readBytes)], [t("累计写入"), formatCapacity(d.writeBytes)]]);
+  const read = d.error ? "—" : formatCapacity(d.readBytes);
+  const written = d.error ? "—" : formatCapacity(d.writeBytes);
+  const waiting = d.error ? t("不可用") : t("采样中");
+  const ioBody = `<div class="hw-hero hw-hero-compact">${hwBreakdown([{ label: t("读取"), value: d.ready ? formatRate(d.readRate) : waiting, dot: "primary" }, { label: t("写入"), value: d.ready ? formatRate(d.writeRate) : waiting, dot: "secondary" }, { label: t("累计写入"), value: written }])}</div>${chart(state, "diskRead", t("磁盘读取与写入"), 0, "diskWrite")}`;
+  const statFacts = facts([[t("容量"), t("用户主目录所在卷")], [t("I/O 范围"), isMac(state) ? t("所有块存储驱动") : t("系统磁盘计数")], [t("累计读取"), read], [t("累计写入"), written]]);
   return `${d.capacityError ? notice(d.capacityError) : ""}${d.error ? notice(d.error) : ""}<div class="detail-grid">${hwPanel(t("剩余可写空间"), "disk", capHero, "disk", { extra: "span-two" })}${hwPanel(t("常驻菜单栏"), "menubar", trayBody, "disk", { info: `${t("每")} ${state.info?.diskRefreshSeconds || 30} ${t("秒采集容量。可写空间不含系统可能回收的空间。")}` })}${hwPanel(t("磁盘吞吐"), "activity", ioBody, "disk", { extra: "span-two" })}${hwPanel(t("统计口径"), "layers", statFacts, "disk", { info: ioNote })}</div>${hwFooter(ioNote)}`;
 }
 
 function networkView(state: ViewState): string {
   const n = state.snapshot!.network;
+  const available = hasNetworkCounters(n);
+  const waiting = available ? t("采样中") : t("不可用");
   const sourceNote = isMac(state) ? t("来源：路由接口表 NET_RT_IFLIST2 的 64 位计数。新出现或重置的接口先建立基线，随后显示速率。") : t("Windows 使用 GetIfEntry2，Linux 使用 /proc/net/dev 与 sysfs 设备标识。汇总硬件接口，所有接口单独列出；新接口或计数重置后重新建立基线。");
-  const speedBody = `<div class="dual-value hw-dual-value"><div><p><i class="hw-brk-dot is-primary" aria-hidden="true"></i>${t("下载")}</p><div class="detail-value hw-hero-value">${value(n.ready ? rateParts(n.download) : null)}</div></div><div><p><i class="hw-brk-dot is-secondary" aria-hidden="true"></i>${t("上传")}</p><div class="detail-value hw-hero-value">${value(n.ready ? rateParts(n.upload) : null)}</div></div></div>${chart(state, "download", t("网络下载与上传"), 0, "upload")}`;
-  const totalBody = `<div class="hw-stat-pair"><div class="hw-stat-box"><span>${t("已接收")}</span><strong>${formatCapacity(n.received)}</strong></div><div class="hw-stat-box"><span>${t("已发送")}</span><strong>${formatCapacity(n.sent)}</strong></div></div>${facts([[t("汇总接口"), isMac(state) ? t("en* 物理接口") : t("系统识别的硬件接口")]])}`;
+  const speedBody = `<div class="dual-value hw-dual-value"><div><p><i class="hw-brk-dot is-primary" aria-hidden="true"></i>${t("下载")}</p><div class="detail-value hw-hero-value">${value(n.ready ? rateParts(n.download) : null, waiting)}</div></div><div><p><i class="hw-brk-dot is-secondary" aria-hidden="true"></i>${t("上传")}</p><div class="detail-value hw-hero-value">${value(n.ready ? rateParts(n.upload) : null, waiting)}</div></div></div>${chart(state, "download", t("网络下载与上传"), 0, "upload")}`;
+  const totalBody = `<div class="hw-stat-pair"><div class="hw-stat-box"><span>${t("已接收")}</span><strong>${available ? formatCapacity(n.received) : "—"}</strong></div><div class="hw-stat-box"><span>${t("已发送")}</span><strong>${available ? formatCapacity(n.sent) : "—"}</strong></div></div>${facts([[t("汇总接口"), isMac(state) ? t("en* 物理接口") : t("系统识别的硬件接口")]])}`;
   const tableBody = `<table><thead><tr><th>${t("接口")}</th><th>${t("状态")}</th><th>${t("下载")}</th><th>${t("上传")}</th><th>${t("已接收")}</th><th>${t("已发送")}</th></tr></thead><tbody>${n.interfaces.map(item => `<tr><td><strong>${e(item.name)}</strong>${item.included ? `<span class="inline-note">${t("计入汇总")}</span>` : ""}</td><td>${item.up ? badge(t("启用")) : `<span class="muted">${t("未启用")}</span>`}</td><td>${item.ready ? formatRate(item.download) : "—"}</td><td>${item.ready ? formatRate(item.upload) : "—"}</td><td>${formatCapacity(item.received)}</td><td>${formatCapacity(item.sent)}</td></tr>`).join("")}</tbody></table>`;
   return `${n.error ? notice(n.error) : ""}<div class="detail-grid">${hwPanel(t("网络速度"), "activity", speedBody, "network", { extra: "span-two", info: sourceNote })}${hwPanel(t("累计流量"), "network", totalBody, "network", { info: t("VPN、桥接与虚拟接口单独列出，避免重复累计同一份流量。") })}</div>${hwPanel(t("网络接口"), "layers", tableBody, "network", { extra: "hw-table-card" })}${hwFooter(sourceNote)}`;
 }
@@ -353,12 +364,16 @@ function cachedMarkup(render: (state: ViewState) => string, inputs: (state: View
 function orderedProcesses(state: ViewState): Process[] {
   const query = state.query.toLowerCase();
   const result = (state.processes?.items || []).filter(p => (state.processScope === "apps" ? !!p.app : state.processScope === "mine" ? p.own : state.processScope === "system" ? !p.own : !state.onlyMine || p.own) && (!query || `${p.name} ${p.pid} ${p.path}`.toLowerCase().includes(query)));
-  if (!state.processOrder) result.sort((a, b) => state.sort === "name" ? a.name.localeCompare(b.name) : (state.sort === "memory" ? b.memory - a.memory : state.sort === "readRate" ? b.readRate - a.readRate : state.sort === "writeRate" ? b.writeRate - a.writeRate : b.cpu - a.cpu) || a.pid - b.pid);
-  if (state.processOrder) {
-    const { key, descending } = state.processOrder;
-    result.sort((a, b) => (key === "name" ? a.name.localeCompare(b.name) : Number(a[key]) - Number(b[key])) * (descending ? -1 : 1) || a.pid - b.pid);
-  }
-  return result;
+  const key = state.processOrder?.key ?? (state.sort === "name" || state.sort === "memory" || state.sort === "readRate" || state.sort === "writeRate" ? state.sort : "cpu");
+  const descending = state.processOrder?.descending ?? (key !== "name");
+  const missing = (p: Process) => key === "cpu" ? !p.cpuReady : key === "userId" ? p.userId < 0
+    : (key === "readRate" || key === "writeRate") && !p.ioReady;
+  return result.sort((a, b) => {
+    const unavailable = Number(missing(a)) - Number(missing(b));
+    if (unavailable) return unavailable;
+    const order = key === "name" ? a.name.localeCompare(b.name) : a[key] - b[key];
+    return order * (descending ? -1 : 1) || a.pid - b.pid;
+  });
 }
 
 function processIcon(process: Process, state: ViewState): string {
@@ -379,26 +394,38 @@ function tableSpacer(height: number, columns: number, key: string): string {
   return `<tr class="virtual-spacer" data-row-key="${key}" aria-hidden="true"><td colspan="${columns}" style="height:${height}px"></td></tr>`;
 }
 
+export function matchesSelection(state: ViewState, process: Pick<Process, "pid" | "identity">): boolean {
+  return state.selectedProcess?.pid === process.pid && state.selectedProcess.identity === process.identity;
+}
+
+export function selectedProcess(state: ViewState) {
+  return state.processes?.items.find(item => matchesSelection(state, item));
+}
+
+export function canQuit(process: Process): boolean {
+  return process.pid > 1 && !!process.name && !!process.identity && process.identity !== "0";
+}
+
 const processTable = cachedMarkup(state => {
   const allRows = orderedProcesses(state);
   const window = windowRows(allRows, state.tableWindow), rows = window.rows;
   const columns: [string, string][] = [["名称", "name"], ["% CPU", "cpu"], ["% GPU", ""], ["内存", "memory"], ["功率", ""], ["线程", "threads"], ["CPU 时间", ""], ["PID", "pid"], ["用户", "userId"]];
   const processHeaders = columns.map(([label, key]) => `<th scope="col"${key ? ` aria-sort="${state.processOrder?.key === key ? state.processOrder.descending ? "descending" : "ascending" : "none"}"` : ""}>${key ? `<button class="activity-sort" data-process-sort="${key}">${t(label)}${state.processOrder?.key === key ? `<span class="sort-direction ${state.processOrder.descending ? "descending" : "ascending"}">${icon("chevron")}</span>` : ""}</button>` : t(label)}</th>`).join("");
-  return rows.length ? `<table class="process-table activity-table${state.tableWindow ? " is-windowed" : ""}" aria-rowcount="${allRows.length + 1}" data-window-start="${window.start}"><thead><tr>${processHeaders}</tr></thead><tbody>${state.tableWindow ? tableSpacer(window.before, 9, "before") : ""}${rows.map((p, index) => `<tr aria-rowindex="${window.start + index + 2}" data-row-key="${p.pid}:${e(p.identity)}" class="${state.selectedProcess === p.pid ? "selected" : ""} ${(window.start + index) % 2 ? "striped" : ""}" data-select-process="${p.pid}"><td><button class="connection-process" data-select-process="${p.pid}" aria-pressed="${state.selectedProcess === p.pid}" title="${e(p.path)}">${processIcon(p, state)}<span>${e(p.name)}</span></button></td><td>${p.cpuReady ? p.cpu.toFixed(1) : "—"}</td><td class="connection-unavailable">—</td><td>${formatMemory(p.memory)}</td><td class="connection-unavailable">—</td><td>${p.threads}</td><td class="connection-unavailable">—</td><td>${p.pid}</td><td>${p.userId}</td></tr>`).join("")}${state.tableWindow ? tableSpacer(window.after, 9, "after") : ""}</tbody></table>` : empty(t("没有匹配的进程"), t("试试其他名称，或查看完整进程列表。"));
+  return rows.length ? `<table class="process-table activity-table${state.tableWindow ? " is-windowed" : ""}" aria-rowcount="${allRows.length + 1}" data-window-start="${window.start}"><thead><tr>${processHeaders}</tr></thead><tbody>${state.tableWindow ? tableSpacer(window.before, 9, "before") : ""}${rows.map((p, index) => `<tr aria-rowindex="${window.start + index + 2}" data-row-key="${p.pid}:${e(p.identity)}" data-identity="${e(p.identity)}" class="${matchesSelection(state, p) ? "selected" : ""} ${(window.start + index) % 2 ? "striped" : ""}" data-select-process="${p.pid}"><td><button class="connection-process" data-select-process="${p.pid}" aria-pressed="${matchesSelection(state, p)}" title="${e(p.path)}">${processIcon(p, state)}<span>${e(p.name)}</span></button></td><td>${p.cpuReady ? p.cpu.toFixed(1) : "—"}</td><td class="connection-unavailable">—</td><td>${formatMemory(p.memory)}</td><td class="connection-unavailable">—</td><td>${p.threads}</td><td class="connection-unavailable">—</td><td>${p.pid}</td><td>${p.userId < 0 ? "—" : p.userId}</td></tr>`).join("")}${state.tableWindow ? tableSpacer(window.after, 9, "after") : ""}</tbody></table>` : empty(t("没有匹配的进程"), t("试试其他名称，或查看完整进程列表。"));
 }, state => [state.processes, state.query, state.processScope, state.onlyMine, state.sort,
   state.processOrder?.key, state.processOrder?.descending, state.selectedProcess, isMac(state), i18n.language, state.tableWindow?.start, state.tableWindow?.count]);
 
 function processView(state: ViewState): string {
   if (state.processError) return empty(t("无法读取进程"), state.processError, `<button data-action="refresh">${t("重试")}</button>`);
   if (!state.processes) return empty(t("正在读取进程"), t("进程采集独立于窗口绘制运行。"));
-  const selected = state.processes.items.find(p => p.pid === state.selectedProcess);
+  const selected = selectedProcess(state);
   const missing = t("当前采集源未提供单进程 GPU、功率或 CPU 时间；用户列显示 UID。");
   const history = state.processHistory || [];
   const end = Date.parse(state.processes.updatedAt);
   const detail = state.selectedProcess == null ? "" : `<aside class="process-detail" aria-label="${t("进程详情")}">
-    <div class="process-detail-heading">${selected ? processIcon(selected, state) : ""}<div><strong>${selected ? e(selected.name) : t("进程不可用")}</strong><p>PID ${state.selectedProcess}${selected ? ` · UID ${selected.userId}` : ""}</p></div><button class="icon-button" data-action="close-process" aria-label="${t("关闭详情")}" title="${t("关闭详情")}">${icon("close")}</button></div>
-    ${state.processAction?.pid === state.selectedProcess && state.processAction.message ? `<p class="process-action-message ${state.processAction.error ? "error" : ""}" role="${state.processAction.error ? "alert" : "status"}">${e(state.processAction.message)}</p>` : ""}
-    ${selected ? `<div class="process-detail-actions"><button data-action="quit-process" ${state.processAction?.busy || !selected.identity || !["darwin", "linux"].includes(state.info?.machine.platform || "") ? "disabled" : ""} title="${state.info?.machine.platform === "windows" ? t("Windows 暂不支持请求正常退出，请使用强制退出。") : t("请求进程正常退出")}">${t("退出")}</button><button data-action="force-quit-process" ${state.processAction?.busy || !selected.identity ? "disabled" : ""} class="destructive">${t("强制退出")}</button><button disabled aria-label="${t("可执行文件路径")}">${icon("folder")}</button></div>
+    <div class="process-detail-heading">${selected ? processIcon(selected, state) : ""}<div><strong>${selected ? e(selected.name) : t("进程不可用")}</strong><p>PID ${state.selectedProcess.pid}${selected && selected.userId >= 0 ? ` · UID ${selected.userId}` : ""}</p></div><button class="icon-button" data-action="close-process" aria-label="${t("关闭详情")}" title="${t("关闭详情")}">${icon("close")}</button></div>
+    ${state.processAction?.message && matchesSelection(state, state.processAction) ? `<p class="process-action-message ${state.processAction.error ? "error" : ""}" role="${state.processAction.error ? "alert" : "status"}">${e(state.processAction.message)}</p>` : ""}
+    ${selected ? `<div class="process-detail-actions"><button data-action="quit-process" ${state.processAction?.busy || !canQuit(selected) || !["darwin", "linux"].includes(state.info?.machine.platform || "") ? "disabled" : ""} title="${state.info?.machine.platform === "windows" ? t("Windows 暂不支持请求正常退出，请使用强制退出。") : t("请求进程正常退出")}">${t("退出")}</button><button data-action="force-quit-process" ${state.processAction?.busy || !canQuit(selected) ? "disabled" : ""} class="destructive">${t("强制退出")}</button><button disabled aria-label="${t("可执行文件路径")}">${icon("folder")}</button></div>
     <div class="process-metrics"><div class="process-cpu"><header><span>CPU</span><strong>${selected.cpuReady ? percent(selected.cpu) : "—"}</strong></header>${dots(history, ["cpu"], end, 60, t("进程 CPU 历史"), 100, { columns: 42, rows: 6, radius: 1.7 })}</div><div class="process-memory"><header><span>${t("内存")}</span><strong>${formatMemory(selected.memory)}</strong></header>${dots(history, ["memory"], end, 60, t("进程内存历史"), 0, { columns: 42, rows: 6, radius: 1.7 })}</div></div>
     <h2>${t("详细信息")}</h2>${facts([[t("CPU 时间"), "—"], [t("启动时间"), "—"], [t("状态"), "—"], [t("线程"), String(selected.threads)], [t("读取"), selected.ioReady ? formatRate(selected.readRate) : "—"], [t("写入"), selected.ioReady ? formatRate(selected.writeRate) : "—"]])}
     <h2>${t("父进程")}</h2><div class="process-parent"><span class="process-system-icon">${icon("settings")}</span><span>—</span></div>
@@ -459,7 +486,7 @@ const connectionView = cachedMarkup(state => {
       + metricCell(metrics?.upload, formatRate, hints[2]!)
       + metricCell(metrics?.received, formatBytes, hints[3]!)
       + metricCell(metrics?.sent, formatBytes, hints[4]!);
-    return `<tr data-row-key="connection-${window.start + index}" aria-rowindex="${window.start + index + 2}" class="${(window.start + index) % 2 ? "striped" : ""}"><td><button class="connection-process" data-process="${c.pid}" title="${e(c.process)} · PID ${c.pid}${c.path ? ` · ${e(c.path)}` : ""}">${c.path ? appIcon(c.path, isMac(state)) : `<span class="app-icon process-system-icon">${icon("settings")}</span>`}<span>${e(c.process || String(c.pid))}</span></button></td><td title="${e(addresses)}">${e(endpoint.host || "—")}</td><td class="connection-secondary" title="${e(c.remote || c.local)}">${e(endpoint.port || "—")}</td><td>${e(c.protocol)}</td><td class="connection-secondary" title="${e(c.state)}">${e(statusLabels.get(c.state)!)}</td>${cells}</tr>`;
+    return `<tr data-row-key="connection-${window.start + index}" aria-rowindex="${window.start + index + 2}" class="${(window.start + index) % 2 ? "striped" : ""}"><td><button class="connection-process" ${c.stale ? "disabled" : `data-process="${c.pid}"`} title="${e(c.process)} · PID ${c.pid}${c.path ? ` · ${e(c.path)}` : ""}">${c.path ? appIcon(c.path, isMac(state)) : `<span class="app-icon process-system-icon">${icon("settings")}</span>`}<span>${e(c.process || String(c.pid))}</span></button></td><td title="${e(addresses)}">${e(endpoint.host || "—")}</td><td class="connection-secondary" title="${e(c.remote || c.local)}">${e(endpoint.port || "—")}</td><td>${e(c.protocol)}</td><td class="connection-secondary" title="${e(c.state)}">${e(statusLabels.get(c.state)!)}</td>${cells}</tr>`;
   }).join("")}${state.tableWindow ? tableSpacer(window.after, 10, "after") : ""}</tbody></table></div></div>` : empty(t("没有匹配的连接"), t("当前权限下没有匹配的 TCP / UDP 记录，可调整搜索或刷新。"))}${activityFooter(state, missing, isMac(state) ? t("来源：本机 lsof 与 nettop。仅匹配 PID、协议和两端地址唯一对应的套接字，不提权、不解析远端域名、不主动探测。") : t("来源：Windows 系统连接表或 Linux procfs。只包含当前权限可见的套接字；进程归属可能不可见。不提权、不解析远端域名、不发起请求。"))}`;
 }, state => [state.connections, state.processes, state.query, state.connectionSort?.key,
   state.connectionSort?.direction, state.connectionError, isMac(state), i18n.language, state.tableWindow?.start, state.tableWindow?.count]);
@@ -468,7 +495,7 @@ function groupApps(processes: Process[]): AppUsage[] {
   const groups = new Map<string, AppUsage>();
   for (const p of processes) {
     if (!p.app) continue;
-    const app = groups.get(p.app) || { name: p.app.split(/[\\/]/).at(-1)!.replace(/\.app$/, ""), path: p.app, processes: 0, cpu: 0, cpuReady: true, memory: 0 };
+    const app = groups.get(p.app) || { name: p.app.split(/[\\/]/).at(-1)!.replace(/\.app$/i, ""), path: p.app, processes: 0, cpu: 0, cpuReady: true, memory: 0 };
     app.processes++; app.cpu += p.cpu; app.memory += p.memory; app.cpuReady &&= p.cpuReady; groups.set(p.app, app);
   }
   return [...groups.values()];
@@ -489,7 +516,7 @@ function aboutView(state: ViewState): string {
   const name = m.name || m.model || t("本机");
   const text = (value: string) => value ? e(value) : unavailable(t("不可用"));
   const cores = m.physicalCPUs > 0 ? String(m.physicalCPUs) + (m.performanceCores != null && m.efficiencyCores != null ? ` (${t("核心分布", { performance: m.performanceCores, efficiency: m.efficiencyCores })})` : "") : unavailable(t("不可用"));
-  const bootTime = new Date(new Date(s.updatedAt).getTime() - s.uptimeSeconds * 1000);
+  const bootTime = s.uptimeSeconds < 0 ? null : new Date(new Date(s.updatedAt).getTime() - s.uptimeSeconds * 1000);
   const section = (title: string, symbol: string, kind: string, rows: [string, string][]) => `<section class="about-section" data-kind="${kind}"><h2><span class="content-icon">${icon(symbol)}</span>${t(title)}</h2>${facts(rows)}</section>`;
   const displays: [string, string][] = i.displays.length ? i.displays.map(display => [display.primary ? t("主显示器") : display.name || t("显示器"), `${display.width} × ${display.height} @${display.scale}x`]) : [[t("显示器"), unavailable(t("不可用"))]];
   return `<div class="about-page">
@@ -502,7 +529,7 @@ function aboutView(state: ViewState): string {
     ${m.error ? notice(m.error) : ""}
     <div class="about-grid">
       ${section("硬件", "cpu", "hardware", [[t("型号"), text(m.name)], [t("型号标识"), text(m.model)], [t("芯片"), text(m.chip)], [t("CPU 核心"), cores], [t("GPU 核心"), m.gpuCores == null ? unavailable(t("不可用")) : String(m.gpuCores)], [t("内存"), m.memory > 0 ? formatMemory(m.memory) : unavailable(t("不可用"))], [t("架构"), text(m.architecture)], [t("序列号"), text(m.serialNumber)]])}
-      ${section("软件", "about", "software", [[t("操作系统"), text(m.os)], [t("构建版本"), text(m.osBuild)], [t("内核"), text(m.kernel)], [t("电脑名称"), text(m.hostname)], [t("启动时间"), e(bootTime.toLocaleString(i18n.language, { dateStyle: "medium", timeStyle: "short" }))], [t("运行时间"), duration(s.uptimeSeconds)], [t("进程"), String(s.processCount)], ["Go", e(i.goVersion)]])}
+      ${section("软件", "about", "software", [[t("操作系统"), text(m.os)], [t("构建版本"), text(m.osBuild)], [t("内核"), text(m.kernel)], [t("电脑名称"), text(m.hostname)], [t("启动时间"), bootTime ? e(bootTime.toLocaleString(i18n.language, { dateStyle: "medium", timeStyle: "short" })) : unavailable()], [t("运行时间"), duration(s.uptimeSeconds)], [t("进程"), s.processError ? unavailable(s.processError) : String(s.processCount)], ["Go", e(i.goVersion)]])}
       ${section("显示器", "about", "display", displays)}
       ${section("存储", "disk", "storage", [[disk.volume.name || disk.volume.mount, disk.capacityError ? unavailable(disk.capacityError) : t("可写容量与总量", { available: formatCapacity(disk.volume.available), total: formatCapacity(disk.volume.total) })]])}
     </div>

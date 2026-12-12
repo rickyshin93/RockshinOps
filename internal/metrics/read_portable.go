@@ -4,7 +4,7 @@ package metrics
 
 import (
 	"fmt"
-	"rockshinops/internal/localization"
+	"os"
 	"os/user"
 	"runtime"
 	"slices"
@@ -15,6 +15,7 @@ import (
 	"github.com/shirou/gopsutil/v4/host"
 	"github.com/shirou/gopsutil/v4/mem"
 	"github.com/shirou/gopsutil/v4/process"
+	"rockshinops/internal/localization"
 )
 
 func readNative(timeout time.Duration) rawSample {
@@ -64,7 +65,11 @@ func readProcesses() ([]rawProcess, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	current, currentErr := user.Current()
+	var current *user.User
+	if runtime.GOOS == "windows" {
+		current, _ = user.Current()
+	}
+	uid := os.Getuid()
 	items := make([]rawProcess, 0, len(pids))
 	for _, pid := range pids {
 		p, err := process.NewProcess(pid)
@@ -87,7 +92,7 @@ func readProcesses() ([]rawProcess, int, error) {
 		if err != nil {
 			continue
 		}
-		item := rawProcess{Process: Process{PID: int(pid), Name: name, Memory: memory.RSS}, start: uint64(start), cpuTime: uint64((times.User + times.System) * 1e9)}
+		item := rawProcess{Process: Process{PID: int(pid), Name: name, Memory: memory.RSS, UserID: -1}, start: uint64(start), cpuTime: uint64((times.User + times.System) * 1e9)}
 		if path, err := p.Exe(); err == nil {
 			item.Path = path
 			item.App = path
@@ -95,8 +100,13 @@ func readProcesses() ([]rawProcess, int, error) {
 		if threads, err := p.NumThreads(); err == nil {
 			item.Threads = int(threads)
 		}
-		if owner, err := p.Username(); err == nil && currentErr == nil {
-			item.Own = strings.EqualFold(owner, current.Username)
+		if runtime.GOOS == "windows" {
+			if owner, err := p.Username(); err == nil && current != nil {
+				item.Own = strings.EqualFold(owner, current.Username)
+			}
+		} else if ids, err := p.Uids(); err == nil && len(ids) > 0 {
+			item.UserID = int64(ids[0])
+			item.Own = int(ids[0]) == uid
 		}
 		if io, err := p.IOCounters(); err == nil {
 			item.ReadBytes = io.ReadBytes

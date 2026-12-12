@@ -81,7 +81,8 @@ func (s clipboardStore) saveSnippet(id, name string) error {
 		if err != nil {
 			return err
 		}
-		if entry.format != "txt" {
+		entry, err = entry.plainText()
+		if err != nil {
 			return errors.New(localization.T("只有文本可另存为片段。"))
 		}
 		text := string(entry.data)

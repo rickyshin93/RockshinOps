@@ -1,10 +1,12 @@
 import { locale, onLocaleChange } from "mygo-runtime";
 import { springValue } from "motion";
-import { System, events, type LauncherResult } from "./mygo";
+import { ArrowLeftRight, Bluetooth, Coffee, LockKeyhole, Moon, Activity, createElement } from "lucide";
+import { System, events, type LauncherResult, type PasteTarget } from "./mygo";
+import { processIntent } from "./launcher-intent";
 import { launcherCatalogs } from "./launcher-catalogs";
 import { resolveLanguage } from "./i18n-language";
 import { formatCalculation } from "./calculation-format";
-import { clipboardImageURL, clipboardWarningKey } from "./clipboard-ui";
+import { clipboardImageURL, clipboardWarningKey, clipboardIntent, pasteError } from "./clipboard-ui";
 
 // The panel stays light: plain DOM and the extracted shared catalog subset, no React or i18next.
 const catalogs = launcherCatalogs;
@@ -28,6 +30,12 @@ const modeButton = document.getElementById("launcher-mode") as HTMLButtonElement
 const clipboardControls = document.getElementById("launcher-clipboard-controls") as HTMLDivElement;
 const clearButton = document.getElementById("launcher-clear") as HTMLButtonElement;
 
+const targetLabel = document.getElementById("launcher-paste-target")!;
+const permission = document.getElementById("launcher-permission") as HTMLButtonElement;
+let pasteTarget: PasteTarget | undefined;
+let confirming = "";
+let renderedConfirmation = "";
+let refreshingClipboard = false;
 let results: LauncherResult[] = [];
 let selected = 0;
 let request = Promise.resolve();
@@ -66,7 +74,16 @@ function iconURL(r: LauncherResult): string {
   return `appicon://localhost/type?ext=${/^[a-z0-9]{1,16}$/.test(ext) ? ext : ""}`;
 }
 
+const quickIcons = new Map([["conversion", ArrowLeftRight], ["bluetooth", Bluetooth], ["awake", Coffee], ["lock", LockKeyhole], ["theme", Moon], ["process", Activity]]);
+
 function resultIcon(r: LauncherResult) {
+  const symbol = quickIcons.get(r.kind);
+  if (symbol) {
+    const icon = createElement(symbol);
+    icon.setAttribute("class", "launcher-result-icon");
+    icon.setAttribute("aria-hidden", "true");
+    return icon;
+  }
   if (r.clipboardImage) {
     const image = document.createElement("img");
     image.className = "launcher-image";
@@ -91,7 +108,7 @@ function resultIcon(r: LauncherResult) {
   return img;
 }
 
-function actionHint(label: string, modified = false): HTMLElement {
+function actionHint(label: string, modified: boolean | "shift" = false): HTMLElement {
   const action = document.createElement("span");
   action.className = "launcher-action";
   const keys = document.createElement("span");
@@ -100,7 +117,7 @@ function actionHint(label: string, modified = false): HTMLElement {
   if (modified) {
     const modifierKey = document.createElement("kbd");
     modifierKey.className = "launcher-keycap";
-    modifierKey.textContent = isMac ? "⌘" : "Ctrl";
+    modifierKey.textContent = modified === "shift" ? "⇧" : isMac ? "⌘" : "Ctrl";
     keys.append(modifierKey);
   }
   const returnKey = document.createElement("kbd");
@@ -116,6 +133,7 @@ function row(r: LauncherResult): HTMLLIElement {
   if (r.kind === "calculation") li.className = "launcher-calculation";
   if (r.kind === "clipboard") li.className = "launcher-clipboard";
   li.setAttribute("role", "option");
+  li.dataset.kind = r.kind;
   const copy = document.createElement("div");
   copy.className = "launcher-copy";
   const title = document.createElement("span");
@@ -130,7 +148,13 @@ function row(r: LauncherResult): HTMLLIElement {
   if (r.kind === "calculation") {
     hint.append(actionHint("复制结果"), actionHint("在计算器中打开", true));
   } else if (r.kind === "clipboard") {
-    hint.append(actionHint("复制"));
+    hint.append(actionHint("粘贴"));
+    if (!r.clipboardImage || r.clipboardImageText) hint.append(actionHint("纯文本", "shift"));
+    hint.append(actionHint("复制", true));
+  } else if (r.kind === "conversion") {
+    hint.append(actionHint("复制结果"));
+  } else if (r.id.startsWith("quick:")) {
+    if (r.action) hint.append(actionHint(r.action));
   } else {
     hint.append(actionHint("打开"));
     if (r.kind !== "app") hint.append(actionHint(isMac ? "在访达中显示" : "在文件夹中显示", true));
@@ -141,7 +165,8 @@ function row(r: LauncherResult): HTMLLIElement {
   });
   li.addEventListener("click", event => {
     selectRow(Number(li.dataset.index));
-    void open(modifier(event) ? "reveal" : "open");
+    input.focus();
+    void open(modifier(event) ? "reveal" : "open", event.shiftKey);
   });
   return li;
 }
@@ -166,6 +191,7 @@ function positionHighlight(slide = false) {
 
 function selectRow(index: number, pointer = false) {
   if (index === selected) return;
+  if (confirming) { confirming = ""; render(); }
   markRow(list.children.item(selected), false);
   selected = index;
   markRow(list.children.item(selected), true);
@@ -204,7 +230,7 @@ function renderRows() {
   for (const item of results) {
     const cached = previous.get(item.id);
     const element = cached && cached.item.title === item.title && cached.item.subtitle === item.subtitle
-      && cached.item.approximate === item.approximate && cached.item.grouping === item.grouping
+      && cached.item.action === item.action && cached.item.approximate === item.approximate && cached.item.grouping === item.grouping
       ? cached.element
       : row(item);
     resultRows.set(item.id, { item, element });
@@ -222,18 +248,24 @@ function renderRows() {
 
 function render() {
   card.dataset.clipboard = String(clipboardMode);
-  input.placeholder = t(clipboardMode ? "搜索剪贴板历史" : "搜索应用和文件");
+  input.placeholder = t(clipboardMode ? "搜索剪贴板历史" : "搜索应用、文件、动作或换算");
   input.setAttribute("aria-label", input.placeholder);
   modeButton.hidden = !isMac;
   modeButton.textContent = t(clipboardMode ? "应用和文件" : "剪贴板");
-  modeButton.title = `${t(clipboardMode ? "搜索应用和文件" : "剪贴板历史")} (⌘4)`;
+  modeButton.title = `${t(clipboardMode ? "搜索应用、文件、动作或换算" : "剪贴板历史")} (⌘4)`;
   clipboardControls.hidden = !clipboardMode || !clipboardStatus;
+  permission.hidden = pasteTarget?.accessible !== false;
+  permission.textContent = t("允许辅助功能");
+  targetLabel.textContent = pasteTarget?.name ? t("粘贴到 {{app}}").replace("{{app}}", pasteTarget.name) : t("请先在目标应用中放置光标。");
   clearButton.textContent = t(clipboardPinnedCount ? "清空未置顶历史" : "清空历史");
   clearButton.disabled = clipboardBusy || clipboardCount <= clipboardPinnedCount;
   renderRows();
   resultsScroll.hidden = results.length === 0;
   positionHighlight();
-  let message = feedback;
+  const confirm = confirming && results[selected]?.confirmation;
+  if (!confirm) renderedConfirmation = "";
+  card.dataset.confirming = String(!!confirm);
+  let message = confirm ? confirm + " " + t("回车确认，Esc 取消。") : feedback;
   if (!message && clipboardMode) {
     if (clipboardStatus === "permission") message = "请在 macOS 系统设置中始终允许 RockshinOps 访问剪贴板。";
     else if (clipboardWarning) message = clipboardWarning;
@@ -245,11 +277,13 @@ function render() {
   }
   empty.hidden = !message;
   empty.textContent = message ? t(message) : "";
+  if (confirm) list.children[selected]?.scrollIntoView({ block: "nearest" });
   input.setAttribute("aria-expanded", String(results.length > 0));
   updateActiveDescendant();
   if (resizeFrame) return;
   resizeFrame = requestAnimationFrame(() => {
     resizeFrame = 0;
+    renderedConfirmation = confirming;
     const style = getComputedStyle(document.body);
     const height = Math.ceil(card.getBoundingClientRect().height + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom));
     if (height === lastHeight) return;
@@ -259,6 +293,8 @@ function render() {
 }
 
 function search(preserveSelection = false) {
+  confirming = renderedConfirmation = "";
+  refreshingClipboard = clipboardMode && preserveSelection;
   feedback = "";
   const query = input.value;
   const clipboard = clipboardMode;
@@ -268,6 +304,8 @@ function search(preserveSelection = false) {
     if (next !== request) return;
     const selectedId = preserveSelection ? results[selected]?.id : undefined;
     results = found.items;
+    pasteTarget = found.pasteTarget;
+    feedback = found.message ?? "";
     clipboardStatus = found.clipboardStatus;
     clipboardCount = found.clipboardCount ?? 0;
     clipboardPinnedCount = found.clipboardPinnedCount ?? 0;
@@ -278,6 +316,7 @@ function search(preserveSelection = false) {
     }
     selected = Math.max(0, selectedId ? results.findIndex(item => item.id === selectedId) : 0);
     waitForPointer();
+    refreshingClipboard = false;
     displayed = next;
     render();
     if (preserveSelection && selected > 0) list.children[selected]?.scrollIntoView({ block: "nearest" });
@@ -293,23 +332,37 @@ function search(preserveSelection = false) {
   operation = next;
 }
 
-async function open(action: "open" | "reveal" | "copy") {
-  if (opening || displayed !== request) return;
+async function open(action: "open" | "reveal" | "copy", shift = false, confirmedAtKeyDown = "") {
+  if (opening || displayed !== request || !visible) return;
   const r = results[selected];
   if (!r || (r.kind === "clipboard" && clipboardBusy)) return;
   const current = request;
   let resultAction: string = action;
   if (r.kind === "calculation") resultAction = action === "reveal" ? "calculator" : "copy";
-  if (r.kind === "clipboard") resultAction = "copy";
+  if (r.kind === "conversion") resultAction = "copy";
+  if (r.kind === "clipboard") {
+    resultAction = clipboardIntent(action !== "open", shift, !!r.clipboardImage && !r.clipboardImageText);
+    if (resultAction === "unsupported") { feedback = "只有文本可以去除格式。"; render(); return; }
+  } else if (r.id.startsWith("quick:") && r.kind !== "conversion") {
+    if (action !== "open" || shift || !r.action) return;
+    const intent = processIntent(r, confirmedAtKeyDown, confirming);
+    if (intent === "review") { confirming = r.id; render(); return; }
+    confirming = renderedConfirmation = "";
+    resultAction = intent;
+  }
   const pending = { appLaunch: isMac && r.kind === "app" && resultAction === "open" };
   opening = pending;
-  const actionPromise = System.launcherOpen(r.id, resultAction);
+  const paste = resultAction === "paste" || resultAction === "plain";
+  const actionPromise = paste
+    ? System.pasteClipboardHistory(r.id, resultAction === "plain", pasteTarget?.version ?? 0)
+    : System.launcherOpen(r.id, resultAction);
   if (!pending.appLaunch) operation = actionPromise.catch(() => {});
   try { await actionPromise; }
   catch (reason) {
-    console.error(reason);
     if (opening === pending && current === request) {
-      feedback = r.kind === "calculation" ? "计算器操作失败，请重试。" : r.kind === "clipboard" ? "无法复制这条记录，请重新搜索。" : "无法打开启动器结果，请重试。";
+      if (paste) feedback = pasteError(reason);
+      else if (r.id.startsWith("quick:")) feedback = reason instanceof Error ? reason.message : "操作失败，请重新搜索。";
+      else feedback = r.kind === "calculation" ? "计算器操作失败，请重试。" : r.kind === "clipboard" ? "无法复制这条记录，请重新搜索。" : "无法打开启动器结果，请重试。";
       render();
     }
   } finally { if (opening === pending) opening = null; }
@@ -320,6 +373,8 @@ function resetClipboardView() {
   results = [];
   selected = 0;
   feedback = "";
+  confirming = "";
+  pasteTarget = undefined;
   clipboardStatus = undefined;
   clipboardCount = 0;
   clipboardPinnedCount = 0;
@@ -354,6 +409,10 @@ async function clearClipboard() {
     if (shown === presentation && clipboardMode) feedback = "无法清空剪贴板历史。";
   } finally { clipboardBusy = false; render(); }
 }
+permission.addEventListener("click", async () => {
+  try { await System.menuBarPermission("accessibility"); }
+  catch { feedback = "请允许辅助功能权限后再粘贴。"; render(); }
+});
 clearButton.addEventListener("click", () => { void clearClipboard(); });
 
 input.addEventListener("input", () => search());
@@ -373,16 +432,19 @@ input.addEventListener("keydown", event => {
     list.children[selected]?.scrollIntoView({ block: "nearest" });
   } else if (event.key === "Enter") {
     event.preventDefault();
+    if (event.repeat || event.altKey || refreshingClipboard) return;
+    const confirmedAtKeyDown = renderedConfirmation;
     const current = request;
     void current.then(() => {
-      if (current === request) void open(modifier(event) ? "reveal" : "open");
+      if (current === request) void open(modifier(event) ? "reveal" : "open", event.shiftKey, confirmedAtKeyDown);
     });
   } else if (modifier(event) && event.key.toLowerCase() === "c" && input.selectionStart === input.selectionEnd && results.length) {
     event.preventDefault(); // with no text selected, copy the selected result
     void open("copy");
   } else if (event.key === "Escape") {
     event.preventDefault();
-    if (input.value) { input.value = ""; search(); }
+    if (confirming) { confirming = ""; render(); }
+    else if (input.value) { input.value = ""; search(); }
     else void System.launcherHide();
   }
 });
@@ -409,6 +471,7 @@ events.launcherShown.on(clipboard => { void show(clipboard); });
 events.launcherHidden.on(() => {
   presentation++;
   visible = false;
+  confirming = renderedConfirmation = "";
   positionHighlight();
   if (clipboardMode) { resetClipboardView(); render(); }
 });
@@ -416,7 +479,7 @@ events.clipboardHistoryChanged.on(() => {
   if (visible && clipboardMode && !clipboardBusy) search(true);
 });
 events.launcherAppsChanged.on(() => {
-  if (visible && !clipboardMode && input.value.trim()) search(true);
+  if (visible && !clipboardMode && !confirming && input.value.trim()) search(true);
 });
 onLocaleChange(applyLanguage);
 reduceMotion.addEventListener("change", () => positionHighlight());

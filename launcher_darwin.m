@@ -14,3 +14,21 @@ void rockshin_launcher_open_app(const char *path, uintptr_t token) {
         }];
     }
 }
+
+#import <ApplicationServices/ApplicationServices.h>
+#import <Carbon/Carbon.h>
+
+int rockshin_lock_screen(void) {
+    if (!AXIsProcessTrusted()) return 0;
+    CGEventRef down = CGEventCreateKeyboardEvent(NULL, kVK_ANSI_Q, true);
+    CGEventRef up = CGEventCreateKeyboardEvent(NULL, kVK_ANSI_Q, false);
+    if (down && up) {
+        CGEventSetFlags(down, kCGEventFlagMaskCommand | kCGEventFlagMaskControl);
+        CGEventSetFlags(up, kCGEventFlagMaskCommand | kCGEventFlagMaskControl);
+        CGEventPost(kCGHIDEventTap, down);
+        CGEventPost(kCGHIDEventTap, up);
+    }
+    if (down) CFRelease(down);
+    if (up) CFRelease(up);
+    return down && up;
+}

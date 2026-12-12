@@ -3,8 +3,9 @@ import { icon } from "./icons";
 import { menuBarChoices, type SettingsState } from "./settings";
 import type { Language } from "./i18n";
 import { Group, Row, Switch } from "./settings-controls";
+import { alertRules as rules } from "../rockshinops.json";
 
-export function SettingsView({ state, version, localUpdates, onLanguage, isMacOS, hasClipboardHistory }: { state: SettingsState; version: string; localUpdates: boolean; onLanguage: (language: Language) => void; isMacOS: boolean; hasClipboardHistory: boolean }) {
+export function SettingsView({ state, version, localUpdates, onLanguage, isMacOS, hasClipboardHistory, hasPowerReading }: { state: SettingsState; version: string; localUpdates: boolean; onLanguage: (language: Language) => void; isMacOS: boolean; hasClipboardHistory: boolean; hasPowerReading: boolean }) {
   const { t } = useTranslation();
   if (!state.preferences) return <div className="empty-state"><h2>{t("读取设置")}</h2><p>{state.preferencesError || t("正在读取本机偏好…")}</p>{state.preferencesError && <button className="secondary-button" data-action="load-settings">{t("重试")}</button>}</div>;
   const languages = [["system", t("跟随系统")], ["zh", "中文"], ["en", "English"]] as const;
@@ -30,6 +31,7 @@ export function SettingsView({ state, version, localUpdates, onLanguage, isMacOS
         <div className="segmented" role="radiogroup" aria-labelledby="language-label">{languages.map(([id, label]) => <label key={id}><input type="radio" name="language" value={id} checked={state.languageDraft === id} onChange={() => onLanguage(id)} /><span>{label}</span></label>)}</div>
       </Row>
     </Group>
+    <AlertSettings alerts={state.alertDraft} error={state.alertError} hasPowerReading={hasPowerReading} />
     <Group id="updates-title" title={t("软件更新")}>
       <Row id="version-label" label={t("版本")} description={t(localUpdates ? "本机签名版请运行 bun run upgrade:local 更新。" : "启动后自动检查更新，默认确认后安装。系统软件包请通过包管理器更新。")}>
         <span className="setting-value">{version || "—"}</span>
@@ -39,4 +41,20 @@ export function SettingsView({ state, version, localUpdates, onLanguage, isMacOS
     </Group>
     </div>
   </div>;
+}
+
+export function AlertSettings({ alerts, error, hasPowerReading }: { alerts: SettingsState["alertDraft"]; error: string; hasPowerReading: boolean }) {
+  const { t } = useTranslation();
+  return <Group id="alerts-title" title={t("静默异常提醒")} note={t("关闭窗口后仍会监控。每次异常只发一条无声通知，恢复正常 {{seconds}} 秒后可再次提醒。", { seconds: rules.recoverySeconds })}>
+    <Row id="alert-cpu-label" label={t("进程持续占用 CPU")} description={t("同一进程占用单核至少 {{percent}}%，持续 {{seconds}} 秒。", { percent: rules.cpuPercent, seconds: rules.cpuSeconds })}>
+      <Switch on={alerts.cpu} labelledBy="alert-cpu-label" action="toggle-alert-cpu" />
+    </Row>
+    <Row id="alert-disk-label" label={t("磁盘可用空间不足")} description={t("当前用户可写空间低于 {{gb}} GB，持续 {{seconds}} 秒。", { gb: rules.diskGB, seconds: rules.diskSeconds })}>
+      <Switch on={alerts.disk} labelledBy="alert-disk-label" action="toggle-alert-disk" />
+    </Row>
+    <Row id="alert-power-label" label={t("电池耗电过快")} description={hasPowerReading ? t("使用电池时，放电功率至少 {{watts}} W，持续 {{seconds}} 秒。", { watts: rules.powerWatts, seconds: rules.powerSeconds }) : t("当前无法读取电池放电功率，暂不提醒。")}>
+      <Switch on={alerts.power} labelledBy="alert-power-label" action="toggle-alert-power" disabled={!hasPowerReading && !alerts.power} />
+    </Row>
+    {error && <div className="notice error" role="alert">{error === "denied" ? t("上次通知被拒绝。请在系统设置中允许 RockshinOps 发送通知。") : error === "unavailable" ? t("无法读取通知状态。") : t("上次提醒发送失败，请检查系统通知设置。")}</div>}
+  </Group>;
 }

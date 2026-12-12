@@ -19,6 +19,8 @@ type LauncherConfig struct {
 	DefaultShortcut    map[string]string          `json:"defaultShortcut"`
 	Files              map[string]fileindex.Rules `json:"files"`
 	FileRebuildMinutes int                        `json:"fileRebuildMinutes"`
+	UsageLimit         int                        `json:"usageLimit"`
+	UsageHalfLifeDays  int                        `json:"usageHalfLifeDays"`
 	WeChatPaths        []string                   `json:"weChatPaths"`
 }
 
@@ -26,6 +28,10 @@ type LauncherConfig struct {
 var configJSON []byte
 
 type Config struct {
+	DefaultAlerts                   AlertPreferences                `json:"defaultAlerts"`
+	AlertRules                      AlertRules                      `json:"alertRules"`
+	DefaultDisplayKeys              bool                            `json:"defaultDisplayKeys"`
+	DisplayStepPercent              int                             `json:"displayStepPercent"`
 	DeviceRefreshSeconds            int                             `json:"deviceRefreshSeconds"`
 	DefaultOpenAtLogin              bool                            `json:"defaultOpenAtLogin"`
 	ConnectionSampleIntervalSeconds int                             `json:"connectionSampleIntervalSeconds"`
@@ -43,6 +49,7 @@ type Config struct {
 	ConnectionTimeoutSeconds        int                             `json:"connectionTimeoutSeconds"`
 	MachineInfoTimeoutSeconds       int                             `json:"machineInfoTimeoutSeconds"`
 	PowerAssertionIntervalSeconds   int                             `json:"powerAssertionIntervalSeconds"`
+	DefaultAwakeRules               awakeRules                      `json:"defaultAwakeRules"`
 	KeepAwakeMinutes                []int                           `json:"keepAwakeMinutes"`
 	KeepAwakeExtendMinutes          int                             `json:"keepAwakeExtendMinutes"`
 	ClipboardHistory                clipboardHistoryConfig          `json:"clipboardHistory"`
@@ -55,6 +62,8 @@ type Config struct {
 
 func (c Config) defaultPreferences() Preferences {
 	return Preferences{
+		Alerts:               c.DefaultAlerts,
+		DisplayKeys:          c.DefaultDisplayKeys,
 		HideDockOnClose:      c.DefaultHideDockOnClose,
 		UpdateUseSystemProxy: c.DefaultUpdateUseSystemProxy,
 		Language:             c.DefaultLanguage,
@@ -77,6 +86,9 @@ func parseConfig(data []byte) (Config, error) {
 	if c.ConnectionSampleIntervalSeconds <= 0 || c.ConnectionSampleIntervalSeconds >= c.ConnectionTimeoutSeconds {
 		return c, fmt.Errorf("rockshinops.json: connectionSampleIntervalSeconds must be positive and less than connectionTimeoutSeconds")
 	}
+	if c.DisplayStepPercent < 1 || c.DisplayStepPercent > 100 {
+		return c, fmt.Errorf("rockshinops.json: displayStepPercent must be between 1 and 100")
+	}
 	if c.DeviceRefreshSeconds <= 0 {
 		return c, fmt.Errorf("rockshinops.json: deviceRefreshSeconds must be positive")
 	}
@@ -95,6 +107,13 @@ func parseConfig(data []byte) (Config, error) {
 	if c.PowerAssertionIntervalSeconds <= 0 {
 		return c, fmt.Errorf("rockshinops.json: powerAssertionIntervalSeconds must be positive")
 	}
+	r := c.AlertRules
+	if r.CPUPercent <= 0 || r.CPUSeconds <= 0 || r.DiskGB <= 0 || r.DiskSeconds <= 0 || r.PowerWatts <= 0 || r.PowerSeconds <= 0 || r.RecoverySeconds <= 0 {
+		return c, fmt.Errorf("rockshinops.json: alertRules thresholds and durations must be positive")
+	}
+	if err := c.DefaultAwakeRules.validate(); err != nil {
+		return c, fmt.Errorf("rockshinops.json: defaultAwakeRules: %w", err)
+	}
 	if len(c.KeepAwakeMinutes) == 0 {
 		return c, fmt.Errorf("rockshinops.json: keepAwakeMinutes is required")
 	}
@@ -109,9 +128,12 @@ func parseConfig(data []byte) (Config, error) {
 		return c, fmt.Errorf("rockshinops.json: keepAwakeExtendMinutes must be positive and at most 24 hours")
 	}
 	clipboard := c.ClipboardHistory
-	if clipboard.PollMilliseconds <= 0 || clipboard.MaxEntries <= 0 || clipboard.MaxSnippets <= 0 || clipboard.MaxItemBytes <= 0 || clipboard.MaxImageBytes <= 0 ||
+	if clipboard.PasteFocusTimeoutMilliseconds <= 0 || clipboard.PollMilliseconds <= 0 || clipboard.MaxEntries <= 0 || clipboard.MaxSnippets <= 0 || clipboard.MaxItemBytes <= 0 || clipboard.MaxImageBytes <= 0 ||
 		int64(max(clipboard.MaxItemBytes, clipboard.MaxImageBytes)) > clipboard.MaxHistoryBytes || max(clipboard.MaxImageBytes, clipboard.MaxItemBytes) > 1<<31-1 {
 		return c, fmt.Errorf("rockshinops.json: clipboard history requires positive limits and room for an individual entry")
+	}
+	if c.Launcher.UsageLimit <= 0 || c.Launcher.UsageHalfLifeDays <= 0 {
+		return c, fmt.Errorf("rockshinops.json: launcher usage limits must be positive")
 	}
 	if c.Launcher.FileRebuildMinutes <= 0 {
 		return c, fmt.Errorf("rockshinops.json: launcher.fileRebuildMinutes must be positive")
