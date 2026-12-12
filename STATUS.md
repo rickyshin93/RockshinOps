@@ -25,7 +25,7 @@
 - Windows/Linux interactive desktop acceptance beyond CI native collector smoke tests.
 
 ## Done
-- 2026-12-13 — Updated the app and website to the blue waveform mark. Verified the packaged icon, Go and web tests.
+- 2026-12-13 — Updated the app and website to the blue waveform mark. Isolated menu bar capture tests from desktop notifications and verified retries on a simulated screen change. Packaged icon, Go and web tests passed locally.
 - 2026-12-12 — Fixed 20 reproducible cases in cleanup and uninstall, process and port identity, paused refresh, Launcher indexing and metric availability (local, unreleased). [Reproductions and checks](work/bughunt-20261212/report.md) cover Go, web, four target builds and isolated Apple Silicon tray and window behavior.
 - 2026-12-12 — Published [v0.3.16](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.3.16): login tray behavior, chart inspection and peaks, available CPU/GPU temperatures, and visual refinements. [Four-target release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/48941575067), 12 public checksums, four update signatures, both macOS package identities, and compatibility with the installed v0.3.15 signing requirement passed. Apple Silicon tested login-event replay, live tray, close/reopen and Quit. Actual login, installed upgrade, Intel macOS and Windows/Linux interactive acceptance remain open.
 - 2026-12-12 — Included in v0.3.16. Login launches stay in the menu bar with no main window or Dock icon. Manual opens restore both. [Packaged macOS event replay](work/login-tray-20261212/verification.md), Go and frontend checks, and all four target builds passed.
