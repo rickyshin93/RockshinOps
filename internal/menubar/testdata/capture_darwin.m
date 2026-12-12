@@ -61,6 +61,10 @@ int main(void) { @autoreleasepool {
     NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:48 pixelsHigh:48 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
     fixtureImage=rep.CGImage;
     CaptureSubject *subject=[CaptureSubject new];
+    // Only the fixture should invalidate the simulated windows during polling.
+    [NSNotificationCenter.defaultCenter removeObserver:subject];
+    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:subject];
+    [NSDistributedNotificationCenter.defaultCenter removeObserver:subject];
     subject.settings=@{@"captureTimeoutSeconds":@0.5};
     MBItemButton *first=[MBItemButton new],*slow=[MBItemButton new];first.tag=1;slow.tag=2;first.itemPID=slow.itemPID=42;subject.panelButtons=@[first,slow];
     CFAbsoluteTime start=CFAbsoluteTimeGetCurrent();
@@ -79,6 +83,9 @@ int main(void) { @autoreleasepool {
     CHECK(batches==before,"failed and absent windows must not be retried on unchanged polls");
     subject.position+=10;[subject state];waitForCapture(subject);
     CHECK(batches==before+1,"changed window geometry must retry missing captures");
+    before=batches;
+    [subject screenChanged:nil];[subject state];waitForCapture(subject);
+    CHECK(batches==before+1,"a screen change must retry missing captures even at the same position");
     before=captures;[subject captureImages:NO];waitForCapture(subject);
     CHECK(captures==before+4,"explicit refresh must recapture cached images and retry failures");
     CHECK(notifications>=4,"successful images must be pushed before the next web poll");
