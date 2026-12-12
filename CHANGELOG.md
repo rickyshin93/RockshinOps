@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.16
+
+- Keep macOS login launches in the menu bar without a window or Dock icon until the app is opened.
+- Add live peak tracking and easier chart inspection, show available CPU and GPU temperatures, and reduce chart rendering work.
+- Refine navigation icons and desktop reading sizes.
+
+### 中文
+
+- macOS 登录启动时仅驻留菜单栏，打开应用后才显示窗口和 Dock 图标。
+- 增加趋势图实时峰值追踪，改善图表查看，显示可用的 CPU 和 GPU 温度，并减少图表渲染开销。
+- 调整导航图标和桌面指标读数字号。
+
 ## 0.3.15
 
 - Use one type scale across the desktop app so page titles, card labels and live readings are easier to scan.

@@ -3,7 +3,7 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { CleanupConfirmation, type CleanupConfirmationRequest } from "./cleanup-confirmation";
 import { icon } from "./icons";
-import { formatBytes, formatCapacity, percent, timeLabel } from "./format";
+import { capacityParts, formatBytes, formatCapacity, percent, timeLabel } from "./format";
 import { System, type CleanupFailure, type SpaceEntry, type SpaceSummary, type TrashReview, type Volume } from "./mygo";
 import { discardTrashReview, emptyTrash, openFolder, prepareTrash, scanSpace, showTab, spaceStore, stopScan, trashItem, type SpaceNotice, type SpaceTab } from "./space-store";
 
@@ -35,6 +35,7 @@ export function SpaceView({ volume, capacityError, isMacOS, openDiskAccess }: { 
 function StorageCard({ volume, capacityError, summary }: { volume: Volume; capacityError: string; summary: SpaceSummary | null }) {
   const { t } = useTranslation();
   const capacity = !capacityError && volume.total > 0;
+  const available = capacity ? capacityParts(volume.available) : null;
   const used = capacity ? volume.total - volume.available : 0;
   const named = (summary?.top ?? []).filter(entry => !entry.other).slice(0, 4);
   const scannedOther = summary ? Math.max(0, summary.bytes - named.reduce((sum, entry) => sum + entry.bytes, 0)) : 0;
@@ -45,7 +46,7 @@ function StorageCard({ volume, capacityError, summary }: { volume: Volume; capac
     <div className="space-card-title"><Tile name="disk" /><h2 id="storage-title">{t("磁盘空间")}</h2><span className="ml-auto path text-muted">{volume.name || volume.mount}</span></div>
     {capacityError && <p className="mt-3 text-small text-error" role="status">{capacityError}</p>}
     <dl className="storage-values">
-      <div><dt>{t("剩余可写空间")}</dt><dd className="storage-available">{capacity ? formatCapacity(volume.available) : t("不可用")}</dd></div>
+      <div><dt>{t("剩余可写空间")}</dt><dd className="storage-available">{available ? <><span>{available.value}</span> <small>{available.unit}</small></> : t("不可用")}</dd></div>
       <div><dt>{t("已占用及保留")}</dt><dd>{capacity ? formatCapacity(used) : "—"}</dd></div>
       <div><dt>{t("容量")}</dt><dd>{capacity ? formatCapacity(volume.total) : "—"}</dd></div>
     </dl>

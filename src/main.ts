@@ -5,6 +5,7 @@ import { isMyGo, locale, onLocaleChange } from "mygo-runtime";
 import { System, events, type DeviceState, type Preferences, type Snapshot } from "./mygo";
 import { formatBytes, formatCapacity, formatMemory, formatRate, percent, timeLabel } from "./format";
 import { icon } from "./icons";
+import { bindChartInspection } from "./chart-inspection";
 import { mergeHistory } from "./history";
 import { updateLiveContent } from "./live-content";
 import { PageContent } from "./page-content";
@@ -186,9 +187,8 @@ function renderNow(filters = false) {
     renderedAboutInfo = state.page === "about" ? state.info : null;
     renderedBody = body;
     if (state.page === "apps") syncAppSelection(el("page-body"));
-    if (activeScrub?.chart.isConnected) applyChartScrub(activeScrub.chart, activeScrub.clientX);
-    else if (activeScrub) activeScrub = null;
   }
+  refreshChartInspection();
   if (activityPosition) {
     const scroll = el("page-body").querySelector<HTMLElement>(".activity-scroll");
     if (scroll) { scroll.scrollLeft = activityPosition[0]!; scroll.scrollTop = activityPosition[1]!; }
@@ -836,49 +836,7 @@ new ResizeObserver(() => {
 document.addEventListener("keydown", event => {
   if ((event.metaKey || event.ctrlKey) && event.key === ",") { event.preventDefault(); void navigate("settings"); }
 });
-let activeScrub: { chart: HTMLElement; clientX: number } | null = null;
-function clearChartScrub(chart?: HTMLElement | null) {
-  const target = chart ?? activeScrub?.chart;
-  if (target) target.classList.remove("scrubbing");
-  if (!chart || activeScrub?.chart === chart) activeScrub = null;
-}
-function applyChartScrub(chart: HTMLElement, clientX: number) {
-  const raw = chart.dataset.scrub;
-  const plot = chart.querySelector<HTMLElement>(".chart-plot");
-  const line = chart.querySelector<HTMLElement>(".chart-scrub-line");
-  const dot = chart.querySelector<HTMLElement>(".chart-scrub-dot");
-  const tip = chart.querySelector<HTMLElement>(".chart-tooltip");
-  if (!raw || !plot || !line || !dot || !tip) { clearChartScrub(chart); return; }
-  const rect = plot.getBoundingClientRect();
-  if (rect.width <= 0) return;
-  const targetPct = Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
-  let best: [number, number, string, string] | null = null;
-  let bestDist = Infinity;
-  for (const item of raw.split("|")) {
-    const parts = item.split(",");
-    if (parts.length < 4) continue;
-    const x = Number(parts[0]), y = Number(parts[1]);
-    const dist = Math.abs(x - targetPct);
-    if (dist < bestDist) { bestDist = dist; best = [x, y, parts[2]!, parts[3]!]; }
-  }
-  if (!best) return;
-  line.style.left = `${best[0]}%`;
-  dot.style.left = `${best[0]}%`;
-  dot.style.top = `${best[1]}%`;
-  tip.textContent = "";
-  tip.append(best[2], Object.assign(document.createElement("span"), { textContent: best[3] }));
-  const pxX = (best[0] / 100) * rect.width;
-  tip.style.left = `${Math.max(54, Math.min(rect.width - 54, pxX))}px`;
-  chart.classList.add("scrubbing");
-  activeScrub = { chart, clientX };
-}
-el("page-body").addEventListener("pointermove", event => {
-  const chart = (event.target as Element | null)?.closest<HTMLElement>(".line-chart[data-scrub]");
-  if (!chart) { if (activeScrub) clearChartScrub(); return; }
-  if (activeScrub && activeScrub.chart !== chart) clearChartScrub();
-  applyChartScrub(chart, event.clientX);
-});
-el("page-body").addEventListener("pointerleave", () => clearChartScrub());
+const refreshChartInspection = bindChartInspection(el("page-body"), state);
 bindAppUninstall(el("page-body"), render);
 document.querySelector(".sidebar")!.setAttribute("aria-label", t("RockshinOps 导航"));
 el("navigation").setAttribute("aria-label", t("监控页面"));
@@ -889,10 +847,8 @@ function applyLocalizedChrome(language: string) {
   el("navigation").innerHTML = navigation(hasClipboardHistory);
   renderSidebarTools();
   renderNavigation(navigationTarget?.page ?? state.page);
-  if (!state.info) {
-    el("machine-name").textContent = t("本机");
-    el("machine-detail").textContent = t("正在连接本机…");
-  }
+  el("machine-name").textContent = t("本机");
+  if (!state.info) el("machine-detail").textContent = t("正在连接本机…");
   document.querySelector(".sidebar")!.setAttribute("aria-label", t("RockshinOps 导航"));
   el("navigation").setAttribute("aria-label", t("监控页面"));
 }
@@ -908,7 +864,6 @@ if (isMyGo()) {
   const offLocale = onLocaleChange(language => {
     void ensureLanguage(language).then(() => {
       applyLocalizedChrome(language);
-      el("machine-name").textContent = t("本机");
       state.processes = null; state.connections = null;
       inspectionPreloadScheduled = false;
       state.processError = ""; state.connectionError = "";

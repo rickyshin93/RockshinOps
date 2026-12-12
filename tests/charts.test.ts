@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { bucketHistory, dots, lineChart } from "../src/charts";
+import { inspectionText } from "../src/chart-inspection";
+import { temperatureColorThresholds } from "../rockshinops.json";
 import type { Trend } from "../src/mygo";
 const end = Date.parse("2026-10-26T12:00:00Z");
 function point(secondsAgo: number, cpu: number | null): Trend {
@@ -8,12 +10,13 @@ function point(secondsAgo: number, cpu: number | null): Trend {
 describe("real history rendering", () => {
   test("compact process dots leave unrecorded time empty and use only measured samples", () => {
     const geometry = { columns: 42, rows: 6, radius: 1.7 };
+    const count = (html: string, tone: string) => html.match(new RegExp(`class="dot-${tone}" d="([^"]+)"`))?.[1]?.match(/h0/g)?.length ?? 0;
     const empty = dots([], ["cpu"], end, 60, "CPU", 100, geometry);
-    expect(empty.match(/class="dot-empty"/g)?.length).toBe(252);
+    expect(count(empty, "empty")).toBe(252);
     expect(empty).not.toContain('class="dot-active"');
     const sampled = dots([point(0, 50)], ["cpu"], end, 60, "CPU", 100, geometry);
-    expect(sampled.match(/class="dot-active"/g)?.length).toBe(3);
-    expect(sampled.match(/class="dot-empty"/g)?.length).toBe(246);
+    expect(count(sampled, "active")).toBe(3);
+    expect(count(sampled, "empty")).toBe(246);
   });
   test("does not fill unrecorded buckets or coerce unavailable readings into zero", () => {
     expect(bucketHistory([point(9, 0), point(8, 20), point(5, null), point(0, 80)], ["cpu"], end, 10, 5)).toEqual([[0], [20], null, null, [80]]);
@@ -47,7 +50,56 @@ test("lineChart renders separated area segments, y-axis ticks and scrub metadata
   expect(html).toContain("100%");
   expect(html).toContain('class="chart-end-dot"');
   expect(html).toContain("data-scrub=");
-  const compact = lineChart([{ ...point(4, null), cpuTemperature: 55 }, { ...point(2, null), cpuTemperature: 56 }], "cpuTemperature", end, 60, "CPU °C", 125, undefined, 2, { compact: true, formatValue: v => `${v.toFixed(1)} °C` });
+  const compact = lineChart([{ ...point(4, null), cpuTemperature: 55 }, { ...point(2, null), cpuTemperature: 56 }], "cpuTemperature", end, 60, "CPU °C", 125, undefined, 2, { compact: true });
   expect(compact).not.toContain('class="chart-y-axis"');
-  expect(compact).toContain("55.0 °C");
+  expect(compact).toContain("56.0 °C");
+});
+
+test("peak controls use independent maxima, prefer the latest tie and exclude samples outside the window", () => {
+  const history = [
+    { ...point(62, null), download: 5000, upload: 9000 },
+    { ...point(20, null), download: 1200, upload: 0 },
+    { ...point(16, null), download: 800, upload: 3100 },
+    { ...point(2, null), download: 1200, upload: 400 },
+  ];
+  const html = lineChart(history, "download", end, 60, "Network", 0, "upload");
+  expect(html).toContain(`data-peak="download" data-at="${end - 2000}"`);
+  expect(html).toContain(`data-peak="upload" data-at="${end - 16000}"`);
+  expect(html).toContain("1.2 KB/s");
+  expect(html).toContain("3.1 KB/s");
+  expect(html).toContain('data-scrub="download"');
+  expect(html).not.toContain("800 B/s");
+});
+
+test("missing values never supply a peak, while measured zeros are inspectable", () => {
+  const samples = [point(6, null), point(4, 0)];
+  const sparse = lineChart(samples, "cpu", end, 60, "CPU");
+  expect(sparse).not.toContain("data-peak=");
+  expect(sparse).not.toContain("data-scrub=");
+  const ready = lineChart([...samples, point(0, 0)], "cpu", end, 60, "CPU");
+  expect(ready).toContain(`data-peak="cpu" data-at="${end}"`);
+  expect(ready).toContain("0.0%");
+});
+
+test("inspection uses the same sample for usage and component temperature and keeps byte rates distinct", () => {
+  const sample = { ...point(0, 42), gpu: 15, cpuTemperature: 68.5, gpuTemperature: 43, download: 2000, upload: 0 };
+  expect(inspectionText(sample, "cpu")).toBe("42% · 68.5 °C");
+  expect(inspectionText(sample, "gpu")).toBe("15% · 43.0 °C");
+  expect(inspectionText({ ...sample, cpuTemperature: null }, "cpu")).toBe("42%");
+  expect(inspectionText(sample, "download", "upload")).toMatch(/2.0 KB\/s .* 0 B\/s/);
+  expect(inspectionText({ ...sample, upload: null }, "download", "upload")).toEndWith(" —");
+});
+
+test("a past temperature peak has its own color band even after cooling", () => {
+  const samples = [temperatureColorThresholds.highCelsius, 25].map((v, i) => ({...point(2 - 2 * i, null), cpuTemperature: v}));
+  const html = lineChart(samples, "cpuTemperature", end, 60, "CPU °C", 125, undefined, 2, { compact: true });
+  expect(html).toMatch(/data-peak="cpuTemperature"[^>]+data-temperature-level="high"/);
+});
+
+test("the overview dot grid stays bounded even with all four tones present", () => {
+  const samples = [{...point(30, null), download: 30, upload: 50}, {...point(0, null), download: 0, upload: 0}];
+  const html = dots(samples, ["download", "upload"], end, 60, "Rates");
+  expect(html.match(/<path /g)).toHaveLength(4);
+  expect(html.match(/h0/g)).toHaveLength(180);
+  expect(html).toContain('stroke-linecap="round" stroke-width="5.5"');
 });

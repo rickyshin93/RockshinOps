@@ -72,3 +72,24 @@ test("temperature color bands follow displayed values without changing native th
     expect(html).not.toContain('sensor-pressure warning');
   }
 }));
+
+test("CPU and GPU details link to the matching component maxima without substituting the die or battery", () => withIcons(() => {
+  const state = {
+    history: [], range: 60, page: "cpu", info: { machine: { platform: "darwin" } },
+    snapshot: { ...snapshot, cpu: { ready: false, cores: [], error: "" }, gpu: { available: true, usage: 15, memory: 100, name: "GPU" }, topCPU: [] },
+  } as ViewState;
+  const cpu = renderBody(state);
+  expect(cpu).toContain('data-page="sensors"');
+  expect(cpu).toContain("55.0 °C");
+  const gpu = renderBody({ ...state, page: "gpu" });
+  expect(gpu).toContain("48.0 °C");
+  expect(gpu).not.toContain("55.0 °C");
+  const sensors = { ...snapshot.sensors, temperatureSummary: { ...snapshot.sensors.temperatureSummary, cpu: null } };
+  const missing = renderBody({ ...state, snapshot: { ...state.snapshot!, sensors } });
+  expect(missing).toContain(t("暂无读数"));
+  expect(missing).not.toContain("43.9 °C");
+  expect(missing).not.toContain("32.0 °C");
+  const other = renderBody({ ...state, info: { ...state.info!, machine: { ...state.info!.machine, platform: "linux" } } });
+  expect(other).not.toContain('data-page="sensors"');
+  expect(other).not.toContain("55.0 °C");
+}));

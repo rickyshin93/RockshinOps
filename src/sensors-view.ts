@@ -1,5 +1,5 @@
 import type { Snapshot, TemperatureReading, Trend } from "./mygo";
-import { escapeHTML as e } from "./format";
+import { escapeHTML as e, temperatureLevel } from "./format";
 import { icon } from "./icons";
 import { t } from "./i18n";
 import { lineChart, type TrendKey } from "./charts";
@@ -20,11 +20,6 @@ const summaries = [
 
 function reading(value: number | null, unit: string, digits = 0): string {
   return value == null ? `<span class="sensor-missing">${t("暂无读数")}</span>` : `<strong>${value.toFixed(digits)}</strong><span class="sensor-unit">${unit}</span>`;
-}
-function temperatureLevel(value: number | null): string {
-  if (value == null) return "unavailable";
-  const displayed = Number(value.toFixed(1));
-  return displayed >= temperatureColorThresholds.highCelsius ? "high" : displayed >= temperatureColorThresholds.mediumCelsius ? "medium" : "low";
 }
 function temperatureRows(readings: TemperatureReading[]): string {
   return `<dl class="sensor-channel-list">${readings.map(r => `<div data-row-key="temperature-${e(r.key)}"><dt><span>${e(t(kindLabels[r.kind] || r.kind))}</span><small>${e(r.key)}</small></dt><dd data-temperature-level="${temperatureLevel(r.celsius)}">${reading(r.celsius, "°C", 1)}</dd></div>`).join("")}</dl>`;
@@ -48,7 +43,7 @@ export function sensorsView(snapshot: Snapshot, platform: string, history: Trend
       <div class="sensor-section-heading"><h2 id="sensor-temperature-title"><span class="hw-line-icon">${icon("sensors")}</span>${t("温度趋势")}</h2><span class="sensor-pressure${thermal.error ? " unavailable" : elevated ? " warning" : ""}">${e(pressure)}</span></div>
       ${thermal.error ? `<p class="sensor-error" role="status">${e(thermal.error)}</p>` : ""}
       <p class="sensor-hint sensor-summary-note">${t("各类有效通道的最高读数；曲线空缺表示没有有效样本。")}</p>
-      <div class="sensor-temperature-overview">${summaries.map(([component, name, key]) => `<div class="sensor-temperature-stat" data-row-key="summary-${component}" data-temperature-level="${temperatureLevel(s.temperatureSummary[component])}"><h3>${t(name)}</h3><div class="sensor-reading">${reading(s.temperatureSummary[component], "°C", 1)}</div><div class="sensor-temperature-chart">${lineChart(history, key as TrendKey, end, range, `${t(name)} · °C`, 125, undefined, interval, { compact: true, formatValue: v => `${v.toFixed(1)} °C` })}</div></div>`).join("")}</div>
+      <div class="sensor-temperature-overview">${summaries.map(([component, name, key]) => `<div class="sensor-temperature-stat" data-row-key="summary-${component}" data-temperature-level="${temperatureLevel(s.temperatureSummary[component])}"><h3>${t(name)}</h3><div class="sensor-reading">${reading(s.temperatureSummary[component], "°C", 1)}</div><div class="sensor-temperature-chart">${lineChart(history, key as TrendKey, end, range, `${t(name)} · °C`, 125, undefined, interval, { compact: true })}</div></div>`).join("")}</div>
       <div class="sensor-chart-footer"><div class="sensor-temperature-legend" aria-label="${t("温度颜色区间")}" title="${t("温度颜色仅区分读数高低，不代表硬件告警或降频。")}"><span data-temperature-level="low"><i aria-hidden="true"></i>&lt; ${temperatureColorThresholds.mediumCelsius} °C</span><span data-temperature-level="medium"><i aria-hidden="true"></i>${temperatureColorThresholds.mediumCelsius}–&lt;${temperatureColorThresholds.highCelsius} °C</span><span data-temperature-level="high"><i aria-hidden="true"></i>≥ ${temperatureColorThresholds.highCelsius} °C</span></div><p class="sensor-chart-scale">${t("温度刻度：0–125 °C")}</p></div>
     </section>
     <div class="sensor-details-grid">

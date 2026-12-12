@@ -14,3 +14,19 @@ export function mergeHistory(current: Trend[], incoming: Trend[], end: number, s
   const last = retained.length ? trendTime(retained[retained.length - 1]!) : -Infinity;
   return retained.concat(incoming.filter(point => trendTime(point) > last && trendTime(point) >= cutoff && trendTime(point) <= end));
 }
+
+// The native monitor starts a new history generation when the clock moves back.
+export function nearestTrend(history: Trend[], target: number, start: number, end: number, interval: number): Trend | undefined {
+  let lo = 0, hi = history.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (trendTime(history[mid]!) < target) lo = mid + 1;
+    else hi = mid;
+  }
+  const left = history[lo - 1], right = history[lo];
+  const before = left && trendTime(left) >= start ? left : undefined;
+  const after = right && trendTime(right) <= end ? right : undefined;
+  const point = before && (!after || target - trendTime(before) < trendTime(after) - target) ? before : after;
+  // Don't snap a pointer in a sleep gap or an unrecorded region to a distant reading.
+  return point && Math.abs(trendTime(point) - target) <= interval * 1000 ? point : undefined;
+}

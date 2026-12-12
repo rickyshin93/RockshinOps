@@ -318,7 +318,10 @@ func main() {
 	if !service.info.LocalUpdates {
 		mygo.Use(updater.New(updater.Options{Interval: time.Duration(cfg.UpdateIntervalSeconds) * time.Second}))
 	}
+	// Start as a menu bar app until the launch event tells us to show a window.
+	mygo.App.Dock.Hide()
 	mygo.App.WhenReady(func() {
+		openedAtLogin := mygo.App.WasOpenedAtLogin() || hasLoginLaunchEvent()
 		applyLanguage(preferences.Language)
 		localization.SetLanguage(mygo.App.Locale())
 		service.startup.initialize(cfg.DefaultOpenAtLogin)
@@ -407,23 +410,21 @@ func main() {
 			mainWin = win
 			return win
 		}
-		if !mygo.App.WasOpenedAtLogin() {
-			win := ensureMainWindow()
-			service.setMainVisible(true)
-			win.Show()
-		} else {
-			service.setMainVisible(false)
-			if preferences.HideDockOnClose {
-				mygo.App.Dock.Hide()
-			}
-		}
-		openWindow := func() {
+		showMainWindow := func() *mygo.Window {
 			cancelReclaim()
 			mygo.App.Dock.Show()
 			win := ensureMainWindow()
 			service.setMainVisible(true)
 			win.Show()
-			win.Focus()
+			return win
+		}
+		if openedAtLogin {
+			service.setMainVisible(false)
+		} else {
+			showMainWindow()
+		}
+		openWindow := func() {
+			showMainWindow().Focus()
 			go service.refresh(true)
 		}
 		service.openCalculator = openWindow
@@ -606,7 +607,7 @@ func main() {
 			go service.refresh(true)
 		})
 		go func() {
-			service.refresh(!mygo.App.WasOpenedAtLogin())
+			service.refresh(!openedAtLogin)
 			ticker := time.NewTicker(time.Duration(cfg.MetricsIntervalSeconds) * time.Second)
 			defer ticker.Stop()
 			for {

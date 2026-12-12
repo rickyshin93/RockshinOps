@@ -9,7 +9,7 @@ import { trendTime } from "./history";
 import { t, i18n } from "./i18n";
 import type { AppInfo, Snapshot, Trend, ProcessList, Connections, AppUsage, Process } from "./mygo";
 import { capacityParts, duration, escapeHTML as e, formatBytes, formatCapacity, formatMemory, formatRate, memoryParts, percent, rateParts, timeLabel } from "./format";
-import { dots, lineChart, type LineChartOptions, type TrendKey } from "./charts";
+import { dots, lineChart, type TrendKey } from "./charts";
 import { appIcon, icon, processAppIcon } from "./icons";
 import { sortControl } from "./dropdown";
 import { type SettingsState } from "./settings";
@@ -80,10 +80,10 @@ function badge(label: string, kind = ""): string { return `<span class="badge ${
 function empty(title: string, detail: string, action = ""): string { return `<div class="empty-state"><h2>${e(title)}</h2><p>${e(detail)}</p>${action}</div>`; }
 function note(text: string): string { return `<p class="source-note">${e(text)}</p>`; }
 function notice(text: string): string { return `<div class="notice">${e(text)}</div>`; }
-function value(parts: { value: string; unit: string } | null, label = t("采样中")): string { return parts ? `<span>${e(parts.value)}</span><small>${e(parts.unit)}</small>` : `<span class="waiting-value">${e(label)}</span>`; }
+function value(parts: { value: string; unit: string } | null, label = t("采样中")): string { return parts ? `<span>${e(parts.value)}</span><small data-unit="${e(parts.unit)}">${e(parts.unit)}</small>` : `<span class="waiting-value">${e(label)}</span>`; }
 function metricValue(number: number | null, unit: string, digits = 0): string { return value(number == null ? null : { value: number.toFixed(digits), unit }); }
-function chart(state: ViewState, key: TrendKey, title: string, max = 100, secondary?: TrendKey, options?: LineChartOptions): string {
-  return lineChart(state.history, key, new Date(state.snapshot!.updatedAt).getTime(), state.range, title, max, secondary, state.info?.refreshSeconds || 2, options);
+function chart(state: ViewState, key: TrendKey, title: string, max = 100, secondary?: TrendKey): string {
+  return lineChart(state.history, key, new Date(state.snapshot!.updatedAt).getTime(), state.range, title, max, secondary, state.info?.refreshSeconds || 2);
 }
 
 export function navigation(showClipboard = false): string {
@@ -220,13 +220,19 @@ function hwMemoryComposition(state: ViewState): string {
 }
 function facts(items: [string, string][]): string { return `<dl class="fact-list">${items.map(([label, content]) => `<div><dt>${e(label)}</dt><dd>${content}</dd></div>`).join("")}</dl>`; }
 
+function temperatureFact(state: ViewState, component: "cpu" | "gpu"): [string, string] {
+  const value = state.snapshot!.sensors.temperatureSummary[component];
+  const reading = value == null ? t("暂无读数") : `${value.toFixed(1)} °C`;
+  return [t("通道最高温度"), `<button type="button" class="component-temperature" data-page="sensors" title="${t("查看传感器通道")}">${e(reading)}${icon("chevron")}</button>`];
+}
+
 function cpuView(state: ViewState): string {
   const s = state.snapshot!, c = s.cpu, m = state.info?.machine;
   const sourceNote = isMac(state) ? t("来源：Mach host_processor_info。总使用率按所有逻辑核心的时钟增量加权计算。") : t("来源：操作系统逐核 CPU 时间计数。总使用率按所有逻辑核心的时间增量加权计算；Linux I/O 等待计为空闲。");
   const busiest = c.ready && c.cores.length ? c.cores.reduce((best, v, idx) => v > best.v ? { v, idx } : best, { v: -1, idx: 0 }) : null;
   const chipSub = m?.physicalCPUs && m?.logicalCPUs ? t("{{physical}} 物理核心 · {{logical}} 逻辑核心", { physical: m.physicalCPUs, logical: m.logicalCPUs }) : (m?.logicalCPUs ? `${m.logicalCPUs}` : "—");
   const hero = `<div class="hw-hero"><div class="detail-value hw-hero-value">${metricValue(c.ready ? c.usage : null, "%")}</div>${hwBreakdown([{ label: t("用户"), value: c.ready ? percent(c.user) : "—", dot: "primary" }, { label: t("系统"), value: c.ready ? percent(c.system) : "—", dot: "secondary" }, { label: t("空闲"), value: c.ready ? percent(Math.max(0, 100 - c.usage)) : "—", dot: "muted" }])}</div>${hwStackedBar(c.ready ? [{ pct: c.user, tone: "primary" }, { pct: c.system, tone: "secondary" }] : [])}${chart(state, "cpu", t("CPU 使用率"))}`;
-  const specCard = hwPanel(t("处理器规格"), "cpu", `<div class="hw-chip-hero"><span class="hw-chip-die" aria-hidden="true">${e(chipBadge(m?.chip || "", "CPU"))}</span><div class="hw-chip-meta"><strong>${e(m?.chip || "—")}</strong><span>${e(chipSub)}</span></div></div>${facts([[t("范围平均"), trendAverage(state, "cpu")], [t("范围峰值"), trendPeak(state, "cpu")], [t("核心负载最高"), busiest ? `${t("核心")} ${busiest.idx + 1} · ${percent(busiest.v)}` : "—"], [t("温度传感器"), unavailable(t("未接入"))]])}`, "cpu", { info: t("CPU 温度尚未接入可靠的无提权接口；不使用电池温度替代。") });
+  const specCard = hwPanel(t("处理器规格"), "cpu", `<div class="hw-chip-hero"><span class="hw-chip-die" aria-hidden="true">${e(chipBadge(m?.chip || "", "CPU"))}</span><div class="hw-chip-meta"><strong>${e(m?.chip || "—")}</strong><span>${e(chipSub)}</span></div></div>${facts([[t("范围平均"), trendAverage(state, "cpu")], [t("范围峰值"), trendPeak(state, "cpu")], [t("核心负载最高"), busiest ? `${t("核心")} ${busiest.idx + 1} · ${percent(busiest.v)}` : "—"], ...(isMac(state) ? [temperatureFact(state, "cpu")] : [])])}`, "cpu", { info: isMac(state) ? t("组件温度由 AppleSMC 已知机型映射读取，未映射或无效读数显示为不可用。") : undefined });
   const coresBody = c.ready
     ? `<div class="hw-core-spectrum${c.cores.length > 16 ? " is-dense" : ""}" style="--core-count:${Math.min(c.cores.length, 16)}">${c.cores.map((v, i) => {
       const h = Math.max(4, Math.min(100, v));
@@ -263,7 +269,7 @@ function gpuView(state: ViewState): string {
   const hero = `<div class="hw-hero"><div class="detail-value hw-hero-value">${metricValue(g.usage, "%")}</div>${hwBreakdown([{ label: t("已用内存"), value: formatMemory(g.memory), dot: "primary" }, { label: t("范围平均"), value: trendAverage(state, "gpu") }, { label: t("范围峰值"), value: trendPeak(state, "gpu") }])}</div>${hwStackedBar([{ pct: g.usage, tone: "primary" }])}${chart(state, "gpu", t("GPU 使用率"))}`;
   const gpuCores = state.info?.machine.gpuCores;
   const specSub = gpuCores != null ? t("{{count}} GPU 核心", { count: gpuCores }) : (isMac(state) ? "IOAccelerator" : "AMD sysfs / NVIDIA SMI");
-  const specCard = hwPanel(t("采集信息"), "gpu", `<div class="hw-chip-hero"><span class="hw-chip-die" aria-hidden="true">${e(chipBadge(g.name, "GPU"))}</span><div class="hw-chip-meta"><strong>${e(g.name || "GPU")}</strong><span>${e(specSub)}</span></div></div>${facts([[t("来源"), isMac(state) ? "IOAccelerator" : "AMD sysfs / NVIDIA SMI"], [t("计数"), isMac(state) ? "Device Utilization %" : "GPU utilization %"], [t("内存"), isMac(state) ? "In use system memory" : "VRAM used"]])}`, "gpu", { info: infoNote });
+  const specCard = hwPanel(t("采集信息"), "gpu", `<div class="hw-chip-hero"><span class="hw-chip-die" aria-hidden="true">${e(chipBadge(g.name, "GPU"))}</span><div class="hw-chip-meta"><strong>${e(g.name || "GPU")}</strong><span>${e(specSub)}</span></div></div>${facts([[t("来源"), isMac(state) ? "IOAccelerator" : "AMD sysfs / NVIDIA SMI"], [t("计数"), isMac(state) ? "Device Utilization %" : "GPU utilization %"], [t("内存"), isMac(state) ? "In use system memory" : "VRAM used"], ...(isMac(state) ? [temperatureFact(state, "gpu")] : [])])}`, "gpu", { info: infoNote });
   return `<div class="detail-grid">${hwPanel(g.name || "GPU", "activity", hero, "gpu", { extra: "span-two" })}${specCard}</div>${hwFooter(infoNote)}`;
 }
 
@@ -273,7 +279,7 @@ function diskView(state: ViewState): string {
   const ioNote = isMac(state) ? t("I/O 包含外置存储和系统报告的块设备；累计计数从驱动启动计起。APFS 容量只读数据卷一次。") : t("Windows 汇总固定磁盘卷的 I/O；Linux 汇总硬件块设备，排除分区和虚拟叠加设备。容量只读取用户主目录所在文件系统，不叠加各卷。");
   const capHero = `<div class="hw-hero"><div class="detail-value hw-hero-value">${value(!d.capacityError ? capacityParts(d.volume.available) : null, t("不可用"))}<span class="value-total">/ ${formatCapacity(d.volume.total)}</span></div>${hwBreakdown([{ label: t("不可用"), value: formatCapacity(Math.max(0, d.volume.total - d.volume.available)), dot: "primary" }, { label: t("剩余"), value: `${(100 * (1 - portion)).toFixed(1)}%`, dot: "muted" }])}</div>${hwStackedBar([{ pct: portion * 100, tone: "primary" }])}${facts([[t("文件系统"), e(d.volume.format)], [t("挂载位置"), `<span class="path">${e(d.volume.mount)}</span>`]])}`;
   const trayBody = `<div class="tray-preview hw-tray-preview">${icon("disk")}<strong>${d.capacityError ? "—" : formatCapacity(d.volume.available)}</strong></div><p class="body-copy">${t("关闭窗口后，容量仍会在菜单栏持续更新。")}</p><button class="secondary-button" data-action="hide">${icon("hide")}${t("收起到菜单栏")}</button>`;
-  const ioBody = `<div class="hw-hero hw-hero-compact">${hwBreakdown([{ label: t("读取"), value: d.ready ? formatRate(d.readRate) : t("采样中"), dot: "primary" }, { label: t("写入"), value: d.ready ? formatRate(d.writeRate) : t("采样中"), dot: "secondary" }, { label: t("累计写入"), value: formatCapacity(d.writeBytes) }])}</div>${chart(state, "diskRead", t("磁盘读取与写入"), 0, "diskWrite", { formatValue: formatRate })}<div class="chart-legend"><span>${t("读取")}</span><span>${t("写入")}</span></div>`;
+  const ioBody = `<div class="hw-hero hw-hero-compact">${hwBreakdown([{ label: t("读取"), value: d.ready ? formatRate(d.readRate) : t("采样中"), dot: "primary" }, { label: t("写入"), value: d.ready ? formatRate(d.writeRate) : t("采样中"), dot: "secondary" }, { label: t("累计写入"), value: formatCapacity(d.writeBytes) }])}</div>${chart(state, "diskRead", t("磁盘读取与写入"), 0, "diskWrite")}`;
   const statFacts = facts([[t("容量"), t("用户主目录所在卷")], [t("I/O 范围"), isMac(state) ? t("所有块存储驱动") : t("系统磁盘计数")], [t("累计读取"), formatCapacity(d.readBytes)], [t("累计写入"), formatCapacity(d.writeBytes)]]);
   return `${d.capacityError ? notice(d.capacityError) : ""}${d.error ? notice(d.error) : ""}<div class="detail-grid">${hwPanel(t("剩余可写空间"), "disk", capHero, "disk", { extra: "span-two" })}${hwPanel(t("常驻菜单栏"), "menubar", trayBody, "disk", { info: `${t("每")} ${state.info?.diskRefreshSeconds || 30} ${t("秒采集容量。可写空间不含系统可能回收的空间。")}` })}${hwPanel(t("磁盘吞吐"), "activity", ioBody, "disk", { extra: "span-two" })}${hwPanel(t("统计口径"), "layers", statFacts, "disk", { info: ioNote })}</div>${hwFooter(ioNote)}`;
 }
@@ -281,7 +287,7 @@ function diskView(state: ViewState): string {
 function networkView(state: ViewState): string {
   const n = state.snapshot!.network;
   const sourceNote = isMac(state) ? t("来源：路由接口表 NET_RT_IFLIST2 的 64 位计数。新出现或重置的接口先建立基线，随后显示速率。") : t("Windows 使用 GetIfEntry2，Linux 使用 /proc/net/dev 与 sysfs 设备标识。汇总硬件接口，所有接口单独列出；新接口或计数重置后重新建立基线。");
-  const speedBody = `<div class="dual-value hw-dual-value"><div><p><i class="hw-brk-dot is-primary" aria-hidden="true"></i>${t("下载")}</p><div class="detail-value hw-hero-value">${value(n.ready ? rateParts(n.download) : null)}</div></div><div><p><i class="hw-brk-dot is-secondary" aria-hidden="true"></i>${t("上传")}</p><div class="detail-value hw-hero-value">${value(n.ready ? rateParts(n.upload) : null)}</div></div></div>${chart(state, "download", t("网络下载与上传"), 0, "upload", { formatValue: formatRate })}<div class="chart-legend"><span>${t("下载")}</span><span>${t("上传")}</span></div>`;
+  const speedBody = `<div class="dual-value hw-dual-value"><div><p><i class="hw-brk-dot is-primary" aria-hidden="true"></i>${t("下载")}</p><div class="detail-value hw-hero-value">${value(n.ready ? rateParts(n.download) : null)}</div></div><div><p><i class="hw-brk-dot is-secondary" aria-hidden="true"></i>${t("上传")}</p><div class="detail-value hw-hero-value">${value(n.ready ? rateParts(n.upload) : null)}</div></div></div>${chart(state, "download", t("网络下载与上传"), 0, "upload")}`;
   const totalBody = `<div class="hw-stat-pair"><div class="hw-stat-box"><span>${t("已接收")}</span><strong>${formatCapacity(n.received)}</strong></div><div class="hw-stat-box"><span>${t("已发送")}</span><strong>${formatCapacity(n.sent)}</strong></div></div>${facts([[t("汇总接口"), isMac(state) ? t("en* 物理接口") : t("系统识别的硬件接口")]])}`;
   const tableBody = `<table><thead><tr><th>${t("接口")}</th><th>${t("状态")}</th><th>${t("下载")}</th><th>${t("上传")}</th><th>${t("已接收")}</th><th>${t("已发送")}</th></tr></thead><tbody>${n.interfaces.map(item => `<tr><td><strong>${e(item.name)}</strong>${item.included ? `<span class="inline-note">${t("计入汇总")}</span>` : ""}</td><td>${item.up ? badge(t("启用")) : `<span class="muted">${t("未启用")}</span>`}</td><td>${item.ready ? formatRate(item.download) : "—"}</td><td>${item.ready ? formatRate(item.upload) : "—"}</td><td>${formatCapacity(item.received)}</td><td>${formatCapacity(item.sent)}</td></tr>`).join("")}</tbody></table>`;
   return `${n.error ? notice(n.error) : ""}<div class="detail-grid">${hwPanel(t("网络速度"), "activity", speedBody, "network", { extra: "span-two", info: sourceNote })}${hwPanel(t("累计流量"), "network", totalBody, "network", { info: t("VPN、桥接与虚拟接口单独列出，避免重复累计同一份流量。") })}</div>${hwPanel(t("网络接口"), "layers", tableBody, "network", { extra: "hw-table-card" })}${hwFooter(sourceNote)}`;
@@ -296,7 +302,7 @@ function energyView(state: ViewState): string {
   const batteryHero = `<div class="hw-hero"><div class="detail-value hw-hero-value">${metricValue(b.percent, "%")}${badge(b.charging ? t("正在充电") : b.externalPower ? t("已连接电源") : t("使用电池"))}</div>${hwBreakdown([{ label: b.charging ? t("充满还需") : t("预计剩余"), value: b.minutes > 0 ? duration(b.minutes * 60) : t("估算中") }, { label: t("健康度"), value: b.health != null ? percent(b.health) : "—" }, { label: t("循环次数"), value: b.cycles == null ? "—" : String(b.cycles) }])}</div>${hwStackedBar([{ pct: b.percent, tone: "primary" }])}${chart(state, "battery", t("电池电量"))}`;
   const powerInfoBody = `<div class="hw-stat-pair"><div class="hw-stat-box"><span>${t("电池充放电功率")}</span><strong>${wattsText}${wattsDir ? `<small class="hw-stat-sub">${e(wattsDir)}</small>` : ""}</strong></div><div class="hw-stat-box"><span>${t("系统负载")}</span><strong>${b.systemWatts != null ? `${b.systemWatts.toFixed(1)} W` : "—"}</strong></div></div>${facts([[t("供电状态"), b.externalPower ? t("外部电源") : t("电池")], [t("电池温度"), b.temperature != null ? `${b.temperature.toFixed(1)} °C` : "—"]])}`;
   const sysPowerBody = b.systemWatts != null
-    ? `<div class="hw-hero"><div class="detail-value hw-hero-value">${metricValue(b.systemWatts, "W", 1)}</div></div>${chart(state, "power", t("系统负载功率"), 0, undefined, { formatValue: v => `${v.toFixed(1)} W` })}`
+    ? `<div class="hw-hero"><div class="detail-value hw-hero-value">${metricValue(b.systemWatts, "W", 1)}</div></div>${chart(state, "power", t("系统负载功率"), 0)}`
     : unavailable(t("当前硬件未提供系统功率遥测"));
   const details = !b.present
     ? empty(t("未检测到内置电池"), t("当前设备未报告内置电池；进程 CPU 活动仍可查看。"))

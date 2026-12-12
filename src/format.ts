@@ -1,3 +1,4 @@
+import { temperatureColorThresholds } from "../rockshinops.json";
 import { t, i18n } from "./i18n";
 export function capacityParts(bytes: number): { value: string; unit: string } {
   if (bytes >= 1_000_000_000_000) return { value: (bytes / 1_000_000_000_000).toFixed(2), unit: "TB" };
@@ -28,6 +29,11 @@ export function rateParts(bytes: number): { value: string; unit: string } {
   return { value: bytes.toFixed(0), unit: "B/s" };
 }
 export function formatRate(bytes: number): string { const p = rateParts(bytes); return `${p.value} ${p.unit}`; }
+export function temperatureLevel(value: number | null): string {
+  if (value == null) return "unavailable";
+  const displayed = Number(value.toFixed(1));
+  return displayed >= temperatureColorThresholds.highCelsius ? "high" : displayed >= temperatureColorThresholds.mediumCelsius ? "medium" : "low";
+}
 export function percent(value: number): string { return `${value.toFixed(value >= 10 ? 0 : 1)}%`; }
 export function duration(seconds: number): string {
   if (seconds < 0) return t("不可用");

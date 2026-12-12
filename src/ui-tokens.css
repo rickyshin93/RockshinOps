@@ -3,7 +3,9 @@
   --ui-text-caption: 12px;
   --ui-text-body: 14px;
   --ui-text-heading: 26px;
-  --ui-text-display: 46px;
+  --ui-text-display: 34px;
+  --ui-text-percent: 26px;
+  --ui-text-unit: 20px;
   --ui-ink: #1d1d1f;
   --ui-secondary-ink: #63636a;
   --ui-action-ink: #1768b6;

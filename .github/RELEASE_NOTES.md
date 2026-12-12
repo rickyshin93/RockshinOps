@@ -1,14 +1,16 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.3.15
+### Changes in v0.3.16
 
-- Use one type scale across the desktop app so page titles, card labels and live readings are easier to scan.
-- Improve contrast in the sidebar, tables, chart labels and Launcher. Keep process IDs readable and wide tables horizontally scrollable in narrow windows.
+- Keep macOS login launches in the menu bar without a window or Dock icon until the app is opened.
+- Add live peak tracking and easier chart inspection, show available CPU and GPU temperatures, and reduce chart rendering work.
+- Refine navigation icons and desktop reading sizes.
 
 ### 中文
 
-- 统一桌面应用字号，让页面标题、卡片标签和实时读数更易扫读。
-- 提高侧栏、表格、图表标签和启动器的文字对比度。进程表完整显示 PID，窄窗口下可横向滚动查看宽表格。
+- macOS 登录启动时仅驻留菜单栏，打开应用后才显示窗口和 Dock 图标。
+- 增加趋势图实时峰值追踪，改善图表查看，显示可用的 CPU 和 GPU 温度，并减少图表渲染开销。
+- 调整导航图标和桌面指标读数字号。
 
 ### Upgrade notice / 升级说明
 
@@ -24,7 +26,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.3.15-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.3.16-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 
