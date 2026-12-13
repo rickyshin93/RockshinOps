@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.3
+
+- Customize the Launcher with five themes plus adjustable panel width, text size, corner radius and background separation, previewed live over a light window in Settings.
+- Refresh the Launcher search field, clipboard-mode icon and result shortcut hints.
+- On macOS, the Dock icon now follows the main window: it appears while the window is open and hides when the window closes or hides. The separate "Hide Dock icon when closing" setting is removed.
+- Improve the macOS menu bar overflow panel with real icons, titles and section labels, and keep fixed system icons such as Control Center, Clock and Siri in place.
+- Update MyGo to 0.11.1 and refresh frontend dependencies.
+
+### 中文
+
+- 启动器新增五种主题，并可分别调整面板宽度、文字大小、圆角和背景分离度，设置页提供浅色窗口上的实时预览。
+- 更新启动器搜索框、剪贴板模式图标和结果行快捷键提示的视觉呈现。
+- macOS 的程序坞图标现在跟随主窗口显隐：窗口打开时显示，关闭或隐藏时自动隐藏；原「关闭时隐藏程序坞图标」设置已移除。
+- 改进 macOS 菜单栏展开栏：搜索结果显示真实图标、名称和分区标签，控制中心、时钟、Siri 等固定系统图标不再可移动。
+- 升级 MyGo 至 0.11.1 并更新前端依赖。
+
 ## 0.4.2
 
 - Fix macOS menu bar management failing to apply settings when native responses contain incorrectly encoded boolean values.

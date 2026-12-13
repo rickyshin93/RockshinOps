@@ -1,6 +1,6 @@
 {
   "name": "rockshinops",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "type": "module",
   "scripts": {
@@ -18,22 +18,22 @@
     "build:website": "bun scripts/build-website.ts"
   },
   "dependencies": {
-    "i18next": "26.5.11",
-    "lucide": "1.61.0",
-    "motion": "14.14.0",
-    "mygo-runtime": "0.10.0",
+    "i18next": "27.2.12",
+    "lucide": "1.91.0",
+    "motion": "15.0.2",
+    "mygo-runtime": "0.11.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-i18next": "17.1.9"
+    "react-i18next": "18.0.3"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "4.3.3",
-    "@types/react": "19.3.0",
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "mygo-cli": "0.10.0",
-    "tailwindcss": "4.3.3",
+    "mygo-cli": "0.11.1",
+    "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
-    "vite": "8.3.5"
+    "vite": "8.4.2"
   },
   "description": "Free, open-source desktop system monitor for macOS, Windows and Linux",
   "license": "MIT",
