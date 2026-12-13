@@ -3,6 +3,7 @@ package menubar
 import (
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -14,6 +15,30 @@ func TestNativeItemsExcludeDisplayReplicas(t *testing.T) {
 	}
 	if output, err := exec.Command(binary).CombinedOutput(); err != nil {
 		t.Fatalf("native item regression: %v\n%s", err, output)
+	}
+	raw, err := exec.Command(binary, "--responses").CombinedOutput()
+	if err != nil {
+		t.Fatalf("native request responses: %v\n%s", err, raw)
+	}
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 4 {
+		t.Fatalf("expected 4 JSON responses, got %d: %s", len(lines), raw)
+	}
+	state, err := decodeNativeState("apply", lines[0])
+	if err != nil || state.IceRunning {
+		t.Fatalf("apply disabled must decode boolean iceRunning=false: %#v, err=%v, raw=%s", state, err, lines[0])
+	}
+	state, err = decodeNativeState("apply", lines[1])
+	if err == nil || !state.IceRunning {
+		t.Fatalf("apply with Ice running must report error and boolean iceRunning=true: %#v, err=%v, raw=%s", state, err, lines[1])
+	}
+	state, err = decodeNativeState("state", lines[2])
+	if err != nil || !state.IceRunning || !state.Supported || !state.Accessibility || state.ScreenRecording || len(state.Items) != 3 {
+		t.Fatalf("state with Ice running must decode all fields: %#v, err=%v, raw=%s", state, err, lines[2])
+	}
+	state, err = decodeNativeState("state", lines[3])
+	if err != nil || state.IceRunning || len(state.Items) != 3 || !state.Items[0].Movable {
+		t.Fatalf("state without Ice must decode all fields: %#v, err=%v, raw=%s", state, err, lines[3])
 	}
 }
 

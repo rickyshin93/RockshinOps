@@ -31,6 +31,16 @@ static void *fixtureSymbol(void *handle,const char *name) {
 + (NSUInteger)fixtureButtons { return 0; }
 @end
 #define pressedMouseButtons fixtureButtons
+static BOOL iceRunning=NO;
+@interface NSRunningApplication (MenuBarFixture)
++ (NSArray<NSRunningApplication *> *)fixtureRunningAppsWithBundleID:(NSString *)bundleID;
+@end
+@implementation NSRunningApplication (MenuBarFixture)
++ (NSArray<NSRunningApplication *> *)fixtureRunningAppsWithBundleID:(NSString *)bundleID {
+    return iceRunning ? @[(id)@YES] : @[];
+}
+@end
+#define runningApplicationsWithBundleIdentifier fixtureRunningAppsWithBundleID
 #import "../native_darwin.m"
 void rockshin_menubar_action(char *action) {}
 void rockshin_menubar_image(unsigned int wid, int pid, const char *image) {}
@@ -54,7 +64,7 @@ static NSDictionary *window(NSInteger wid, NSString *title, CGFloat x, BOOL onSc
 - (NSStatusBarButton *)button { return nil; }
 @end
 
-int main(void) { @autoreleasepool {
+int main(int argc, const char **argv) { @autoreleasepool {
     [NSApplication sharedApplication];
     fixtureWindows=@[
         window(1,@"Item-0",100,YES),
@@ -64,6 +74,18 @@ int main(void) { @autoreleasepool {
         window(5,nil,400,YES), // title unavailable without capture permission
         window(6,@"Item-0",-500,NO) // detached window with the same owner, title and bounds as item 4
     ];
+    if(argc>1 && !strcmp(argv[1],"--responses")) {
+        iceRunning=NO;
+        char *applyDisabled=rockshin_menubar_request("{\"action\":\"apply\",\"payload\":{\"settings\":{\"enabled\":false},\"strings\":{}}}");
+        iceRunning=YES;
+        char *applyIce=rockshin_menubar_request("{\"action\":\"apply\",\"payload\":{\"settings\":{\"enabled\":true},\"strings\":{}}}");
+        char *stateIce=rockshin_menubar_request("{\"action\":\"state\"}");
+        iceRunning=NO;
+        char *stateNormal=rockshin_menubar_request("{\"action\":\"state\"}");
+        printf("%s\n%s\n%s\n%s\n",applyDisabled,applyIce,stateIce,stateNormal);
+        free(applyDisabled);free(applyIce);free(stateIce);free(stateNormal);
+        return 0;
+    }
     NSArray *items=[[MBManager new] items];
     NSArray *ids=[items valueForKey:@"id"];
     if(![ids isEqual:@[@4,@1,@5]]) {

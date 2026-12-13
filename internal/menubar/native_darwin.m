@@ -29,6 +29,7 @@ static NSArray *MBWindows(void) {
 static BOOL MBIceRunning(void) {
     return [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.jordanbaird.Ice"].count > 0;
 }
+static NSNumber *MBJSONBool(BOOL value) { return value ? @YES : @NO; }
 static NSString *MBText(NSDictionary *strings, NSString *key) { return strings[key] ?: key; }
 static NSDictionary *MBMove(NSDictionary *payload);
 static CGRect MBWindowFrame(CGWindowID wid, pid_t owner);
@@ -451,7 +452,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         if(self.control && sameDisplay && CGRectGetMidX(r)<hiddenEdge) section=@"hidden";
         if(self.always && sameDisplay && CGRectGetMidX(r)<alwaysEdge) section=@"alwaysHidden";
         BOOL movable=![name isEqual:@"Clock"] && ![name isEqual:@"Control Center"] && ![owner isEqual:@"Spotlight"];
-        [items addObject:@{@"id":wid,@"pid":@(pid),@"name":name,@"owner":owner,@"section":section,@"image":self.imageURLs[@[wid,@(pid)]] ?: @"",@"x":@(r.origin.x),@"width":@(r.size.width),@"movable":@(movable)}];
+        [items addObject:@{@"id":wid,@"pid":@(pid),@"name":name,@"owner":owner,@"section":section,@"image":self.imageURLs[@[wid,@(pid)]] ?: @"",@"x":@(r.origin.x),@"width":@(r.size.width),@"movable":MBJSONBool(movable)}];
     }
     // WindowServer can omit status windows while switching sections or Spaces.
     // Keep the last successful preview for this manager's lifetime.
@@ -872,7 +873,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     NSArray *items=[self items];
     [self reconcilePanel:items];
     for(NSDictionary *item in items)if(![item[@"image"] length]){[self captureItems:items missingOnly:YES];break;}
-    return @{@"capturing":@(self.capturing),@"supported":@YES,@"accessibility":(AXIsProcessTrusted()?@YES:@NO),@"screenRecording":(CGPreflightScreenCaptureAccess()?@YES:@NO),@"expanded":@(self.expanded),@"panelVisible":@(self.panel.presented),@"iceRunning":@(MBIceRunning()),@"items":items,@"error":self.itemListUnavailable?MBText(self.strings,@"无法读取系统菜单栏图标列表，请稍后刷新。"):(self.lastError ?: @"")};
+    return @{@"capturing":MBJSONBool(self.capturing),@"supported":@YES,@"accessibility":MBJSONBool(AXIsProcessTrusted()),@"screenRecording":MBJSONBool(CGPreflightScreenCaptureAccess()),@"expanded":MBJSONBool(self.expanded),@"panelVisible":MBJSONBool(self.panel.presented),@"iceRunning":MBJSONBool(MBIceRunning()),@"items":items,@"error":self.itemListUnavailable?MBText(self.strings,@"无法读取系统菜单栏图标列表，请稍后刷新。"):(self.lastError ?: @"")};
 }
 @end
 
@@ -884,7 +885,7 @@ static NSDictionary *MBRequest(NSDictionary *request) {
     if(![action isEqual:@"state"])manager.lastError=@"";
     if([action isEqual:@"apply"]){
         NSString *error=[manager apply:payload];
-        return @{@"error":error ?: @"",@"iceRunning":@(error.length && MBIceRunning())};
+        return @{@"error":error ?: @"",@"iceRunning":MBJSONBool(error.length && MBIceRunning())};
     }
     if([action isEqual:@"stop"]){[manager stop];return @{};}
     else if([action isEqual:@"permission"]){

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.2
+
+- Fix macOS menu bar management failing to apply settings when native responses contain incorrectly encoded boolean values.
+
+### 中文
+
+- 修复 macOS 菜单栏管理因原生响应中的布尔值编码错误而无法应用设置的问题。
+
 ## 0.4.1
 
 - Improve macOS menu bar overflow responsiveness and restore the panel after a temporary item-list failure.
