@@ -20,7 +20,6 @@ import (
 type Preferences struct {
 	Alerts               AlertPreferences `json:"alerts"`
 	DisplayKeys          bool             `json:"displayKeys"`
-	HideDockOnClose      bool             `json:"hideDockOnClose"`
 	UpdateUseSystemProxy bool             `json:"updateUseSystemProxy"`
 	Language             string           `json:"language"`
 	MenuBarItems         []string         `json:"menuBarItems"`

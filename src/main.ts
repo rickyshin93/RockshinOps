@@ -29,7 +29,7 @@ const state: ViewState = {
   devices: null, deviceBusy: "", deviceError: "", deviceNetworks: null, deviceVolumeDraft: null,
   startup: null, startupBusy: false, startupError: "",
   launcher: null, launcherBusy: false, launcherError: "",
-  preferences: null, displayKeysDraft: false, hideDockDraft: false, updateProxyDraft: false, menuBarDraft: [], trayPreview: null, languageDraft: "system", preferencesBusy: false, preferencesError: "",
+  preferences: null, displayKeysDraft: false, updateProxyDraft: false, menuBarDraft: [], trayPreview: null, languageDraft: "system", preferencesBusy: false, preferencesError: "",
   sidebarToolsDraft: { calculator: false, clipboard: false },
   alertDraft: { cpu: false, disk: false, power: false }, alertError: "",
 };
@@ -161,7 +161,7 @@ function renderNow(filters = false) {
     renderedBody = "";
     renderedPage = null;
     if (reactPages) {
-      reactPages.renderReactPage(el("page-body"), state, (language: Language) => { state.languageDraft = language; render(); void saveSettings(); }, () => void openFullDiskAccessSettings(), shortcut => { if (state.launcher) void setLauncher(state.launcher.enabled, state.launcher.files, shortcut); }, calculatorDraft, hasClipboardHistory);
+      reactPages.renderReactPage(el("page-body"), state, (language: Language) => { state.languageDraft = language; render(); void saveSettings(); }, () => void openFullDiskAccessSettings(), shortcut => { if (state.launcher) void setLauncher(state.launcher.enabled, state.launcher.files, shortcut); }, appearance => { void setLauncherAppearance(appearance); }, calculatorDraft, hasClipboardHistory);
     } else {
       el("page-body").textContent = reactPageError ? `${t("页面加载失败，请重试。")} ${reactPageError}` : t("正在加载页面…");
       void loadReactPages();
@@ -801,6 +801,14 @@ async function setLauncherWeChat(enabled: boolean) {
   catch (reason) { state.launcherError = `${t("无法设置启动器：")}${String(reason)}`; }
   finally { state.launcherBusy = false; render(); }
 }
+async function setLauncherAppearance(appearance: import("./mygo").LauncherAppearance) {
+  if (state.launcherBusy) return;
+  launcherRequest++;
+  state.launcherBusy = true; state.launcherError = ""; render();
+  try { state.launcher = await System.setLauncherAppearance(appearance); }
+  catch (reason) { state.launcherError = `${t("无法设置启动器：")}${String(reason)}`; }
+  finally { state.launcherBusy = false; render(); }
+}
 async function toggleStartup() {
   if (state.startupBusy || !state.startup?.available) return;
   startupRequest++;
@@ -818,7 +826,6 @@ async function refreshTrayPreview() {
 function resetSettingsDrafts(saved: Preferences) {
   state.alertDraft = { ...saved.alerts };
   state.displayKeysDraft = saved.displayKeys;
-  state.hideDockDraft = saved.hideDockOnClose;
   state.updateProxyDraft = saved.updateUseSystemProxy; state.menuBarDraft = [...saved.menuBarItems]; state.languageDraft = saved.language as Language;
   state.sidebarToolsDraft = { ...saved.sidebarTools };
 }
@@ -837,7 +844,6 @@ async function saveSettings() {
       const pending = {
         alerts: { ...state.alertDraft },
         displayKeys: state.displayKeysDraft,
-        hideDockOnClose: state.hideDockDraft,
         menuBarItems: [...state.menuBarDraft],
         language: state.languageDraft,
         updateUseSystemProxy: state.updateProxyDraft,
@@ -918,7 +924,6 @@ document.addEventListener("click", event => {
   if (button.dataset.action === "toggle-launcher-files" && state.launcher) { void setLauncher(state.launcher.enabled, !state.launcher.files, state.launcher.shortcut); return; }
   if (button.dataset.action === "toggle-launcher-wechat" && state.launcher) { void setLauncherWeChat(!state.launcher.weChat); return; }
   if (button.dataset.action === "open-shortcut-settings") { void System.openShortcutSettings().catch(reason => { state.launcherError = String(reason); render(); }); return; }
-  if (button.dataset.action === "toggle-hide-dock") { state.hideDockDraft = !state.hideDockDraft; render(); void saveSettings(); return; }
   if (button.dataset.action === "toggle-update-proxy") { state.updateProxyDraft = !state.updateProxyDraft; render(); void saveSettings(); return; }
   const alertKind = alertKinds.find(kind => button.dataset.action === `toggle-alert-${kind}`);
   if (alertKind) {

@@ -311,7 +311,7 @@ func main() {
 	service.displays = displays.New(cfg.DisplayStepPercent, time.Duration(cfg.DeviceRefreshSeconds)*time.Second)
 	service.startup = newStartupSettings(configDir)
 	service.launcher, err = newLauncher(filepath.Join(configDir, "launcher.json"),
-		launcherPrefs{Enabled: cfg.Launcher.DefaultEnabled, Files: cfg.Launcher.DefaultFiles, Shortcut: cfg.Launcher.DefaultShortcut[runtime.GOOS]},
+		launcherPrefs{Enabled: cfg.Launcher.DefaultEnabled, Files: cfg.Launcher.DefaultFiles, Shortcut: cfg.Launcher.DefaultShortcut[runtime.GOOS], Appearance: cfg.Launcher.DefaultAppearance},
 		home, cfg.Launcher.Files[runtime.GOOS], cfg.Launcher.WeChatPaths, time.Duration(cfg.Launcher.FileRebuildMinutes)*time.Minute)
 	if err != nil {
 		log.Fatal(err)
@@ -358,7 +358,6 @@ func main() {
 			}
 		}
 		quitting := false
-		hideDockOnClose := preferences.HideDockOnClose
 		var mainWin *mygo.Window
 		var reclaimTimer *time.Timer
 		const mainIdleReclaim = 5 * time.Minute
@@ -408,6 +407,7 @@ func main() {
 			win.OnShow(func() {
 				cancelReclaim()
 				service.setMainVisible(true)
+				setDockVisible(true)
 			})
 			win.OnFocus(func() {
 				setCalculatorFocus(true)
@@ -418,8 +418,8 @@ func main() {
 			win.OnHide(func() {
 				setCalculatorFocus(false)
 				service.setMainVisible(false)
-				if hideDockOnClose && !quitting {
-					mygo.App.Dock.Hide()
+				if !quitting {
+					setDockVisible(false)
 				}
 				scheduleReclaim()
 			})
@@ -434,12 +434,19 @@ func main() {
 		}
 		showMainWindow := func() *mygo.Window {
 			cancelReclaim()
-			mygo.App.Dock.Show()
 			win := ensureMainWindow()
 			service.setMainVisible(true)
+			setDockVisible(true)
 			win.Show()
 			return win
 		}
+		observeAppHide(func() {
+			if quitting || mainWin == nil || !mainWin.IsVisible() {
+				return
+			}
+			mainWin.Hide()
+			unhideAppWithoutActivation()
+		})
 		if openedAtLogin {
 			service.setMainVisible(false)
 		} else {
@@ -574,7 +581,6 @@ func main() {
 				language = frame.preferences.Language
 				applyLanguage(language)
 			}
-			hideDockOnClose = frame.preferences.HideDockOnClose
 			s := frame.snapshot
 			if quitting {
 				return
@@ -650,8 +656,10 @@ func main() {
 			_, _ = menubar.Native("stop", nil)
 		})
 		mygo.App.OnActivate(func(visible bool) {
-			if !visible {
+			if mainWin == nil || !mainWin.IsVisible() {
 				openWindow()
+			} else {
+				setDockVisible(true)
 			}
 		})
 		verifyAwake := func() {

@@ -30,6 +30,19 @@ static BOOL MBIceRunning(void) {
     return [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.jordanbaird.Ice"].count > 0;
 }
 static NSNumber *MBJSONBool(BOOL value) { return value ? @YES : @NO; }
+static BOOL MBItemMovable(NSString *bundle, NSString *rawName) {
+    if([bundle isEqualToString:@"com.apple.controlcenter"]) {
+        if([rawName isEqualToString:@"Clock"] || [rawName isEqualToString:@"BentoBox"]
+            || [rawName hasPrefix:@"BentoBox-"] || [rawName isEqualToString:@"Control Center"]) return NO;
+    }
+    if([bundle isEqualToString:@"com.apple.systemuiserver"] && [rawName isEqualToString:@"Siri"]) return NO;
+    return YES;
+}
+static NSUInteger MBTrailingFixedIndex(NSArray *items) {
+    NSUInteger index=items.count;
+    while(index>0 && ![items[index-1][@"movable"] boolValue])index--;
+    return index;
+}
 static NSString *MBText(NSDictionary *strings, NSString *key) { return strings[key] ?: key; }
 static NSDictionary *MBMove(NSDictionary *payload);
 static CGRect MBWindowFrame(CGWindowID wid, pid_t owner);
@@ -112,6 +125,13 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 @interface MBItemButton : NSButton
 @property pid_t itemPID;
 @property BOOL hovered;
+@property BOOL searchRow;
+@property BOOL selectedRow;
+@property BOOL darkTheme;
+@property NSString *itemTitle;
+@property NSString *itemSubtitle;
+@property NSString *sectionTag;
+@property(copy) void (^onHover)(MBItemButton *button, BOOL entered);
 @property NSTrackingArea *hoverArea;
 @end
 @implementation MBItemButton
@@ -120,11 +140,96 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     if(self.hoverArea)[self removeTrackingArea:self.hoverArea];
     self.hoverArea=[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited|NSTrackingActiveAlways|NSTrackingInVisibleRect owner:self userInfo:nil];
     [self addTrackingArea:self.hoverArea];
+    if(self.hovered && self.window) {
+        NSPoint pt=[self convertPoint:[self.window convertPointFromScreen:NSEvent.mouseLocation] fromView:nil];
+        if(!NSPointInRect(pt,self.visibleRect)) {
+            if(self.onHover)self.onHover(self,NO);
+            else { self.hovered=NO;self.needsDisplay=YES; }
+        }
+    }
 }
-- (void)mouseEntered:(NSEvent *)event {self.hovered=YES;self.needsDisplay=YES;}
-- (void)mouseExited:(NSEvent *)event {self.hovered=NO;self.needsDisplay=YES;}
+- (void)mouseEntered:(NSEvent *)event {
+    if(self.onHover)self.onHover(self,YES);
+    else { self.hovered=YES;self.needsDisplay=YES; }
+}
+- (void)mouseExited:(NSEvent *)event {
+    if(self.onHover)self.onHover(self,NO);
+    else { self.hovered=NO;self.needsDisplay=YES; }
+}
 - (void)drawRect:(NSRect)dirty {
-    if(self.hovered){[[NSColor.labelColor colorWithAlphaComponent:0.12] setFill];[[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill];}
+    if(self.searchRow) {
+        NSRect b=self.bounds;
+        if(self.selectedRow) {
+            [[NSColor.controlAccentColor colorWithAlphaComponent:self.darkTheme?0.34:0.15] setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:b xRadius:7 yRadius:7] fill];
+        } else if(self.hovered) {
+            [(self.darkTheme?[NSColor colorWithWhite:1 alpha:0.09]:[NSColor colorWithWhite:0 alpha:0.05]) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:b xRadius:7 yRadius:7] fill];
+        }
+        NSRect well=NSMakeRect(8,(b.size.height-32)/2,48,32);
+        NSBezierPath *wellPath=[NSBezierPath bezierPathWithRoundedRect:well xRadius:6 yRadius:6];
+        [(self.darkTheme?[NSColor colorWithWhite:1 alpha:0.07]:[NSColor colorWithWhite:0 alpha:0.045]) setFill];
+        [wellPath fill];
+        if(self.image) {
+            NSImage *img=self.image;
+            BOOL isTemplate=img.isTemplate;
+            if(isTemplate) {
+                NSColor *tint=self.darkTheme?[NSColor colorWithWhite:1 alpha:0.8]:[NSColor colorWithWhite:0.15 alpha:0.75];
+                img=[img imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithHierarchicalColor:tint]] ?: img;
+            }
+            NSSize size=img.size;
+            if(size.width>0 && size.height>0) {
+                // Captured status windows include full menu-bar vertical margin; keep 1:1 native scale up to 38pt.
+                CGFloat maxW=isTemplate?22.0:46.0,maxH=isTemplate?20.0:38.0;
+                CGFloat scale=MIN(1.0,MIN(maxW/size.width,maxH/size.height));
+                NSSize drawn=NSMakeSize(size.width*scale,size.height*scale);
+                [NSGraphicsContext saveGraphicsState];
+                [wellPath addClip];
+                [img drawInRect:NSMakeRect(NSMidX(well)-drawn.width/2,NSMidY(well)-drawn.height/2,drawn.width,drawn.height) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+                [NSGraphicsContext restoreGraphicsState];
+            }
+        }
+        CGFloat rightEdge=b.size.width-10;
+        if(self.sectionTag.length) {
+            NSDictionary *tagAttrs=@{
+                NSFontAttributeName:[NSFont systemFontOfSize:11 weight:NSFontWeightMedium],
+                NSForegroundColorAttributeName:self.darkTheme?[NSColor colorWithWhite:1 alpha:0.78]:[NSColor colorWithWhite:0.15 alpha:0.62]
+            };
+            NSSize tagSize=[self.sectionTag sizeWithAttributes:tagAttrs];
+            CGFloat pillW=ceil(tagSize.width)+12,pillH=20;
+            NSRect pill=NSMakeRect(rightEdge-pillW,(b.size.height-pillH)/2,pillW,pillH);
+            [(self.darkTheme?[NSColor colorWithWhite:1 alpha:0.11]:[NSColor colorWithWhite:0 alpha:0.06]) setFill];
+            [[NSBezierPath bezierPathWithRoundedRect:pill xRadius:5 yRadius:5] fill];
+            [self.sectionTag drawInRect:NSMakeRect(pill.origin.x+6,(b.size.height-tagSize.height)/2,ceil(tagSize.width),ceil(tagSize.height)) withAttributes:tagAttrs];
+            rightEdge=pill.origin.x-8;
+        }
+        CGFloat textX=NSMaxX(well)+10,available=MAX(0,rightEdge-textX);
+        if(available>4 && self.itemTitle.length) {
+            NSMutableParagraphStyle *trunc=[NSMutableParagraphStyle new];
+            trunc.lineBreakMode=NSLineBreakByTruncatingTail;
+            NSDictionary *titleAttrs=@{
+                NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium],
+                NSForegroundColorAttributeName:self.darkTheme?[NSColor colorWithWhite:1 alpha:0.96]:[NSColor colorWithWhite:0.1 alpha:0.96],
+                NSParagraphStyleAttributeName:trunc
+            };
+            NSSize titleSize=[self.itemTitle sizeWithAttributes:titleAttrs];
+            BOOL showSub=self.itemSubtitle.length && ![self.itemSubtitle isEqualToString:self.itemTitle] && available>titleSize.width+42;
+            CGFloat titleW=showSub?ceil(titleSize.width):available;
+            [self.itemTitle drawInRect:NSMakeRect(textX,(b.size.height-titleSize.height)/2,titleW,ceil(titleSize.height)) withAttributes:titleAttrs];
+            if(showSub) {
+                NSDictionary *subAttrs=@{
+                    NSFontAttributeName:[NSFont systemFontOfSize:11.5 weight:NSFontWeightRegular],
+                    NSForegroundColorAttributeName:self.darkTheme?[NSColor colorWithWhite:1 alpha:0.56]:[NSColor colorWithWhite:0.15 alpha:0.52],
+                    NSParagraphStyleAttributeName:trunc
+                };
+                NSSize subSize=[self.itemSubtitle sizeWithAttributes:subAttrs];
+                CGFloat subX=textX+titleW+6;
+                [self.itemSubtitle drawInRect:NSMakeRect(subX,(b.size.height-subSize.height)/2,MAX(0,rightEdge-subX),ceil(subSize.height)) withAttributes:subAttrs];
+            }
+        }
+        return;
+    }
+    if(self.hovered){[(self.darkTheme?[NSColor colorWithWhite:1 alpha:0.14]:[NSColor colorWithWhite:0 alpha:0.08]) setFill];[[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill];}
     if(self.image && self.imagePosition==NSImageOnly) {
         // A capture already has the status item's point size. NSButton's image cell shrinks it.
         NSSize size=self.image.size;
@@ -186,6 +291,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 @property NSArray<NSDictionary *> *panelItems;
 @property NSString *panelNotice;
 @property NSArray<MBItemButton *> *panelButtons;
+@property(weak) MBItemButton *hoveredButton;
 @property NSArray<NSPanel *> *overlays;
 @property id globalMonitor;
 @property id localMonitor;
@@ -194,6 +300,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 @property NSString *lastError;
 @property BOOL itemListUnavailable;
 @property BOOL searchMode;
+@property NSInteger selectedIndex;
 - (NSDictionary *)state;
 - (NSString *)apply:(NSDictionary *)payload;
 - (void)stop;
@@ -267,6 +374,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 }
 - (void)collapse {
     self.expanded=NO; self.showingAll=NO;
+    [self updateHoveredButton:nil];
     [self.panel dismiss]; [self.rehideTimer invalidate]; [self.hoverTimer invalidate];self.hoverTimer=nil;
     [self setMenusHidden:NO]; [self updateLengths];
 }
@@ -329,6 +437,17 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         for(NSDictionary *w in MBWindows()) { CGRect r=MBRect(w); CGFloat top=NSMaxY(NSScreen.screens.firstObject.frame); if ([w[(__bridge NSString *)kCGWindowLayer] integerValue]==NSStatusWindowLevel && CGRectContainsPoint(r,CGPointMake(p.x,top-p.y))) occupied=YES; }
         if(!occupied) [self contextMenu];
     }
+    if((event.type==NSEventTypeMouseMoved || event.type==NSEventTypeScrollWheel) && self.panel.presented) {
+        NSPoint winPt=[self.panel convertPointFromScreen:p];
+        MBItemButton *hit=nil;
+        if(NSPointInRect(p,self.panel.frame)) {
+            for(MBItemButton *b in self.panelButtons) {
+                NSPoint pt=[b convertPoint:winPt fromView:nil];
+                if(NSPointInRect(pt,b.visibleRect)){hit=b;break;}
+            }
+        }
+        [self updateHoveredButton:hit];
+    }
     if(event.type==NSEventTypeMouseMoved && [self.settings[@"showOnHover"] boolValue]) {
         BOOL overControl=self.control.button.window && NSPointInRect(p,self.control.button.window.frame);
         if(overControl && !self.expanded && !self.panel.presented && !self.hoverTimer) self.hoverTimer=[NSTimer scheduledTimerWithTimeInterval:MAX(0.01,[self.settings[@"hoverDelay"] doubleValue]) target:self selector:@selector(hover:) userInfo:nil repeats:NO];
@@ -358,7 +477,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         [self.control.button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];
         self.divider=MBCreateStatusItem(@"RockshinOps.MenuBar.Hidden",20,@2);
         self.divider.button.toolTip=MBText(self.strings,@"按住 Command 拖动图标到分区边界左侧以隐藏");
-        NSEventMask mask=NSEventMaskMouseMoved|NSEventMaskLeftMouseDown|NSEventMaskLeftMouseUp|NSEventMaskLeftMouseDragged|NSEventMaskRightMouseUp;
+        NSEventMask mask=NSEventMaskMouseMoved|NSEventMaskScrollWheel|NSEventMaskLeftMouseDown|NSEventMaskLeftMouseUp|NSEventMaskLeftMouseDragged|NSEventMaskRightMouseUp;
         __weak MBManager *weak=self;
         self.globalMonitor=[NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:^(NSEvent *e){[weak event:e];}];
         self.localMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *e){[weak event:e];return e;}];
@@ -437,21 +556,24 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         if(!atMenuBar)continue;
         pid_t pid=[w[(__bridge NSString *)kCGWindowOwnerPID] intValue];
         NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:pid];
-        NSString *name=w[(__bridge NSString *)kCGWindowName];
+        NSString *rawName=w[(__bridge NSString *)kCGWindowName];
         // WindowServer gives secondary-display replicas an explicitly empty title.
         // A missing title is permission-redacted; keep it, and keep offscreen real items.
-        if([name isEqualToString:@""])continue;
+        if([rawName isEqualToString:@""])continue;
+        NSString *name=rawName;
         if(wid.integerValue==self.control.button.window.windowNumber)name=MBText(self.strings,@"展开或收起隐藏图标");
         else if([name hasPrefix:@"RockshinOps.MenuBar."])continue;
         NSString *owner=w[(__bridge NSString *)kCGWindowOwnerName] ?: app.localizedName ?: @"";
-        if(!name.length || [name hasPrefix:@"Item-"]) name=owner;
+        NSString *bundle=app.bundleIdentifier ?: @"";
+        BOOL controlCenterBento=[bundle isEqualToString:@"com.apple.controlcenter"] && ([rawName isEqualToString:@"BentoBox"] || [rawName hasPrefix:@"BentoBox-"]);
+        if(!name.length || [name hasPrefix:@"Item-"] || (controlCenterBento && owner.length)) name=owner;
         NSString *section=@"visible";
         // Boundaries only classify the display containing our controls; other displays stay visible.
         NSScreen *screen=self.divider.button.window.screen;
         BOOL sameDisplay=screen && fabs(cocoaY-(NSMaxY(screen.frame)-r.size.height/2))<4 && CGRectGetMidX(r)<=NSMaxX(screen.frame);
         if(self.control && sameDisplay && CGRectGetMidX(r)<hiddenEdge) section=@"hidden";
         if(self.always && sameDisplay && CGRectGetMidX(r)<alwaysEdge) section=@"alwaysHidden";
-        BOOL movable=![name isEqual:@"Clock"] && ![name isEqual:@"Control Center"] && ![owner isEqual:@"Spotlight"];
+        BOOL movable=MBItemMovable(bundle, rawName);
         [items addObject:@{@"id":wid,@"pid":@(pid),@"name":name,@"owner":owner,@"section":section,@"image":self.imageURLs[@[wid,@(pid)]] ?: @"",@"x":@(r.origin.x),@"width":@(r.size.width),@"movable":MBJSONBool(movable)}];
     }
     // WindowServer can omit status windows while switching sections or Spaces.
@@ -544,7 +666,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
                 if(url.length) {
                     NSArray *identity=@[wid,item[@"pid"]];
                     self.images[identity]=result;self.imageURLs[identity]=url;
-                    for(MBItemButton *button in self.panelButtons)if(button.tag==wid.integerValue && button.itemPID==[item[@"pid"] intValue]){button.image=result;if(!self.searchMode)button.title=@"";}
+                    for(MBItemButton *button in self.panelButtons)if(button.tag==wid.integerValue && button.itemPID==[item[@"pid"] intValue]){button.image=result;if(!self.searchMode)button.title=@"";button.needsDisplay=YES;}
                     rockshin_menubar_image(wid.unsignedIntValue,[item[@"pid"] intValue],url.UTF8String);
                 } else self.lastError=[MBText(self.strings,@"无法捕获菜单栏图标：") stringByAppendingString:item[@"name"]];
                 if(--remaining==0)[self finishCapture];
@@ -563,9 +685,33 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     if(!self.searchMode)items=[items filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"section == 'hidden'"]];
     [self captureItems:items missingOnly:NO];
 }
+- (BOOL)panelIsDark {
+    NSAppearance *effective=self.control.button.effectiveAppearance ?: NSApp.effectiveAppearance;
+    return [[effective bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
+}
+- (void)updateHoveredButton:(MBItemButton *)button {
+    if(self.hoveredButton==button)return;
+    MBItemButton *old=self.hoveredButton;
+    self.hoveredButton=button;
+    if(old){old.hovered=NO;old.needsDisplay=YES;}
+    if(button){button.hovered=YES;button.needsDisplay=YES;}
+}
+- (void)selectPanelRow:(NSInteger)index {
+    if(!self.panelButtons.count){self.selectedIndex=0;return;}
+    NSInteger clamped=MAX(0,MIN(index,(NSInteger)self.panelButtons.count-1));
+    self.selectedIndex=clamped;
+    for(NSInteger i=0;i<(NSInteger)self.panelButtons.count;i++){
+        MBItemButton *button=self.panelButtons[i];
+        BOOL active=self.searchMode && i==clamped;
+        if(button.selectedRow!=active){button.selectedRow=active;button.needsDisplay=YES;}
+    }
+    if(self.searchMode)[self.panelButtons[clamped] scrollRectToVisible:self.panelButtons[clamped].bounds];
+}
 - (void)showPanel:(BOOL)search {
     if(!self.control) {self.lastError=MBText(self.strings,@"请先启用菜单栏管理");return;}
     BOOL reuse=self.panelItems && self.searchMode==search && !self.panelNotice;
+    if(search && self.search.stringValue.length){self.search.stringValue=@"";reuse=NO;}
+    if(search)self.selectedIndex=0;
     self.searchMode=search;
     self.panelNotice=nil;
     if(!CGPreflightScreenCaptureAccess()){
@@ -584,9 +730,11 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         NSArray *items=[self items];
         if(!self.itemListUnavailable)self.panelItems=items;
     }
-    self.panel.appearance=self.control.button.effectiveAppearance;
+    BOOL dark=[self panelIsDark];
+    if(reuse && self.panelButtons.count && self.panelButtons.firstObject.darkTheme!=dark)reuse=NO;
+    self.panel.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
     self.panel.title=MBText(self.strings,search?@"搜索菜单栏图标":@"打开展开栏");
-    if(reuse)[self positionPanel:self.panel.frame.size];
+    if(reuse){[self updateHoveredButton:nil];[self positionPanel:self.panel.frame.size];if(search)[self selectPanelRow:0];}
     else [self renderPanel];
     [self.panel present];
     if(search) [self.panel makeFirstResponder:self.search];
@@ -607,6 +755,8 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     });
 }
 - (void)renderPanel {
+    BOOL dark=[self panelIsDark];
+    self.panel.appearance=[NSAppearance appearanceNamed:dark?NSAppearanceNameDarkAqua:NSAppearanceNameAqua];
     NSString *query=self.searchMode ? (self.search.stringValue ?: @"") : @"";
     NSScreen *screen=self.control.button.window.screen ?: NSScreen.mainScreen;
     NSMutableArray *items=[NSMutableArray new];CGFloat naturalWidth=16;
@@ -615,52 +765,92 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         if(query.length && [item[@"name"] rangeOfString:query options:NSCaseInsensitiveSearch].location==NSNotFound && [item[@"owner"] rangeOfString:query options:NSCaseInsensitiveSearch].location==NSNotFound)continue;
         [items addObject:item];naturalWidth+=MAX(32,MIN(160,[item[@"width"] doubleValue]+8))+2;
     }
-    NSString *emptyText=self.panelNotice ?: MBText(self.strings,self.panelItems?@"此分区没有图标":@"无法读取系统菜单栏图标列表，请稍后刷新。");
+    NSString *emptyKey=!self.panelItems?@"无法读取系统菜单栏图标列表，请稍后刷新。":(query.length?@"没有匹配图标":@"此分区没有图标");
+    NSString *emptyText=self.panelNotice ?: MBText(self.strings,emptyKey);
     if(!items.count)naturalWidth=ceil([emptyText sizeWithAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12]}].width)+28;
-    CGFloat preferredWidth=self.searchMode && items.count ? 360 : MAX(self.searchMode?360:160,naturalWidth);
+    CGFloat headerHeight=self.searchMode?48:0;
+    CGFloat preferredWidth=self.searchMode ? 360 : MAX(160,naturalWidth);
     CGFloat width=MIN(preferredWidth,screen.visibleFrame.size.width-24);
-    CGFloat documentHeight=self.searchMode?MAX(52,items.count*36+16):52;
-    CGFloat height=self.searchMode?MIN(documentHeight+44,MIN(460,screen.visibleFrame.size.height-24)):52;
+    CGFloat documentHeight=self.searchMode?MAX(56,items.count*44+14):52;
+    CGFloat height=self.searchMode?MIN(documentHeight+headerHeight,MIN(460,screen.visibleFrame.size.height-24)):52;
     CGFloat documentWidth=self.searchMode?width:MAX(width,naturalWidth);
+    [self updateHoveredButton:nil];
     NSVisualEffectView *content=[self.panel.contentView isKindOfClass:NSVisualEffectView.class]?(NSVisualEffectView *)self.panel.contentView:[NSVisualEffectView new];
     for(NSView *view in content.subviews.copy)if(view!=self.search)[view removeFromSuperview];
-    content.material=NSVisualEffectMaterialPopover;content.blendingMode=NSVisualEffectBlendingModeBehindWindow;content.state=NSVisualEffectStateActive;
-    content.wantsLayer=YES;content.layer.cornerRadius=10;content.layer.masksToBounds=YES;
+    content.material=dark?NSVisualEffectMaterialHUDWindow:NSVisualEffectMaterialMenu;
+    content.blendingMode=NSVisualEffectBlendingModeBehindWindow;content.state=NSVisualEffectStateActive;
+    content.wantsLayer=YES;content.layer.cornerRadius=12;content.layer.masksToBounds=YES;
     if(!content.maskImage) {
         // Layer clipping alone does not clip the compositor's behind-window material.
-        NSImage *mask=[NSImage imageWithSize:NSMakeSize(21,21) flipped:NO drawingHandler:^BOOL(NSRect rect){
-            [NSColor.blackColor setFill];[[NSBezierPath bezierPathWithRoundedRect:rect xRadius:10 yRadius:10] fill];return YES;
+        NSImage *mask=[NSImage imageWithSize:NSMakeSize(25,25) flipped:NO drawingHandler:^BOOL(NSRect rect){
+            [NSColor.blackColor setFill];[[NSBezierPath bezierPathWithRoundedRect:rect xRadius:12 yRadius:12] fill];return YES;
         }];
-        mask.capInsets=NSEdgeInsetsMake(10,10,10,10);content.maskImage=mask;
+        mask.capInsets=NSEdgeInsetsMake(12,12,12,12);content.maskImage=mask;
     }
-    content.layer.borderWidth=0.5;content.layer.borderColor=[NSColor.separatorColor colorWithAlphaComponent:0.35].CGColor;
+    content.layer.borderWidth=1;content.layer.borderColor=(dark?[NSColor colorWithWhite:1 alpha:0.14]:[NSColor colorWithWhite:0 alpha:0.12]).CGColor;
     content.frame=NSMakeRect(0,0,width,height);
-    NSScrollView *scroll=[[NSScrollView alloc] initWithFrame:NSMakeRect(0,0,width,height-(self.searchMode?44:0))];
+    NSView *backdrop=[[NSView alloc] initWithFrame:content.bounds];
+    backdrop.wantsLayer=YES;
+    backdrop.layer.backgroundColor=(dark?[NSColor colorWithSRGBRed:28/255.0 green:31/255.0 blue:38/255.0 alpha:0.90]:[NSColor colorWithSRGBRed:248/255.0 green:249/255.0 blue:251/255.0 alpha:0.94]).CGColor;
+    [content addSubview:backdrop positioned:NSWindowBelow relativeTo:nil];
+    NSScrollView *scroll=[[NSScrollView alloc] initWithFrame:NSMakeRect(0,0,width,height-headerHeight)];
     scroll.drawsBackground=NO;scroll.contentView.drawsBackground=NO;scroll.borderType=NSNoBorder;
     scroll.hasVerticalScroller=self.searchMode;scroll.hasHorizontalScroller=!self.searchMode;
     scroll.scrollerStyle=NSScrollerStyleOverlay;scroll.autohidesScrollers=YES;
     NSView *document=[[NSView alloc] initWithFrame:NSMakeRect(0,0,documentWidth,documentHeight)];
     NSMutableArray *buttons=[NSMutableArray new];CGFloat x=8;
+    NSInteger selected=items.count?MAX(0,MIN(self.selectedIndex,(NSInteger)items.count-1)):0;
+    self.selectedIndex=selected;
+    __weak MBManager *weakSelf=self;
     for(NSDictionary *item in items) {
         MBItemButton *button=[MBItemButton new];button.target=self;button.action=@selector(itemClicked:);button.tag=[item[@"id"] integerValue];button.itemPID=[item[@"pid"] intValue];
+        button.onHover=^(MBItemButton *target, BOOL entered) {
+            MBManager *strong=weakSelf;
+            if(!strong)return;
+            if(entered)[strong updateHoveredButton:target];
+            else if(strong.hoveredButton==target)[strong updateHoveredButton:nil];
+        };
         button.focusRingType=NSFocusRingTypeNone;
-        button.bordered=NO;button.bezelStyle=NSBezelStyleRecessed;button.font=[NSFont systemFontOfSize:13];button.imageScaling=NSImageScaleProportionallyDown;
-        button.toolTip=[NSString stringWithFormat:@"%@ · %@",item[@"owner"],item[@"name"]];button.accessibilityLabel=button.toolTip;
+        button.bordered=NO;button.bezelStyle=NSBezelStyleRegularSquare;button.font=[NSFont systemFontOfSize:13];button.imageScaling=NSImageScaleProportionallyDown;
+        button.darkTheme=dark;
+        button.searchRow=self.searchMode;
+        button.selectedRow=self.searchMode && (NSInteger)buttons.count==selected;
+        button.itemTitle=item[@"name"] ?: @"";
+        button.itemSubtitle=item[@"owner"] ?: @"";
+        NSString *sec=item[@"section"];
+        button.sectionTag=self.searchMode?MBText(self.strings,[sec isEqual:@"alwaysHidden"]?@"始终隐藏":([sec isEqual:@"hidden"]?@"隐藏":@"可见")):@"";
+        NSString *label=[button.itemSubtitle isEqualToString:button.itemTitle]||!button.itemSubtitle.length?button.itemTitle:[NSString stringWithFormat:@"%@ · %@",button.itemSubtitle,button.itemTitle];
+        button.toolTip=label;button.accessibilityLabel=label;
         button.image=self.images[@[item[@"id"],item[@"pid"]]] ?: [NSImage imageWithSystemSymbolName:@"app.dashed" accessibilityDescription:item[@"name"]];
-        button.title=self.searchMode?item[@"name"]:@"";
-        button.imagePosition=self.searchMode?NSImageLeft:NSImageOnly;
+        button.title=@"";
+        button.imagePosition=NSImageOnly;
         CGFloat bw=self.searchMode?width-16:MAX(32,MIN(160,[item[@"width"] doubleValue]+8));
-        button.frame=NSMakeRect(self.searchMode?8:x,self.searchMode?documentHeight-8-(buttons.count+1)*36:6,bw,self.searchMode?32:40);
-        if(self.searchMode)button.alignment=NSTextAlignmentLeft;
+        button.frame=NSMakeRect(self.searchMode?8:x,self.searchMode?documentHeight-7-(buttons.count+1)*44+2:6,bw,self.searchMode?42:40);
         x+=bw+2;[buttons addObject:button];[document addSubview:button];
     }
     self.panelButtons=buttons;
-    if(!buttons.count){NSTextField *empty=[NSTextField labelWithString:emptyText];empty.textColor=NSColor.secondaryLabelColor;empty.font=[NSFont systemFontOfSize:12];empty.frame=NSMakeRect(12,18,width-24,18);[document addSubview:empty];}
+    if(!buttons.count){
+        NSTextField *empty=[NSTextField labelWithString:emptyText];
+        empty.textColor=dark?[NSColor colorWithWhite:1 alpha:0.65]:[NSColor colorWithWhite:0.15 alpha:0.62];
+        empty.font=[NSFont systemFontOfSize:12.5];
+        empty.frame=NSMakeRect(16,18,width-32,18);
+        [document addSubview:empty];
+    }
     scroll.documentView=document;[content addSubview:scroll];
     [document scrollPoint:NSMakePoint(0,self.searchMode?MAX(0,documentHeight-scroll.frame.size.height):0)];
     if(self.searchMode){
-        if(!self.search){self.search=[NSSearchField new];self.search.placeholderString=MBText(self.strings,@"搜索菜单栏图标");self.search.delegate=self;}
-        self.search.frame=NSMakeRect(10,height-36,width-20,26);
+        NSView *divider=[[NSView alloc] initWithFrame:NSMakeRect(0,height-headerHeight,width,1)];
+        divider.wantsLayer=YES;
+        divider.layer.backgroundColor=(dark?[NSColor colorWithWhite:1 alpha:0.10]:[NSColor colorWithWhite:0 alpha:0.08]).CGColor;
+        [content addSubview:divider];
+        if(!self.search){self.search=[NSSearchField new];self.search.delegate=self;self.search.controlSize=NSControlSizeLarge;}
+        self.search.font=[NSFont systemFontOfSize:13];
+        self.search.textColor=dark?[NSColor colorWithWhite:1 alpha:0.96]:[NSColor colorWithWhite:0.1 alpha:0.96];
+        self.search.placeholderAttributedString=[[NSAttributedString alloc] initWithString:MBText(self.strings,@"搜索菜单栏图标") attributes:@{
+            NSFontAttributeName:[NSFont systemFontOfSize:13],
+            NSForegroundColorAttributeName:dark?[NSColor colorWithWhite:1 alpha:0.48]:[NSColor colorWithWhite:0.15 alpha:0.46]
+        }];
+        self.search.frame=NSMakeRect(12,height-38,width-24,28);
         if(self.search.superview!=content)[content addSubview:self.search];
     } else {[self.search removeFromSuperview];self.search=nil;}
     [self positionPanel:NSMakeSize(width,height)];
@@ -673,7 +863,25 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     CGFloat x=MAX(NSMinX(screen.visibleFrame)+12,MIN(NSMidX(anchor)-size.width/2,NSMaxX(screen.visibleFrame)-size.width-12));
     [self.panel setFrame:NSMakeRect(x,NSMinY(anchor)-size.height-5,size.width,size.height) display:NO];
 }
-- (void)controlTextDidChange:(NSNotification *)note { [self renderPanel];[self armRehide]; }
+- (void)controlTextDidChange:(NSNotification *)note { self.selectedIndex=0;[self renderPanel];[self armRehide]; }
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)commandSelector {
+    if(commandSelector==@selector(moveDown:)) {
+        if(self.panelButtons.count)[self selectPanelRow:(self.selectedIndex+1)%(NSInteger)self.panelButtons.count];
+        [self armRehide];return YES;
+    }
+    if(commandSelector==@selector(moveUp:)) {
+        if(self.panelButtons.count)[self selectPanelRow:(self.selectedIndex-1+(NSInteger)self.panelButtons.count)%(NSInteger)self.panelButtons.count];
+        [self armRehide];return YES;
+    }
+    if(commandSelector==@selector(insertNewline:)) {
+        if(self.selectedIndex>=0 && self.selectedIndex<(NSInteger)self.panelButtons.count)[self itemClicked:self.panelButtons[self.selectedIndex]];
+        return YES;
+    }
+    if(commandSelector==@selector(cancelOperation:)) {
+        [self.panel dismiss];return YES;
+    }
+    return NO;
+}
 - (BOOL)temporaryInterfaceVisible {
     pid_t pid=[self.temporaryItem[@"pid"] intValue];
     BOOL active=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==pid;
@@ -848,8 +1056,9 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 }
 - (void)itemClicked:(MBItemButton *)sender {
     NSNumber *wid=@(sender.tag),*pid=@(sender.itemPID);
+    BOOL openMenu=self.searchMode;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-        NSString *error=[self showItem:wid pid:pid click:NO];
+        NSString *error=[self showItem:wid pid:pid click:openMenu];
         dispatch_async(dispatch_get_main_queue(),^{self.lastError=error ?: @"";if(error.length){NSAlert *alert=[NSAlert new];alert.messageText=error;[alert runModal];}});
     });
 }
@@ -951,7 +1160,10 @@ static NSString *MBVerifyMove(NSArray *items, NSDictionary *payload, BOOL append
         return MBText(strings,@"macOS 未将图标移入目标分区，请在菜单栏中按住 Command 拖动。");
     if([payload[@"before"] unsignedIntValue] && (!before || [section indexOfObjectIdenticalTo:before]!=[section indexOfObjectIdenticalTo:moved]+1))
         return unconfirmed;
-    if(append && section.lastObject!=moved)return unconfirmed;
+    if(append) {
+        NSUInteger fixedStart=MBTrailingFixedIndex(section);
+        if(fixedStart==0 || section[fixedStart-1]!=moved)return unconfirmed;
+    }
     return nil;
 }
 static NSDictionary *MBMove(NSDictionary *payload) {
@@ -973,14 +1185,19 @@ static NSDictionary *MBMove(NSDictionary *payload) {
         if(manager.itemListUnavailable){error=MBText(manager.strings,@"无法读取系统菜单栏图标列表，请稍后刷新。");return nil;}
         NSDictionary *selected=nil,*before=nil,*last=nil;
         NSString *section=payload[@"section"];
+        NSMutableArray *sectionItems=[NSMutableArray new];
         for(NSDictionary *item in items) {
             if([item[@"id"] unsignedIntValue]==wid && [item[@"pid"] intValue]==pid)selected=item;
             if(![item[@"section"] isEqual:section])continue;
             if([item[@"id"] isEqual:payload[@"before"]] && [item[@"pid"] isEqual:payload[@"beforePID"]])before=item;
-            if([item[@"id"] unsignedIntValue]!=wid)last=item;
+            if([item[@"id"] unsignedIntValue]!=wid)[sectionItems addObject:item];
         }
         if(!selected){error=MBText(manager.strings,@"此图标已不在当前菜单栏中，请重新选择。");return nil;}
+        if(![selected[@"movable"] boolValue]){error=MBText(manager.strings,@"此系统图标位置固定，无法移动。");return nil;}
         if([payload[@"before"] unsignedIntValue] && !before){error=MBText(manager.strings,@"目标位置已变化，请重新选择。");return nil;}
+        NSUInteger fixedStart=MBTrailingFixedIndex(sectionItems);
+        if(before && [sectionItems indexOfObjectIdenticalTo:before]>fixedStart){error=MBText(manager.strings,@"无法将图标移动到固定系统图标之后。");return nil;}
+        if(fixedStart>0)last=sectionItems[fixedStart-1];
         append=!before && last && ([selected[@"section"] isEqual:section] || [payload[@"atEnd"] boolValue]);
         NSDictionary *neighbor=before ?: (append?last:nil);
         destination=neighbor?[neighbor[@"id"] unsignedIntValue]:(CGWindowID)([section isEqual:@"alwaysHidden"]?manager.always.button.window.windowNumber:manager.divider.button.window.windowNumber);

@@ -3,6 +3,7 @@ import { createElement, lazy, Suspense } from "react";
 import { I18nextProvider } from "react-i18next";
 import type { CalculatorImport } from "./calculator-view";
 import { i18n, type Language } from "./i18n";
+import type { LauncherAppearance } from "./mygo";
 import type { ViewState } from "./views";
 
 const LauncherSettingsView = lazy(() => import("./launcher-settings-view").then(m => ({ default: m.LauncherSettingsView })));
@@ -22,7 +23,7 @@ let cleanupProps: { available: number; total: number; capacityError: string; isM
 let calculatorProps: { incoming: CalculatorImport | undefined; language: string } | null = null;
 export type CalculatorDraft = { expression: string; rowIDs?: readonly string[]; imports: CalculatorImport[]; finishImport: (request: CalculatorImport) => boolean };
 
-export function renderReactPage(container: HTMLElement, state: ViewState, onLanguage: (language: Language) => void, openDiskAccess: () => void, onLauncherShortcut: (shortcut: string) => void, calculatorDraft: CalculatorDraft, hasClipboardHistory: boolean): void {
+export function renderReactPage(container: HTMLElement, state: ViewState, onLanguage: (language: Language) => void, openDiskAccess: () => void, onLauncherShortcut: (shortcut: string) => void, onLauncherAppearance: (appearance: LauncherAppearance) => void, calculatorDraft: CalculatorDraft, hasClipboardHistory: boolean): void {
   if (!root) { container.replaceChildren(); root = createRoot(container); }
   const isMacOS = state.info?.machine.platform === "darwin";
   if (state.page === "menubar") {
@@ -49,7 +50,7 @@ export function renderReactPage(container: HTMLElement, state: ViewState, onLang
     menuProps = null;
     cleanupProps = null;
     calculatorProps = null;
-    root.render(wrap(createElement(LauncherSettingsView, { state, isMacOS, onLauncherShortcut })));
+    root.render(wrap(createElement(LauncherSettingsView, { state, isMacOS, onLauncherShortcut, onLauncherAppearance })));
   } else if (state.page === "calculator") {
     menuProps = null;
     cleanupProps = null;

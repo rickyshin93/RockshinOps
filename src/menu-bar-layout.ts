@@ -40,15 +40,28 @@ export function currentMenuBarItem(items: Item[], identity: MenuBarIdentity | nu
   return identity && items.find(item => item.id === identity.id && item.pid === identity.pid);
 }
 
+// macOS pins system items like Control Center and Clock to the right edge.
+export function trailingFixedIndex(items: readonly Pick<Item, "movable">[]): number {
+  let index = items.length;
+  while (index > 0 && !items[index - 1]!.movable) index--;
+  return index;
+}
+
 // Preview the exact move requested from macOS; the native result confirms it.
 export function moveMenuBarItem(items: Item[], identity: MenuBarIdentity, section: string, before = 0, atEnd = false): Item[] {
   const original = currentMenuBarItem(items, identity);
-  if (!original) return items;
+  if (!original || !original.movable) return items;
   const moving = { ...original, section };
   const remaining = items.filter(item => item.id !== original.id);
-  const target = before ? remaining.findIndex(item => item.id === before)
-    : !atEnd && section === "visible" && original.section !== section ? remaining.findIndex(item => item.section === section) : -1;
-  const last = remaining.reduce((index, item, current) => item.section === section ? current : index, -1);
-  remaining.splice(target >= 0 ? target : last + 1, 0, moving);
+  const sectionIndices: number[] = [];
+  remaining.forEach((item, index) => { if (item.section === section) sectionIndices.push(index); });
+  const fixedOffset = trailingFixedIndex(sectionIndices.map(index => remaining[index]!));
+  const fixedStart = fixedOffset < sectionIndices.length
+    ? sectionIndices[fixedOffset]!
+    : (sectionIndices.length ? sectionIndices[sectionIndices.length - 1]! + 1 : remaining.length);
+  let target = before ? remaining.findIndex(item => item.id === before)
+    : !atEnd && section === "visible" && original.section !== section ? (sectionIndices[0] ?? -1) : -1;
+  if (target > fixedStart) target = fixedStart;
+  remaining.splice(target >= 0 ? target : fixedStart, 0, moving);
   return remaining;
 }

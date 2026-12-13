@@ -10,9 +10,11 @@
   <body>
     <div id="launcher" class="launcher">
       <div class="launcher-search">
-        <svg class="launcher-glass" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-        <input id="launcher-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="launcher-results" aria-autocomplete="list" />
-        <button id="launcher-mode" class="launcher-button" type="button" aria-keyshortcuts="Meta+4" hidden></button>
+        <div class="launcher-input-well">
+          <svg class="launcher-glass" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></svg>
+          <input id="launcher-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-controls="launcher-results" aria-autocomplete="list" />
+        </div>
+        <button id="launcher-mode" class="launcher-mode-toggle" type="button" aria-keyshortcuts="Meta+4" aria-pressed="false" hidden></button>
       </div>
       <div id="launcher-results-scroll" class="launcher-results-scroll" hidden>
         <div id="launcher-highlight" class="launcher-highlight" aria-hidden="true"></div>

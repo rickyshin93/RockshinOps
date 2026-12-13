@@ -315,6 +315,14 @@ export interface Item {
   movable: boolean;
 }
 
+export interface LauncherAppearance {
+  theme: string;
+  width: string;
+  fontSize: string;
+  radius: string;
+  separation: string;
+}
+
 export interface LauncherResult {
   id: string;
   kind: string;
@@ -349,6 +357,7 @@ export interface LauncherSettings {
   files: boolean;
   weChat: boolean;
   shortcut: string;
+  appearance: LauncherAppearance;
   spotlightConflict: boolean;
   fileCount: number;
   indexing: boolean;
@@ -448,7 +457,6 @@ export interface PowerAssertions {
 export interface Preferences {
   alerts: AlertPreferences;
   displayKeys: boolean;
-  hideDockOnClose: boolean;
   updateUseSystemProxy: boolean;
   language: string;
   menuBarItems: string[];
@@ -802,6 +810,7 @@ export const System = {
   setClipboardPinned: bind<[string, boolean], void>("System.SetClipboardPinned", (id: string, pinned: boolean) => [id, pinned]),
   setDisplayLevel: bind<[string, string, number], DisplayControls>("System.SetDisplayLevel", (id: string, control: string, percent: number) => [id, control, percent]),
   setLauncher: bind<[boolean, boolean, string], LauncherSettings>("System.SetLauncher", (enabled: boolean, files: boolean, shortcut: string) => [enabled, files, shortcut]),
+  setLauncherAppearance: bind<[LauncherAppearance], LauncherSettings>("System.SetLauncherAppearance", (appearance: LauncherAppearance) => [appearance]),
   setLauncherWeChat: bind<[boolean], LauncherSettings>("System.SetLauncherWeChat", (enabled: boolean) => [enabled]),
   setOpenAtLogin: bind<[boolean], StartupSettings>("System.SetOpenAtLogin", (enabled: boolean) => [enabled]),
   /** SpaceListing returns a scanned folder; an empty path means the volume root. */
@@ -826,6 +835,7 @@ export const events = {
   launcherShown: event<boolean>("launcherShown"),
   launcherHidden: event<boolean>("launcherHidden"),
   launcherAppsChanged: event<boolean>("launcherAppsChanged"),
+  launcherAppearanceChanged: event<LauncherAppearance>("launcherAppearanceChanged"),
   metricsChanged: event<Snapshot>("metricsChanged"),
   alertErrorChanged: event<string>("alertErrorChanged"),
   settingsOpened: event<boolean>("settingsOpened"),

@@ -207,34 +207,14 @@ func TestMenuBarReadingsPairSymbolsWithBareValues(t *testing.T) {
 	}
 }
 
-func TestHideDockPreferenceDefaultAndPersistence(t *testing.T) {
+func TestLegacyHideDockFieldIsIgnoredOnRead(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "preferences.json")
-	defaults := Preferences{Language: "system", MenuBarItems: []string{"disk"}}
-	for _, enabled := range []bool{false, true} {
-		defaults.HideDockOnClose = enabled
-		got, err := readPreferences(path, defaults)
-		if err != nil || got.HideDockOnClose != enabled {
-			t.Fatalf("first-run Dock preference: %+v %v", got, err)
-		}
-	}
-	if err := os.WriteFile(path, []byte(`{"menuBarItems":["disk"]}`), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"language":"zh","menuBarItems":["disk"],"hideDockOnClose":false}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	defaults.HideDockOnClose = false
-	got, err := readPreferences(path, defaults)
-	if err != nil || got.HideDockOnClose {
-		t.Fatalf("legacy Dock preference: %+v %v", got, err)
-	}
-	for _, enabled := range []bool{true, false} {
-		got.HideDockOnClose = enabled
-		if err := writePreferences(path, got); err != nil {
-			t.Fatal(err)
-		}
-		defaults.HideDockOnClose = !enabled
-		restored, err := readPreferences(path, defaults)
-		if err != nil || restored.HideDockOnClose != enabled {
-			t.Fatalf("restored Dock preference: %+v %v", restored, err)
-		}
+	got, err := readPreferences(path, Preferences{Language: "system", MenuBarItems: []string{"disk"}})
+	if err != nil || got.Language != "zh" || len(got.MenuBarItems) != 1 || got.MenuBarItems[0] != "disk" {
+		t.Fatalf("legacy preferences with hideDockOnClose must still load: %+v %v", got, err)
 	}
 }
 

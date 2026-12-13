@@ -32,4 +32,4 @@ export async function ensureLanguage(language: string): Promise<boolean> {
   return request === languageRequest;
 }
 
-export function t(key: string, values?: Record<string, unknown>): string { return i18n.t(key, values); }
+export function t(key: string, values?: Record<string, unknown>): string { return i18n.t(key, values ?? {}); }

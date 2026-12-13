@@ -17,8 +17,8 @@ describe("language selection", () => {
   test("changing an individual preference makes settings saveable", () => {
     const sidebarTools = { calculator: true, clipboard: true };
     const alerts = { cpu: false, disk: false, power: false };
-    const preferences = { alerts, language: "system", menuBarItems: ["disk"], displayKeys: false, hideDockOnClose: false, updateUseSystemProxy: false, sidebarTools };
-    const state: SettingsState = { startup: { enabled: true, available: true, error: "" }, startupBusy: false, startupError: "", launcher: null, launcherBusy: false, launcherError: "", preferences, alertDraft: { ...alerts }, alertError: "", languageDraft: "system", menuBarDraft: ["disk"], displayKeysDraft: false, hideDockDraft: false, trayPreview: null, updateProxyDraft: false, sidebarToolsDraft: { ...sidebarTools }, preferencesBusy: false, preferencesError: "" };
+    const preferences = { alerts, language: "system", menuBarItems: ["disk"], displayKeys: false, updateUseSystemProxy: false, sidebarTools };
+    const state: SettingsState = { startup: { enabled: true, available: true, error: "" }, startupBusy: false, startupError: "", launcher: null, launcherBusy: false, launcherError: "", preferences, alertDraft: { ...alerts }, alertError: "", languageDraft: "system", menuBarDraft: ["disk"], displayKeysDraft: false, trayPreview: null, updateProxyDraft: false, sidebarToolsDraft: { ...sidebarTools }, preferencesBusy: false, preferencesError: "" };
     expect(preferencesDirty(state)).toBe(false);
     for (const kind of ["cpu", "disk", "power"] as const) {
       state.alertDraft[kind] = true;
@@ -33,9 +33,6 @@ describe("language selection", () => {
     expect(preferencesDirty(state)).toBe(true);
     state.preferences = { ...preferences, language: "en" };
     expect(preferencesDirty(state)).toBe(false);
-    state.hideDockDraft = true;
-    expect(preferencesDirty(state)).toBe(true);
-    state.hideDockDraft = false;
     state.updateProxyDraft = true;
     expect(preferencesDirty(state)).toBe(true);
     state.updateProxyDraft = false;

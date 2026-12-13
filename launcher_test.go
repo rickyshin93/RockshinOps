@@ -125,20 +125,35 @@ func names(apps []scoredApp) []string {
 
 func TestLauncherPrefsPersist(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "RockshinOps", "launcher.json")
-	defaults := launcherPrefs{Enabled: false, Shortcut: "Cmd+Space"}
+	defaults := launcherPrefs{Enabled: false, Shortcut: "Cmd+Space", Appearance: defaultLauncherAppearance()}
 	got, err := readLauncherPrefs(path, defaults)
 	if err != nil || got != defaults {
 		t.Fatalf("first run: %+v %v", got, err)
 	}
-	want := launcherPrefs{Enabled: true, Files: true, Shortcut: "Alt+Shift+Space"}
+	want := launcherPrefs{
+		Enabled: true, Files: true, Shortcut: "Alt+Shift+Space",
+		Appearance: LauncherAppearance{Theme: "obsidian", Width: "wide", FontSize: "large", Radius: "round", Separation: "strong"},
+	}
 	if err := writeLauncherPrefs(path, want); err != nil {
 		t.Fatal(err)
 	}
 	if got, err = readLauncherPrefs(path, defaults); err != nil || got != want {
 		t.Fatalf("reload: %+v %v", got, err)
 	}
+	// Legacy launcher.json without appearance falls back to defaults.
+	if err := os.WriteFile(path, []byte(`{"enabled":true,"files":false,"shortcut":"Alt+Space"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = readLauncherPrefs(path, defaults); err != nil || got.Appearance != defaults.Appearance {
+		t.Fatalf("legacy upgrade: %+v %v", got, err)
+	}
 	if err := writeLauncherPrefs(path, launcherPrefs{Enabled: true}); err == nil {
 		t.Fatal("saved an empty shortcut")
+	}
+	bad := want
+	bad.Appearance.Theme = "neon"
+	if err := writeLauncherPrefs(path, bad); err == nil {
+		t.Fatal("saved an unknown launcher theme")
 	}
 }
 

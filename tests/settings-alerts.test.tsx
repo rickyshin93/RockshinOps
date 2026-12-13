@@ -9,21 +9,21 @@ afterEach(() => { void i18n.changeLanguage("en"); });
 
 test("failed settings writes roll back only the submitted changes, including individual switches", () => {
   const saved = {
-    language: "zh", menuBarItems: ["disk"], displayKeys: false, hideDockOnClose: false, updateUseSystemProxy: false,
+    language: "zh", menuBarItems: ["disk"], displayKeys: false, updateUseSystemProxy: false,
     sidebarTools: { calculator: true, clipboard: true }, alerts: { cpu: false, disk: false, power: false },
   };
   const pending = {
-    ...saved, menuBarItems: ["disk", "cpu"], hideDockOnClose: true,
+    ...saved, menuBarItems: ["disk", "cpu"],
     sidebarTools: { ...saved.sidebarTools, calculator: false }, alerts: { ...saved.alerts, cpu: true },
   };
   const state = {
-    preferences: saved, languageDraft: "en", menuBarDraft: [...pending.menuBarItems, "memory"], hideDockDraft: true,
+    preferences: saved, languageDraft: "en", menuBarDraft: [...pending.menuBarItems, "memory"],
     updateProxyDraft: false, displayKeysDraft: false,
     sidebarToolsDraft: { ...pending.sidebarTools, clipboard: false }, alertDraft: { ...pending.alerts, disk: true },
   } as SettingsState;
   restoreFailedPreferences(state, saved, pending);
   expect(state).toMatchObject({
-    hideDockDraft: false, languageDraft: "en", menuBarDraft: ["disk", "memory"],
+    languageDraft: "en", menuBarDraft: ["disk", "memory"],
     sidebarToolsDraft: { calculator: true, clipboard: false }, alertDraft: { cpu: false, disk: true, power: false },
   });
   expect(preferencesDirty(state)).toBe(true);

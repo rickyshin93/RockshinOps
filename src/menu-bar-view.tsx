@@ -1,8 +1,8 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction, type ReactNode, type KeyboardEvent, type ButtonHTMLAttributes, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction, type ReactNode, type KeyboardEvent, type ButtonHTMLAttributes, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { System, events, type ImageUpdate, type MenuBarConfiguration, type Settings as MenuBarSettings, type State as MenuBarState, type Item as MenuBarItem, type Appearance } from "./mygo";
 import { icon } from "./icons";
-import { currentMenuBarItem, type MenuBarIdentity, mergeMenuBarImages, moveMenuBarItem, reconcileMenuBarState } from "./menu-bar-layout";
+import { currentMenuBarItem, type MenuBarIdentity, mergeMenuBarImages, moveMenuBarItem, reconcileMenuBarState, trailingFixedIndex } from "./menu-bar-layout";
 import { MenuBarIcon } from "./menu-bar-icon";
 import { acceleratorFromEvent } from "./shortcut";
 
@@ -79,7 +79,6 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
   const layout = useRef<HTMLDivElement>(null);
   const positions = useRef<Map<number, { x: number; y: number }> | null>(null);
   const [theme, setTheme] = useState<"light" | "dark">("light");
-  const [message, setMessage] = useState("");
   const [requestedScreenRecording, setRequestedScreenRecording] = useState(false);
   useEffect(() => {
     if (tab !== "layout") return;
@@ -178,7 +177,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
   }, []);
   async function run(action: () => Promise<MenuBarState>) {
     if (!beginOperation()) return;
-    setBusy(true); setError(""); setMessage("");
+    setBusy(true); setError("");
     try { updateState(await action()); }
     catch (reason) { setError(errorMessage(reason)); }
     finally { operation.current = false; setBusy(false); }
@@ -198,7 +197,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     if (color && savingColor.current) { queuedColor.current = patch; return true; }
     if (!settings || !beginOperation()) return false;
     savingColor.current = color;
-    setBusy(true); setError(""); setMessage("");
+    setBusy(true); setError("");
     try {
       let current = settings;
       queuedColor.current = patch;
@@ -211,7 +210,6 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
       }
       savingColor.current = false;
       if (!current.enabled) setSelected(null);
-      setMessage(t("已保存"));
       try { updateState(await System.menuBarAction("state")); }
       catch (reason) { setError(`${t("设置已保存，刷新菜单栏失败。")}${errorMessage(reason)}`); }
       return true;
@@ -228,7 +226,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     return <Row label={t(label)} description={description && t(description)}><Toggle label={t(label)} on={Boolean(settings?.[key])} disabled={blocked} change={() => void save({ [key]: !settings?.[key] })} /></Row>;
   }
   async function move(item: MenuBarItem, section: string, before = 0, atEnd = false) {
-    if (operation.current || !state || item.id === before || !currentMenuBarItem(state.items, item)) { cancelDrag(); return; }
+    if (operation.current || !state || !item.movable || item.id === before || !currentMenuBarItem(state.items, item)) { cancelDrag(); return; }
     const neighbor = before ? state.items.find(i => i.id === before && i.section === section) : undefined;
     if (before && !neighbor) { cancelDrag(); return; }
     capturePositions();
@@ -257,7 +255,9 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     if (!editable || !item.movable || operation.current || e.button !== 0 || !e.isPrimary) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const same = state!.items.filter(i => i.section === item.section);
-    pointer.current = { id: e.pointerId, item, x: e.clientX, y: e.clientY, dx: e.clientX - rect.x, dy: e.clientY - rect.y, ghost: null, section: item.section, before: same[same.findIndex(i => i.id === item.id) + 1]?.id || 0, valid: false };
+    const movableLimit = trailingFixedIndex(same);
+    const nextIndex = same.findIndex(i => i.id === item.id) + 1;
+    pointer.current = { id: e.pointerId, item, x: e.clientX, y: e.clientY, dx: e.clientX - rect.x, dy: e.clientY - rect.y, ghost: null, section: item.section, before: nextIndex < movableLimit ? same[nextIndex]!.id : 0, valid: false };
     layout.current?.setPointerCapture(e.pointerId);
   }
   function trackPointer(e: ReactPointerEvent<HTMLDivElement>) {
@@ -290,9 +290,12 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
       const origin = strip.getBoundingClientRect();
       // Hit-test resting slots, not their animated transforms, to avoid oscillation.
       const slots = Array.from(strip.querySelectorAll<HTMLElement>("[data-menu-id]"));
-      const own = slots.find(button => Number(button.dataset.menuId) === p.item.id);
+      let movableEnd = slots.length;
+      while (movableEnd > 0 && slots[movableEnd - 1]!.dataset.fixed) movableEnd--;
+      const movableSlots = slots.slice(0, movableEnd);
+      const own = movableSlots.find(button => Number(button.dataset.menuId) === p.item.id);
       if (own && x >= origin.x + own.offsetLeft && x <= origin.x + own.offsetLeft + own.offsetWidth && y >= origin.y + own.offsetTop && y <= origin.y + own.offsetTop + own.offsetHeight) return;
-      const target = slots.find(button => Number(button.dataset.menuId) !== p.item.id && (y < origin.y + button.offsetTop || (y <= origin.y + button.offsetTop + button.offsetHeight && x < origin.x + button.offsetLeft + button.offsetWidth / 2)));
+      const target = movableSlots.find(button => Number(button.dataset.menuId) !== p.item.id && (y < origin.y + button.offsetTop || (y <= origin.y + button.offsetTop + button.offsetHeight && x < origin.x + button.offsetLeft + button.offsetWidth / 2)));
       const before = Number(target?.dataset.menuId) || 0;
       if (section === p.section && before === p.before) return;
       p.section = section; p.before = before;
@@ -352,21 +355,24 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     <div id="menu-tab-panel" role="tabpanel" aria-labelledby={`menu-tab-${tab}`}>
       {tab === "layout" && <div className="menu-layout" ref={layout} onPointerMove={trackPointer} onPointerUp={endPointer} onPointerCancel={cancelDrag} onLostPointerCapture={() => { if (pointer.current) cancelDrag(); }} onPointerDown={e => { if (!(e.target as Element).closest("button, input, label")) setSelected(null); }}>
         <div className="menu-layout-actions"><label className="menu-search"><span dangerouslySetInnerHTML={{ __html: icon("search") }} /><input aria-label={t("搜索菜单栏图标")} placeholder={t("搜索菜单栏图标")} value={query} onChange={e => setQuery(e.target.value)} /></label>
-          <ActionButton blocked={blocked} className="secondary-button" disabled={!settings?.enabled} onClick={() => void run(() => System.menuBarAction("all"))}>{t("显示全部分区")}</ActionButton>
-          <ActionButton blocked={blocked} className="secondary-button" disabled={!settings?.enabled} onClick={() => void run(() => System.menuBarAction(state?.expanded ? "collapse" : "expand"))}>{state?.expanded ? t("收起") : t("展开")}</ActionButton>
+          <ActionButton blocked={blocked} className="secondary-button" disabled={!settings?.enabled} onClick={() => void run(() => System.menuBarAction(state?.expanded ? "collapse" : (settings?.alwaysHidden ? "all" : "expand")))}>{state?.expanded ? t("收起") : (settings?.alwaysHidden ? t("显示全部分区") : t("展开"))}</ActionButton>
           <ActionButton blocked={blocked} className="secondary-button" disabled={!settings?.enabled || !state?.screenRecording} onClick={() => void run(() => System.menuBarAction("panel"))}>{t("打开展开栏")}</ActionButton>
           <ActionButton blocked={blocked} className="secondary-button" aria-label={t("搜索菜单栏图标")} title={t("搜索菜单栏图标")} disabled={!settings?.enabled || !state?.screenRecording} onClick={() => void run(() => System.menuBarAction("search"))}><span dangerouslySetInnerHTML={{ __html: icon("search") }} /></ActionButton>
         </div>
         {!state?.accessibility && <div className="menu-help"><p>{t("需要辅助功能权限以操作菜单栏图标。")}</p><ActionButton blocked={blocked} className="secondary-button" onClick={() => void run(() => System.menuBarPermission("accessibility"))}>{t("打开辅助功能设置")}</ActionButton><p>{t("如果系统开关已开启但仍无法拖动，请退出 RockshinOps，在辅助功能列表中移除旧条目，重新添加当前安装的 RockshinOps 并开启权限，再打开应用。本地临时签名版本更新后可能需要重新授权。")}</p></div>}
         {!state?.screenRecording && <p className="menu-help">{t("授权屏幕录制后可显示真实图标；当前显示应用名称。")}</p>}
         {itemGroups.filter(({ id }) => id !== "alwaysHidden" || settings?.alwaysHidden).map(({ id, title, items }) => {
-          return <section className="menu-section" key={id} aria-labelledby={`section-${id}`}><div className="menu-section-heading"><h2 id={`section-${id}`}>{t(title)}<span>{items.length}</span></h2>{selected && <ActionButton blocked={blocked} className="secondary-button" disabled={!editable || !selected.movable || selected.section === id} onClick={() => move(selected, id)}>{t("移到此分区")}</ActionButton>}</div>
+          const fixedStart = trailingFixedIndex(items);
+          return <section className="menu-section" key={id} aria-labelledby={`section-${id}`}><div className="menu-section-heading"><h2 id={`section-${id}`}>{t(title)}<span>{items.length}</span></h2>{selected && selected.movable && <ActionButton blocked={blocked} className="secondary-button" disabled={!editable || selected.section === id} onClick={() => move(selected, id)}>{t("移到此分区")}</ActionButton>}</div>
             <div className="menu-strip" data-section={id}>
-              {items.length ? items.map(item => <button key={item.id} type="button" data-menu-id={item.id} data-section={id} data-movable={editable && item.movable || undefined} className={`menu-item${selected?.id === item.id ? " selected" : ""}${drag?.id === item.id ? " dragging" : ""}${moving === item.id ? " moving" : ""}`} aria-pressed={selected?.id === item.id} aria-label={item.name} title={item.owner === item.name ? item.name : `${item.owner} · ${item.name}`} onKeyDown={e => { delete e.currentTarget.dataset.pointerSelected; }} onBlur={e => { delete e.currentTarget.dataset.pointerSelected; }} onPointerDown={e => { if (e.button === 0) { e.currentTarget.dataset.pointerSelected = "true"; e.currentTarget.focus({ preventScroll: true }); setSelected(selected?.id === item.id ? null : item); startPointer(e, item); } }} onClick={e => { if (e.detail === 0) setSelected(selected?.id === item.id ? null : item); }}>{!state?.screenRecording ? <span>{item.name}</span> : <MenuBarIcon image={item.image} name={item.name} />}</button>) : <span className="menu-empty">{query ? t("没有匹配图标") : t("此分区没有图标")}</span>}
+              {items.length ? items.map((item, index) => {
+                const label = item.owner === item.name ? item.name : `${item.owner} · ${item.name}`;
+                return <Fragment key={item.id}>{fixedStart > 0 && index === fixedStart && <span className="menu-fixed-divider" aria-hidden="true" />}<button type="button" data-menu-id={item.id} data-section={id} data-movable={editable && item.movable || undefined} data-fixed={!item.movable || undefined} className={`menu-item${!item.movable ? " fixed" : ""}${selected?.id === item.id ? " selected" : ""}${drag?.id === item.id ? " dragging" : ""}${moving === item.id ? " moving" : ""}`} aria-pressed={selected?.id === item.id} aria-label={item.name} title={item.movable ? label : `${label} · ${t("系统固定位置")}`} onKeyDown={e => { delete e.currentTarget.dataset.pointerSelected; }} onBlur={e => { delete e.currentTarget.dataset.pointerSelected; }} onPointerDown={e => { if (e.button === 0) { e.currentTarget.dataset.pointerSelected = "true"; e.currentTarget.focus({ preventScroll: true }); setSelected(selected?.id === item.id ? null : item); startPointer(e, item); } }} onClick={e => { if (e.detail === 0) setSelected(selected?.id === item.id ? null : item); }}>{!state?.screenRecording ? <span>{item.name}</span> : <MenuBarIcon image={item.image} name={item.name} />}</button></Fragment>;
+              }) : <span className="menu-empty">{query ? t("没有匹配图标") : t("此分区没有图标")}</span>}
             </div>
           </section>;
         })}
-        {settings?.enabled && <div className="menu-selection">{selected ? <><span className="menu-selection-name">{selected.name}{selected.owner !== selected.name && <span>{selected.owner}</span>}</span><ActionButton blocked={blocked} className="secondary-button" disabled={!editable} onClick={() => void run(() => System.activateMenuBarItem(selected.id, selected.pid))}>{t("打开图标菜单")}</ActionButton>{(["previous", "next"] as const).map(direction => { const same = state!.items.filter(i => i.section === selected.section); const index = same.findIndex(i => i.id === selected.id); const target = direction === "previous" ? same[index - 1] : same[index + 2]; return <ActionButton blocked={blocked} key={direction} className="secondary-button" disabled={!editable || !selected.movable || (direction === "previous" ? index <= 0 : index >= same.length - 1)} onClick={() => move(selected, selected.section, target?.id || 0)}>{direction === "previous" ? t("向左移动") : t("向右移动")}</ActionButton>; })}<button className="menu-clear" onClick={() => setSelected(null)}>{t("取消选择")}</button></> : <span className="menu-selection-hint">{t("点击图标选择，拖动调整位置")}</span>}</div>}
+        {settings?.enabled && <div className="menu-selection">{selected ? <><span className="menu-selection-name">{selected.name}{selected.owner !== selected.name && <span>{selected.owner}</span>}</span>{!selected.movable && <span className="menu-fixed-note">{t("系统固定位置")}</span>}<ActionButton blocked={blocked} className="secondary-button" disabled={!editable} onClick={() => void run(() => System.activateMenuBarItem(selected.id, selected.pid))}>{t("打开图标菜单")}</ActionButton>{selected.movable && (["previous", "next"] as const).map(direction => { const same = state!.items.filter(i => i.section === selected.section); const movableLimit = trailingFixedIndex(same); const index = same.findIndex(i => i.id === selected.id); const target = direction === "previous" ? same[index - 1] : (index + 2 < movableLimit ? same[index + 2] : undefined); return <ActionButton blocked={blocked} key={direction} className="secondary-button" disabled={!editable || (direction === "previous" ? index <= 0 : index >= movableLimit - 1)} onClick={() => move(selected, selected.section, target?.id || 0, direction === "next" && !target)}>{direction === "previous" ? t("向左移动") : t("向右移动")}</ActionButton>; })}<button className="menu-clear" onClick={() => setSelected(null)}>{t("取消选择")}</button></> : <span className="menu-selection-hint">{t("点击图标选择，拖动调整位置")}</span>}</div>}
       </div>}
       {tab === "general" && <div className="settings-card">
         {toggle("usePanel", "使用独立展开栏", "在菜单栏下方显示隐藏图标，适合带刘海的显示器。")}
@@ -403,6 +409,5 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
       {(!state?.screenRecording || requestedScreenRecording) && <p className="settings-note">{t("首次在系统设置中开启屏幕录制后，请退出并重新打开 RockshinOps。")}</p>}
     </section>
     </fieldset>
-    <span className="menu-save-status" role="status" aria-live="polite">{blocked ? t("正在应用…") : message}</span>
   </div>;
 });

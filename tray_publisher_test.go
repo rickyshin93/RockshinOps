@@ -36,7 +36,7 @@ func TestSavePreferencesReleasesLockBeforeTrayPresentation(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := system.SavePreferences(Preferences{Language: "en", MenuBarItems: []string{"memory"}, HideDockOnClose: true})
+		_, err := system.SavePreferences(Preferences{Language: "en", MenuBarItems: []string{"memory"}, UpdateUseSystemProxy: true})
 		done <- err
 	}()
 	select {
@@ -47,7 +47,7 @@ func TestSavePreferencesReleasesLockBeforeTrayPresentation(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("tray presentation could not read preferences while the save was waiting")
 	}
-	if prefs := <-painted; prefs.Language != "en" || !prefs.HideDockOnClose || prefs.MenuBarItems[0] != "memory" {
+	if prefs := <-painted; prefs.Language != "en" || !prefs.UpdateUseSystemProxy || prefs.MenuBarItems[0] != "memory" {
 		t.Fatalf("tray saw the wrong saved preferences: %+v", prefs)
 	}
 }

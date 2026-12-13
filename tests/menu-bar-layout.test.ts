@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { currentMenuBarItem, mergeMenuBarImages, moveMenuBarItem, reconcileMenuBarState } from "../src/menu-bar-layout";
+import { currentMenuBarItem, mergeMenuBarImages, moveMenuBarItem, reconcileMenuBarState, trailingFixedIndex } from "../src/menu-bar-layout";
 import type { Item } from "../src/mygo";
 
-const item = (id: number, section: string): Item => ({ id, pid: 42, section, name: String(id), owner: "test", image: "", x: id * 20, width: 20, movable: true });
+const item = (id: number, section: string, movable = true): Item => ({ id, pid: 42, section, name: String(id), owner: "test", image: "", x: id * 20, width: 20, movable });
 test("capture events survive stale reads without undoing moves or crossing process identity", () => {
   const state = { supported: true, accessibility: true, screenRecording: true, capturing: true, expanded: false, panelVisible: false, iceRunning: false, error: "", items: [item(1, "hidden"), item(2, "visible")] };
   const images = new Map([[1, { id: 1, pid: 42, image: "captured" }]]);
@@ -70,4 +70,23 @@ test("selection and drags follow the current owner and section", () => {
   const restarted = [{ ...moved, pid: 89 }];
   expect(currentMenuBarItem(restarted, selected)).toBeUndefined();
   expect(moveMenuBarItem(restarted, selected, "hidden")).toBe(restarted);
+});
+
+test("fixed macOS system icons stay pinned at the right edge and cannot be moved", () => {
+  const bento = item(10, "visible", false);
+  const clock = item(11, "visible", false);
+  const original = [item(1, "visible"), item(2, "visible"), bento, clock, item(3, "hidden")];
+  expect(trailingFixedIndex(original.filter(i => i.section === "visible"))).toBe(2);
+  expect(trailingFixedIndex([bento, clock])).toBe(0);
+  expect(trailingFixedIndex([item(1, "visible"), item(2, "visible")])).toBe(2);
+
+  expect(moveMenuBarItem(original, bento, "hidden")).toBe(original);
+  expect(moveMenuBarItem(original, clock, "visible", 1)).toBe(original);
+
+  expect(moveMenuBarItem(original, item(1, "visible"), "visible", 0, true).filter(i => i.section === "visible").map(i => i.id)).toEqual([2, 1, 10, 11]);
+  expect(moveMenuBarItem(original, item(1, "visible"), "visible", clock.id).filter(i => i.section === "visible").map(i => i.id)).toEqual([2, 1, 10, 11]);
+  expect(moveMenuBarItem(original, item(3, "hidden"), "visible", 0, true).filter(i => i.section === "visible").map(i => i.id)).toEqual([1, 2, 3, 10, 11]);
+
+  const onlyFixed = [bento, clock, item(3, "hidden")];
+  expect(moveMenuBarItem(onlyFixed, item(3, "hidden"), "visible", 0, true).filter(i => i.section === "visible").map(i => i.id)).toEqual([3, 10, 11]);
 });

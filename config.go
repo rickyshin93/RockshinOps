@@ -17,6 +17,7 @@ type LauncherConfig struct {
 	DefaultEnabled     bool                       `json:"defaultEnabled"`
 	DefaultFiles       bool                       `json:"defaultFiles"`
 	DefaultShortcut    map[string]string          `json:"defaultShortcut"`
+	DefaultAppearance  LauncherAppearance         `json:"defaultAppearance"`
 	Files              map[string]fileindex.Rules `json:"files"`
 	FileRebuildMinutes int                        `json:"fileRebuildMinutes"`
 	UsageLimit         int                        `json:"usageLimit"`
@@ -36,7 +37,6 @@ type Config struct {
 	DefaultOpenAtLogin              bool                            `json:"defaultOpenAtLogin"`
 	ConnectionSampleIntervalSeconds int                             `json:"connectionSampleIntervalSeconds"`
 	MenuBarManager                  menubar.Settings                `json:"menuBarManager"`
-	DefaultHideDockOnClose          bool                            `json:"defaultHideDockOnClose"`
 	DefaultUpdateUseSystemProxy     bool                            `json:"defaultUpdateUseSystemProxy"`
 	DefaultLanguage                 string                          `json:"defaultLanguage"`
 	UpdateIntervalSeconds           int                             `json:"updateIntervalSeconds"`
@@ -64,7 +64,6 @@ func (c Config) defaultPreferences() Preferences {
 	return Preferences{
 		Alerts:               c.DefaultAlerts,
 		DisplayKeys:          c.DefaultDisplayKeys,
-		HideDockOnClose:      c.DefaultHideDockOnClose,
 		UpdateUseSystemProxy: c.DefaultUpdateUseSystemProxy,
 		Language:             c.DefaultLanguage,
 		MenuBarItems:         c.DefaultMenuBarItems,
@@ -137,6 +136,9 @@ func parseConfig(data []byte) (Config, error) {
 	}
 	if c.Launcher.FileRebuildMinutes <= 0 {
 		return c, fmt.Errorf("rockshinops.json: launcher.fileRebuildMinutes must be positive")
+	}
+	if err := c.Launcher.DefaultAppearance.validate(); err != nil {
+		return c, fmt.Errorf("rockshinops.json: launcher.defaultAppearance: %w", err)
 	}
 	if len(c.ScanTargets) == 0 {
 		return c, fmt.Errorf("rockshinops.json: scanTargets is required")

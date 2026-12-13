@@ -1,12 +1,13 @@
 import { locale, onLocaleChange } from "mygo-runtime";
-import { springValue } from "motion";
-import { ArrowLeftRight, Bluetooth, Coffee, LockKeyhole, Moon, Activity, createElement } from "lucide";
-import { System, events, type LauncherResult, type PasteTarget } from "./mygo";
+import { ArrowLeftRight, Bluetooth, Calculator, ClipboardList, Coffee, LockKeyhole, Moon, Activity, createElement } from "lucide";
+import { System, events, type LauncherAppearance, type LauncherResult, type PasteTarget } from "./mygo";
+import { isDarkLauncherTheme, normalizeLauncherAppearance } from "./launcher-appearance";
 import { processIntent } from "./launcher-intent";
 import { launcherCatalogs } from "./launcher-catalogs";
 import { resolveLanguage } from "./i18n-language";
 import { formatCalculation } from "./calculation-format";
 import { clipboardImageURL, clipboardWarningKey, clipboardIntent, pasteError } from "./clipboard-ui";
+import clipboardModeIconURL from "./assets/launcher-clipboard-icon.png";
 
 // The panel stays light: plain DOM and the extracted shared catalog subset, no React or i18next.
 const catalogs = launcherCatalogs;
@@ -19,14 +20,17 @@ const input = document.getElementById("launcher-input") as HTMLInputElement;
 const list = document.getElementById("launcher-results") as HTMLUListElement;
 const resultsScroll = document.getElementById("launcher-results-scroll") as HTMLDivElement;
 const highlight = document.getElementById("launcher-highlight") as HTMLDivElement;
-const highlightOffset = springValue<number>(0, { stiffness: 2100, damping: 92, restDelta: 0.35, restSpeed: 10 });
-highlightOffset.on("change", offset => {
-  highlight.style.transform = `translate3d(0, ${offset}%, 0)`;
-});
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const empty = document.getElementById("launcher-empty") as HTMLParagraphElement;
 const card = document.getElementById("launcher") as HTMLDivElement;
 const modeButton = document.getElementById("launcher-mode") as HTMLButtonElement;
+const modeIcon = document.createElement("img");
+modeIcon.src = clipboardModeIconURL;
+modeIcon.alt = "";
+modeIcon.draggable = false;
+modeIcon.decoding = "async";
+modeIcon.setAttribute("aria-hidden", "true");
+modeButton.append(modeIcon);
 const clipboardControls = document.getElementById("launcher-clipboard-controls") as HTMLDivElement;
 const clearButton = document.getElementById("launcher-clear") as HTMLButtonElement;
 
@@ -56,6 +60,17 @@ let resizeFrame = 0;
 let lastHeight = 0;
 let waitingForPointer = false;
 
+function applyAppearance(appearance?: Partial<LauncherAppearance> | null) {
+  const next = normalizeLauncherAppearance(appearance);
+  card.dataset.theme = next.theme;
+  card.dataset.fontSize = next.fontSize;
+  card.dataset.radius = next.radius;
+  card.dataset.separation = next.separation;
+  document.documentElement.style.colorScheme = isDarkLauncherTheme(next.theme) ? "dark" : "light";
+  lastHeight = 0;
+  render();
+}
+
 function applyLanguage(tag: string) {
   const next = resolveLanguage([tag]);
   if (language === next) return;
@@ -74,16 +89,9 @@ function iconURL(r: LauncherResult): string {
   return `appicon://localhost/type?ext=${/^[a-z0-9]{1,16}$/.test(ext) ? ext : ""}`;
 }
 
-const quickIcons = new Map([["conversion", ArrowLeftRight], ["bluetooth", Bluetooth], ["awake", Coffee], ["lock", LockKeyhole], ["theme", Moon], ["process", Activity]]);
+const quickIcons = new Map([["conversion", ArrowLeftRight], ["bluetooth", Bluetooth], ["awake", Coffee], ["lock", LockKeyhole], ["theme", Moon], ["process", Activity], ["calculation", Calculator], ["clipboard", ClipboardList]]);
 
 function resultIcon(r: LauncherResult) {
-  const symbol = quickIcons.get(r.kind);
-  if (symbol) {
-    const icon = createElement(symbol);
-    icon.setAttribute("class", "launcher-result-icon");
-    icon.setAttribute("aria-hidden", "true");
-    return icon;
-  }
   if (r.clipboardImage) {
     const image = document.createElement("img");
     image.className = "launcher-image";
@@ -91,14 +99,11 @@ function resultIcon(r: LauncherResult) {
     image.src = clipboardImageURL(r.id);
     return image;
   }
-  if (r.kind === "calculation" || r.kind === "clipboard") {
-    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const symbol = quickIcons.get(r.kind);
+  if (symbol) {
+    const icon = createElement(symbol);
     icon.setAttribute("class", "launcher-result-icon");
-    icon.setAttribute("viewBox", "0 0 24 24");
     icon.setAttribute("aria-hidden", "true");
-    icon.innerHTML = r.kind === "clipboard"
-      ? '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2m0 7h8m-8 5h8"/>'
-      : '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M8 7h8M9 12h1m4 0h1m-6 4h1m4 0h1"/>';
     return icon;
   }
   const img = document.createElement("img");
@@ -110,7 +115,10 @@ function resultIcon(r: LauncherResult) {
 
 function actionHint(label: string, modified: boolean | "shift" = false): HTMLElement {
   const action = document.createElement("span");
-  action.className = "launcher-action";
+  action.className = modified ? "launcher-action launcher-action-secondary" : "launcher-action";
+  const text = document.createElement("span");
+  text.className = "launcher-action-label";
+  text.textContent = t(label);
   const keys = document.createElement("span");
   keys.className = "launcher-keys";
   keys.setAttribute("aria-hidden", "true");
@@ -122,9 +130,9 @@ function actionHint(label: string, modified: boolean | "shift" = false): HTMLEle
   }
   const returnKey = document.createElement("kbd");
   returnKey.className = "launcher-keycap";
-  returnKey.innerHTML = '<svg viewBox="0 0 16 16"><path d="M13 4.5v3a2 2 0 0 1-2 2H3m3-3-3 3 3 3"/></svg>';
+  returnKey.innerHTML = '<svg viewBox="0 0 16 16"><path d="M12.5 4v3a2 2 0 0 1-2 2H3.5m2.5-2.5L3.5 9 6 11.5"/></svg>';
   keys.append(returnKey);
-  action.append(keys, t(label));
+  action.append(text, keys);
   return action;
 }
 
@@ -182,12 +190,16 @@ function updateActiveDescendant() {
 }
 
 function positionHighlight(slide = false) {
-  const offset = selected * 100;
-  if (slide && !reduceMotion.matches) {
-    highlightOffset.set(offset);
-  } else {
-    highlightOffset.jump(offset);
+  const target = `translate3d(0, ${selected * 100}%, 0)`;
+  if (!slide || reduceMotion.matches) {
+    highlight.classList.add("no-transition");
+    highlight.style.transform = target;
+    void highlight.offsetHeight;
+    highlight.classList.remove("no-transition");
+    return;
   }
+  highlight.classList.remove("no-transition");
+  highlight.style.transform = target;
 }
 
 function selectRow(index: number, pointer = false) {
@@ -252,7 +264,8 @@ function render() {
   input.placeholder = t(clipboardMode ? "搜索剪贴板历史" : "搜索应用、文件、动作或换算");
   input.setAttribute("aria-label", input.placeholder);
   modeButton.hidden = !isMac;
-  modeButton.textContent = t(clipboardMode ? "应用和文件" : "剪贴板");
+  modeButton.setAttribute("aria-pressed", String(clipboardMode));
+  modeButton.setAttribute("aria-label", t(clipboardMode ? "应用和文件" : "剪贴板"));
   modeButton.title = `${t(clipboardMode ? "搜索应用、文件、动作或换算" : "剪贴板历史")} (⌘4)`;
   clipboardControls.hidden = !clipboardMode || !clipboardStatus;
   permission.hidden = pasteTarget?.accessible !== false;
@@ -494,8 +507,11 @@ events.clipboardHistoryChanged.on(() => {
 events.launcherAppsChanged.on(() => {
   if (visible && !clipboardMode && !confirming && input.value.trim()) search(true);
 });
+events.launcherAppearanceChanged.on(appearance => { applyAppearance(appearance); });
 onLocaleChange(applyLanguage);
 reduceMotion.addEventListener("change", () => positionHighlight());
+applyAppearance();
+void System.launcherSettings().then(s => applyAppearance(s.appearance)).catch(() => {});
 applyLanguage(locale());
 // The first invocation creates this page; its shown event may precede loading.
 void show();

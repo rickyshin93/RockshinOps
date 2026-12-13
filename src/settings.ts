@@ -26,7 +26,6 @@ export interface SettingsState {
   trayPreview: MenuBarPreview | null;
   languageDraft: Language;
   updateProxyDraft: boolean;
-  hideDockDraft: boolean;
   displayKeysDraft: boolean;
   sidebarToolsDraft: Preferences["sidebarTools"];
   preferencesBusy: boolean;
@@ -38,7 +37,6 @@ export function preferencesDirty(state: SettingsState): boolean {
   return !!saved && (
     alertKinds.some(kind => state.alertDraft[kind] !== saved.alerts[kind]) ||
     state.displayKeysDraft !== saved.displayKeys ||
-    state.hideDockDraft !== saved.hideDockOnClose ||
     state.updateProxyDraft !== saved.updateUseSystemProxy ||
     state.languageDraft !== saved.language ||
     JSON.stringify(state.menuBarDraft) !== JSON.stringify(saved.menuBarItems) ||
@@ -51,7 +49,6 @@ export function preferencesDirty(state: SettingsState): boolean {
 export function restoreFailedPreferences(state: SettingsState, saved: Preferences, pending: Preferences) {
   if (state.languageDraft === pending.language) state.languageDraft = saved.language as Language;
   if (state.displayKeysDraft === pending.displayKeys) state.displayKeysDraft = saved.displayKeys;
-  if (state.hideDockDraft === pending.hideDockOnClose) state.hideDockDraft = saved.hideDockOnClose;
   if (state.updateProxyDraft === pending.updateUseSystemProxy) state.updateProxyDraft = saved.updateUseSystemProxy;
   for (const key of alertKinds) {
     if (state.alertDraft[key] === pending.alerts[key]) state.alertDraft[key] = saved.alerts[key];

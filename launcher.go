@@ -27,23 +27,112 @@ import (
 var LauncherShown = mygo.NewEvent[bool]("launcherShown")
 var LauncherHidden = mygo.NewEvent[bool]("launcherHidden")
 var LauncherAppsChanged = mygo.NewEvent[bool]("launcherAppsChanged")
+var LauncherAppearanceChanged = mygo.NewEvent[LauncherAppearance]("launcherAppearanceChanged")
 
 const (
-	launcherWidth     = 680
-	launcherMaxHeight = 600
+	launcherMarginX   = 36
+	launcherMaxHeight = 720
 	launcherResults   = 9
 	appBoost          = 100 // apps outrank files that match as well
 )
 
+type LauncherAppearance struct {
+	Theme      string `json:"theme"`
+	Width      string `json:"width"`
+	FontSize   string `json:"fontSize"`
+	Radius     string `json:"radius"`
+	Separation string `json:"separation"`
+}
+
+func defaultLauncherAppearance() LauncherAppearance {
+	return LauncherAppearance{Theme: "frost", Width: "medium", FontSize: "medium", Radius: "medium", Separation: "clear"}
+}
+
+func (a LauncherAppearance) withDefaults(fallback LauncherAppearance) LauncherAppearance {
+	base := defaultLauncherAppearance()
+	if fallback.Theme != "" {
+		base.Theme = fallback.Theme
+	}
+	if fallback.Width != "" {
+		base.Width = fallback.Width
+	}
+	if fallback.FontSize != "" {
+		base.FontSize = fallback.FontSize
+	}
+	if fallback.Radius != "" {
+		base.Radius = fallback.Radius
+	}
+	if fallback.Separation != "" {
+		base.Separation = fallback.Separation
+	}
+	if a.Theme == "" {
+		a.Theme = base.Theme
+	}
+	if a.Width == "" {
+		a.Width = base.Width
+	}
+	if a.FontSize == "" {
+		a.FontSize = base.FontSize
+	}
+	if a.Radius == "" {
+		a.Radius = base.Radius
+	}
+	if a.Separation == "" {
+		a.Separation = base.Separation
+	}
+	return a
+}
+
+func (a LauncherAppearance) validate() error {
+	switch a.Theme {
+	case "frost", "slate", "paper", "obsidian", "midnight":
+	default:
+		return fmt.Errorf("unknown launcher theme %q", a.Theme)
+	}
+	switch a.Width {
+	case "compact", "medium", "wide":
+	default:
+		return fmt.Errorf("unknown launcher width %q", a.Width)
+	}
+	switch a.FontSize {
+	case "small", "medium", "large":
+	default:
+		return fmt.Errorf("unknown launcher fontSize %q", a.FontSize)
+	}
+	switch a.Radius {
+	case "compact", "medium", "round":
+	default:
+		return fmt.Errorf("unknown launcher radius %q", a.Radius)
+	}
+	switch a.Separation {
+	case "soft", "clear", "strong":
+	default:
+		return fmt.Errorf("unknown launcher separation %q", a.Separation)
+	}
+	return nil
+}
+
+func (a LauncherAppearance) panelWidth() int {
+	card := 680
+	switch a.Width {
+	case "compact":
+		card = 600
+	case "wide":
+		card = 760
+	}
+	return card + launcherMarginX*2
+}
+
 type LauncherSettings struct {
-	Enabled           bool   `json:"enabled"`
-	Files             bool   `json:"files"`
-	WeChat            bool   `json:"weChat"`
-	Shortcut          string `json:"shortcut"`
-	SpotlightConflict bool   `json:"spotlightConflict"`
-	FileCount         int    `json:"fileCount"`
-	Indexing          bool   `json:"indexing"`
-	Error             string `json:"error"`
+	Enabled           bool               `json:"enabled"`
+	Files             bool               `json:"files"`
+	WeChat            bool               `json:"weChat"`
+	Shortcut          string             `json:"shortcut"`
+	Appearance        LauncherAppearance `json:"appearance"`
+	SpotlightConflict bool               `json:"spotlightConflict"`
+	FileCount         int                `json:"fileCount"`
+	Indexing          bool               `json:"indexing"`
+	Error             string             `json:"error"`
 }
 
 type LauncherResult struct {
@@ -76,9 +165,10 @@ type LauncherSearch struct {
 }
 
 type launcherPrefs struct {
-	Enabled  bool   `json:"enabled"`
-	Files    bool   `json:"files"`
-	Shortcut string `json:"shortcut"`
+	Enabled    bool               `json:"enabled"`
+	Files      bool               `json:"files"`
+	Shortcut   string             `json:"shortcut"`
+	Appearance LauncherAppearance `json:"appearance,omitempty"`
 }
 
 type launcher struct {
@@ -115,6 +205,7 @@ type launcher struct {
 }
 
 func readLauncherPrefs(path string, defaults launcherPrefs) (launcherPrefs, error) {
+	defaults.Appearance = defaults.Appearance.withDefaults(LauncherAppearance{})
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return defaults, nil
@@ -126,12 +217,20 @@ func readLauncherPrefs(path string, defaults launcherPrefs) (launcherPrefs, erro
 	if err := json.Unmarshal(data, &p); err != nil || p.Shortcut == "" {
 		return launcherPrefs{}, fmt.Errorf("invalid launcher settings: %s", path)
 	}
+	p.Appearance = p.Appearance.withDefaults(defaults.Appearance)
+	if err := p.Appearance.validate(); err != nil {
+		return launcherPrefs{}, fmt.Errorf("invalid launcher settings: %s: %w", path, err)
+	}
 	return p, nil
 }
 
 func writeLauncherPrefs(path string, p launcherPrefs) error {
 	if p.Shortcut == "" {
 		return errors.New("launcher shortcut is required")
+	}
+	p.Appearance = p.Appearance.withDefaults(LauncherAppearance{})
+	if err := p.Appearance.validate(); err != nil {
+		return err
 	}
 	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
@@ -183,6 +282,10 @@ func (l *launcher) set(p launcherPrefs) (launcherPrefs, error) {
 	if p.Shortcut == "" {
 		return l.prefs, errors.New("launcher shortcut is required")
 	}
+	p.Appearance = p.Appearance.withDefaults(l.prefs.Appearance)
+	if err := p.Appearance.validate(); err != nil {
+		return l.prefs, err
+	}
 	old := l.prefs
 	oldWeChat := l.weChat
 	if err := l.apply(p); err != nil {
@@ -199,10 +302,49 @@ func (l *launcher) set(p launcherPrefs) (launcherPrefs, error) {
 	return p, nil
 }
 
+func (l *launcher) setAppearance(a LauncherAppearance) (LauncherAppearance, error) {
+	l.mu.Lock()
+	next := l.prefs
+	next.Appearance = a.withDefaults(l.prefs.Appearance)
+	if err := next.Appearance.validate(); err != nil {
+		l.mu.Unlock()
+		return l.prefs.Appearance, err
+	}
+	if err := writeLauncherPrefs(l.path, next); err != nil {
+		l.mu.Unlock()
+		return l.prefs.Appearance, err
+	}
+	oldWidth := l.prefs.Appearance.panelWidth()
+	l.prefs = next
+	newWidth := next.Appearance.panelWidth()
+	panel := l.panel.Load()
+	l.mu.Unlock()
+	if panel != nil && newWidth != oldWidth {
+		mygo.RunOnMain(func() {
+			_, h := panel.Size()
+			panel.SetSize(newWidth, h)
+		})
+	}
+	if err := LauncherAppearanceChanged.Broadcast(next.Appearance); err != nil {
+		log.Printf("launcher appearance changed: %v", err)
+	}
+	return next.Appearance, nil
+}
+
+func (l *launcher) panelWidth() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.prefs.Appearance.withDefaults(LauncherAppearance{}).panelWidth()
+}
+
 func (l *launcher) settings() LauncherSettings {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	s := LauncherSettings{Enabled: l.prefs.Enabled, Files: l.prefs.Files, WeChat: l.weChat, Shortcut: l.prefs.Shortcut, SpotlightConflict: spotlightHoldsShortcut(l.prefs.Shortcut), Indexing: l.indexing.Load(), Error: l.lastError}
+	s := LauncherSettings{
+		Enabled: l.prefs.Enabled, Files: l.prefs.Files, WeChat: l.weChat, Shortcut: l.prefs.Shortcut,
+		Appearance: l.prefs.Appearance.withDefaults(LauncherAppearance{}),
+		SpotlightConflict: spotlightHoldsShortcut(l.prefs.Shortcut), Indexing: l.indexing.Load(), Error: l.lastError,
+	}
 	if ix := l.index.Load(); ix != nil {
 		s.FileCount = ix.Len()
 	}
@@ -239,7 +381,7 @@ func newLauncher(path string, defaults launcherPrefs, home string, rules fileind
 func (l *launcher) ensurePanel() {
 	l.panelOnce.Do(func() {
 		panel := mygo.NewWindow(mygo.WindowOptions{
-			URL: "/launcher.html", Width: launcherWidth, Height: 72,
+			URL: "/launcher.html", Width: l.panelWidth(), Height: 134,
 			Panel: true, Hidden: true, Frameless: true, Transparent: true, DisableResize: true,
 		})
 		setLauncherPanelLevel(panel)
@@ -279,7 +421,11 @@ func (l *launcher) show(clipboard bool) {
 	l.ensurePanel()
 	panel := l.panel.Load()
 	d := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())
-	w, _ := panel.Size()
+	w := l.panelWidth()
+	curW, h := panel.Size()
+	if curW != w {
+		panel.SetSize(w, h)
+	}
 	panel.SetPosition(d.WorkArea.X+(d.WorkArea.Width-w)/2, d.WorkArea.Y+d.WorkArea.Height/5)
 	panel.Show()
 	panel.Focus()
@@ -482,6 +628,13 @@ func (s *System) SetLauncher(enabled, files bool, shortcut string) (LauncherSett
 	return s.launcher.settings(), nil
 }
 
+func (s *System) SetLauncherAppearance(appearance LauncherAppearance) (LauncherSettings, error) {
+	if _, err := s.launcher.setAppearance(appearance); err != nil {
+		return s.launcher.settings(), err
+	}
+	return s.launcher.settings(), nil
+}
+
 func (s *System) LauncherQuery(query string) (search LauncherSearch) {
 	scope := s.launcher.fileScope.Load()
 	actions, exclusive, message := s.quickActions(query)
@@ -593,7 +746,7 @@ func (s *System) LauncherOpen(id, action string) error {
 // LauncherResize fits the panel to the page's card, growing downwards.
 func (s *System) LauncherResize(height int) {
 	if p := s.launcher.panel.Load(); p != nil {
-		p.SetSize(launcherWidth, min(max(height, 60), launcherMaxHeight))
+		p.SetSize(s.launcher.panelWidth(), min(max(height, 60), launcherMaxHeight))
 	}
 }
 

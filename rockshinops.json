@@ -1,6 +1,5 @@
 {
   "defaultOpenAtLogin": true,
-  "defaultHideDockOnClose": false,
   "defaultLanguage": "system",
   "defaultUpdateUseSystemProxy": false,
   "updateIntervalSeconds": 86400,
@@ -63,6 +62,13 @@
       "darwin": "Cmd+Space",
       "windows": "Alt+Space",
       "linux": "Alt+Space"
+    },
+    "defaultAppearance": {
+      "theme": "frost",
+      "width": "medium",
+      "fontSize": "medium",
+      "radius": "medium",
+      "separation": "clear"
     },
     "fileRebuildMinutes": 60,
     "usageLimit": 128,

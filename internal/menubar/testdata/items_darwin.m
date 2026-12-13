@@ -8,9 +8,15 @@ static CFArrayRef fixtureWindowList(CGWindowListOption option, CGWindowID wid) {
     return (__bridge_retained CFArrayRef)fixtureWindows;
 }
 static BOOL listAvailable=YES;
+static pid_t controlCenterPID=0;
 static int32_t fixtureConnection(void) { return 1; }
 static CGError fixtureMenuList(int32_t connection,int32_t target,int32_t capacity,CGWindowID *out,int32_t *count) {
     if(!listAvailable)return kCGErrorFailure;
+    if(controlCenterPID) {
+        CGWindowID fixed[]={1,5,10,11};
+        for(size_t i=0;i<sizeof(fixed)/sizeof(fixed[0]);i++)out[(*count)++]=fixed[i];
+        return kCGErrorSuccess;
+    }
     for(CGWindowID i=1;i<=5;i++)out[(*count)++]=i;
     return kCGErrorSuccess;
 }
@@ -32,15 +38,27 @@ static void *fixtureSymbol(void *handle,const char *name) {
 @end
 #define pressedMouseButtons fixtureButtons
 static BOOL iceRunning=NO;
+@interface FixtureControlCenterApp : NSObject
+@end
+@implementation FixtureControlCenterApp
+- (NSString *)bundleIdentifier { return @"com.apple.controlcenter"; }
+- (NSString *)localizedName { return @"控制中心"; }
+@end
 @interface NSRunningApplication (MenuBarFixture)
 + (NSArray<NSRunningApplication *> *)fixtureRunningAppsWithBundleID:(NSString *)bundleID;
++ (nullable instancetype)fixtureAppWithProcessIdentifier:(pid_t)pid;
 @end
 @implementation NSRunningApplication (MenuBarFixture)
 + (NSArray<NSRunningApplication *> *)fixtureRunningAppsWithBundleID:(NSString *)bundleID {
     return iceRunning ? @[(id)@YES] : @[];
 }
++ (nullable instancetype)fixtureAppWithProcessIdentifier:(pid_t)pid {
+    if(controlCenterPID && pid==controlCenterPID)return (id)[FixtureControlCenterApp new];
+    return [self runningApplicationWithProcessIdentifier:pid];
+}
 @end
 #define runningApplicationsWithBundleIdentifier fixtureRunningAppsWithBundleID
+#define runningApplicationWithProcessIdentifier fixtureAppWithProcessIdentifier
 #import "../native_darwin.m"
 void rockshin_menubar_action(char *action) {}
 void rockshin_menubar_image(unsigned int wid, int pid, const char *image) {}
@@ -133,6 +151,75 @@ int main(int argc, const char **argv) { @autoreleasepool {
     if([subject prepareLayoutChange:disable] || subject.temporaryItem || subject.revealTimer || subject.activating){
         puts("FAIL: detached items must no longer block disable after recovery");return 1;
     }
-    puts("PASS: replicas excluded; real hidden and permission-redacted items retained");
+    if(MBItemMovable(@"com.apple.controlcenter",@"Clock") || MBItemMovable(@"com.apple.controlcenter",@"BentoBox")
+        || MBItemMovable(@"com.apple.controlcenter",@"BentoBox-0") || MBItemMovable(@"com.apple.systemuiserver",@"Siri")
+        || !MBItemMovable(@"com.apple.controlcenter",@"WiFi") || !MBItemMovable(@"com.apple.Spotlight",@"Item-0")
+        || !MBItemMovable(@"com.example.clock",@"Clock")) {
+        puts("FAIL: system immovable menu bar classification is wrong");return 1;
+    }
+    controlCenterPID=getpid()+100;
+    NSMutableDictionary *bento=[window(10,@"BentoBox",500,YES) mutableCopy];
+    bento[(__bridge NSString *)kCGWindowOwnerPID]=@(controlCenterPID);
+    bento[(__bridge NSString *)kCGWindowOwnerName]=@"控制中心";
+    NSMutableDictionary *clock=[window(11,@"Clock",540,YES) mutableCopy];
+    clock[(__bridge NSString *)kCGWindowOwnerPID]=@(controlCenterPID);
+    clock[(__bridge NSString *)kCGWindowOwnerName]=@"控制中心";
+    fixtureWindows=[@[window(1,@"Item-0",100,YES),window(5,@"Flux",400,YES),bento,clock] copy];
+    manager=subject;
+    [subject localize:@{}];
+    NSArray *withFixed=[subject items];
+    if(withFixed.count!=4 || ![withFixed[0][@"movable"] boolValue] || ![withFixed[1][@"movable"] boolValue]
+        || [withFixed[2][@"movable"] boolValue] || [withFixed[3][@"movable"] boolValue]
+        || ![withFixed[2][@"name"] isEqual:@"控制中心"]) {
+        NSLog(@"FAIL: expected BentoBox and Clock fixed with localized Control Center title, got %@",withFixed);
+        return 1;
+    }
+    if(MBTrailingFixedIndex(withFixed)!=2) {
+        puts("FAIL: MBTrailingFixedIndex must point to the first trailing fixed system item");return 1;
+    }
+    if(MBVerifyMove(withFixed,@{@"id":@5,@"pid":pid,@"section":@"visible"},YES,@{})
+        || !MBVerifyMove(withFixed,@{@"id":@1,@"pid":pid,@"section":@"visible"},YES,@{})) {
+        puts("FAIL: append verification must check the rightmost movable slot before fixed system items");return 1;
+    }
+    NSDictionary *fixedMove=MBMove(@{@"id":@10,@"pid":@(controlCenterPID),@"section":@"hidden",@"before":@0,@"beforePID":@0,@"atEnd":@NO});
+    if(![fixedMove[@"error"] isEqual:@"此系统图标位置固定，无法移动。"]) {
+        NSLog(@"FAIL: moving Control Center must be rejected, got %@",fixedMove[@"error"]);return 1;
+    }
+    NSDictionary *afterFixed=MBMove(@{@"id":@1,@"pid":pid,@"section":@"visible",@"before":@11,@"beforePID":@(controlCenterPID),@"atEnd":@NO});
+    if(![afterFixed[@"error"] isEqual:@"无法将图标移动到固定系统图标之后。"]) {
+        NSLog(@"FAIL: inserting between fixed system items must be rejected, got %@",afterFixed[@"error"]);return 1;
+    }
+    subject.panel=[[MBPanel alloc] initWithContentRect:NSMakeRect(0,0,360,200) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    subject.searchMode=YES;
+    subject.panelItems=withFixed;
+    subject.selectedIndex=0;
+    [subject renderPanel];
+    if(subject.panelButtons.count!=4 || !subject.panelButtons[0].selectedRow || subject.panelButtons[1].selectedRow
+        || ![subject.panelButtons[0].sectionTag isEqual:@"可见"]) {
+        puts("FAIL: search panel must render rows with initial selection and section tag");return 1;
+    }
+    [subject control:subject.search textView:nil doCommandBySelector:@selector(moveDown:)];
+    if(subject.selectedIndex!=1 || !subject.panelButtons[1].selectedRow || subject.panelButtons[0].selectedRow) {
+        puts("FAIL: moveDown must advance search panel selection");return 1;
+    }
+    [subject control:subject.search textView:nil doCommandBySelector:@selector(moveUp:)];
+    if(subject.selectedIndex!=0 || !subject.panelButtons[0].selectedRow) {
+        puts("FAIL: moveUp must move search panel selection back");return 1;
+    }
+    [subject.panelButtons[1] mouseEntered:nil];
+    [subject.panelButtons[2] mouseEntered:nil];
+    if(subject.panelButtons[1].hovered || !subject.panelButtons[2].hovered) {
+        puts("FAIL: entering another row must clear the previous hover highlight");return 1;
+    }
+    [subject.panelButtons[2] mouseExited:nil];
+    if(subject.panelButtons[2].hovered || subject.hoveredButton!=nil) {
+        puts("FAIL: exiting the hovered row must clear hover state");return 1;
+    }
+    subject.search.stringValue=@"no-such-icon";
+    [subject controlTextDidChange:nil];
+    if(subject.panelButtons.count!=0) {
+        puts("FAIL: search filter must clear non-matching rows");return 1;
+    }
+    puts("PASS: replicas excluded; real hidden and permission-redacted items retained; fixed system items and search panel verified");
     return 0;
 } }
