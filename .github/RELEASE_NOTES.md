@@ -1,20 +1,16 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.4.3
+### Changes in v0.4.4
 
-- Customize the Launcher with five themes plus adjustable panel width, text size, corner radius and background separation, previewed live over a light window in Settings.
-- Refresh the Launcher search field, clipboard-mode icon and result shortcut hints.
-- On macOS, the Dock icon now follows the main window: it appears while the window is open and hides when the window closes or hides. The separate "Hide Dock icon when closing" setting is removed.
-- Improve the macOS menu bar overflow panel with real icons, titles and section labels, and keep fixed system icons such as Control Center, Clock and Siri in place.
-- Update MyGo to 0.11.1 and refresh frontend dependencies.
+- Reduce background CPU and memory usage across system sampling, connection parsing, Launcher indexing and live dashboard updates.
+- Speed up Launcher file search with a precomputed pinyin table and lower-overhead clipboard history and app-uninstall scans.
+- Trim startup work and package size by removing unused dependencies and assets.
 
 ### 中文
 
-- 启动器新增五种主题，并可分别调整面板宽度、文字大小、圆角和背景分离度，设置页提供浅色窗口上的实时预览。
-- 更新启动器搜索框、剪贴板模式图标和结果行快捷键提示的视觉呈现。
-- macOS 的程序坞图标现在跟随主窗口显隐：窗口打开时显示，关闭或隐藏时自动隐藏；原「关闭时隐藏程序坞图标」设置已移除。
-- 改进 macOS 菜单栏展开栏：搜索结果显示真实图标、名称和分区标签，控制中心、时钟、Siri 等固定系统图标不再可移动。
-- 升级 MyGo 至 0.11.1 并更新前端依赖。
+- 降低系统采样、连接解析、启动器索引和实时面板更新的后台 CPU 与内存占用。
+- 启动器文件搜索改用预生成拼音表，剪贴板历史与应用卸载扫描开销更低。
+- 移除未使用的依赖与资源，减少启动开销与包体积。
 
 ### Upgrade notice / 升级说明
 
@@ -30,7 +26,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.4.3-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.4.4-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

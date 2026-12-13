@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.4
+
+- Reduce background CPU and memory usage across system sampling, connection parsing, Launcher indexing and live dashboard updates.
+- Speed up Launcher file search with a precomputed pinyin table and lower-overhead clipboard history and app-uninstall scans.
+- Trim startup work and package size by removing unused dependencies and assets.
+
+### 中文
+
+- 降低系统采样、连接解析、启动器索引和实时面板更新的后台 CPU 与内存占用。
+- 启动器文件搜索改用预生成拼音表，剪贴板历史与应用卸载扫描开销更低。
+- 移除未使用的依赖与资源，减少启动开销与包体积。
+
 ## 0.4.3
 
 - Customize the Launcher with five themes plus adjustable panel width, text size, corner radius and background separation, previewed live over a light window in Settings.
