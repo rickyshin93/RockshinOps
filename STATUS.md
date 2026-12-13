@@ -13,7 +13,7 @@
 - Launcher: verify startup, shortcut and tray lifecycle beyond Apple Silicon, plus WeChat permissions, icons, reveal, copy, live updates and installed right-click Quit. Whole-app startup footprint remains unmeasured.
 - Space and Uninstall: complete installed scan, trash and empty lifecycle checks and real-app removal/residual coverage. Isolated trash review and permanent removal have passed.
 - Connections and developer ports: check native pause, hover, app icons, clipboard and favorites after restart, plus installed-package lifecycle on supported desktops.
-- 2026-12-13 — Menu bar fixes are local. Rapid reopen, cached overflow, recovery from missing lists, temporary return, drag order, settings and shortcuts passed [offscreen checks and Apple Silicon packaging](work/menu-fix-20261213/verification.md). Verify installed arrow latency, third-party menus, dragging, shortcuts, older macOS, multiple displays, fullscreen and wake. Settings still needs real login, memory, Dock and Overview icon checks.
+- 2026-12-13 — Menu bar fixes shipped in v0.4.1. Rapid reopen, cached overflow, recovery from missing lists, temporary return, drag order, settings and shortcuts passed [offscreen checks and Apple Silicon packaging](work/menu-fix-20261213/verification.md). Verify installed arrow latency, third-party menus, dragging, shortcuts, older macOS, multiple displays, fullscreen and wake. Settings still needs real login, memory, Dock and Overview icon checks.
 
 ## Next
 
@@ -25,6 +25,7 @@
 - Windows/Linux interactive desktop acceptance beyond CI native collector smoke tests.
 
 ## Done
+- 2026-12-13 — Published [v0.4.1](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.4.1) with menu bar responsiveness, icon return, layout and settings fixes. Four-platform CI, public checksums, signed updates and both macOS package identities passed. Installed interaction and upgrade remain open.
 - 2026-12-13 — Published [v0.4.0](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.4.0) with Launcher conversions, direct paste, silent alerts, automatic Keep Awake, external display controls and monitoring and cleanup fixes. [Four-platform CI](https://github.com/rickyshin93/RockshinOps/actions/runs/49059873616), 12 public checksums, four signed updates and latest feeds, both macOS package identities and the public v0.3.16 Apple Silicon signing requirement passed. Installed upgrades and interactive hardware checks remain open.
 - 2026-12-13 — Fixed 22 more cases in uninstall selection, scan cancellation, settings, calculation previews, disk readings and monitoring views (included in v0.4.0). [Reproductions and checks](work/bughunt-3-20261213/report.md)
 - 2026-12-13 — Fixed 35 more reproducible cases in Space, paused views, process identity, Launcher, device controls and native counters (included in v0.4.0). [Reproductions and checks](work/bughunt-followup-20261213/report.md)
