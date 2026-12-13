@@ -3,8 +3,35 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { alertRules, defaultAlerts } from "../rockshinops.json";
 import { i18n } from "../src/i18n";
 import { AlertSettings } from "../src/settings-view";
+import { preferencesDirty, restoreFailedPreferences, type SettingsState } from "../src/settings";
 
 afterEach(() => { void i18n.changeLanguage("en"); });
+
+test("failed settings writes roll back only the submitted changes, including individual switches", () => {
+  const saved = {
+    language: "zh", menuBarItems: ["disk"], displayKeys: false, hideDockOnClose: false, updateUseSystemProxy: false,
+    sidebarTools: { calculator: true, clipboard: true }, alerts: { cpu: false, disk: false, power: false },
+  };
+  const pending = {
+    ...saved, menuBarItems: ["disk", "cpu"], hideDockOnClose: true,
+    sidebarTools: { ...saved.sidebarTools, calculator: false }, alerts: { ...saved.alerts, cpu: true },
+  };
+  const state = {
+    preferences: saved, languageDraft: "en", menuBarDraft: [...pending.menuBarItems, "memory"], hideDockDraft: true,
+    updateProxyDraft: false, displayKeysDraft: false,
+    sidebarToolsDraft: { ...pending.sidebarTools, clipboard: false }, alertDraft: { ...pending.alerts, disk: true },
+  } as SettingsState;
+  restoreFailedPreferences(state, saved, pending);
+  expect(state).toMatchObject({
+    hideDockDraft: false, languageDraft: "en", menuBarDraft: ["disk", "memory"],
+    sidebarToolsDraft: { calculator: true, clipboard: false }, alertDraft: { cpu: false, disk: true, power: false },
+  });
+  expect(preferencesDirty(state)).toBe(true);
+  restoreFailedPreferences(state, saved, {
+    ...saved, language: "en", menuBarItems: [...state.menuBarDraft], sidebarTools: { ...state.sidebarToolsDraft }, alerts: { ...state.alertDraft },
+  });
+  expect(preferencesDirty(state)).toBe(false);
+});
 
 function render(hasPowerReading: boolean, power = false, alertError = "") {
   return renderToStaticMarkup(<AlertSettings alerts={{ ...defaultAlerts, power }} error={alertError} hasPowerReading={hasPowerReading} />);

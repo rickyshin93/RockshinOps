@@ -1,5 +1,5 @@
 import type { Connection, Process } from "./mygo";
-import { splitEndpoint } from "./connections";
+import { connectionOwner, splitEndpoint } from "./connections";
 
 export type PortScope = "all" | "loopback" | "wildcard";
 export interface ListeningPort {
@@ -34,9 +34,8 @@ export function listeningPorts(items: Connection[], processes: Process[]): Liste
     const key = `${port}:${connection.pid}`;
     let row = rows.get(key);
     if (!row) {
-      const sampled = byPID.get(connection.pid);
-      const identity = connection.processIdentity === sampled?.identity ? connection.processIdentity ?? "" : "";
-      const process = !connection.processIdentity || identity ? sampled : undefined;
+      const process = connectionOwner(connection, byPID);
+      const identity = process?.identity ?? "";
       row = { port, pid: connection.pid, process: process?.name || connection.process, app: process?.app || "", identity, addresses: [], scopes: new Set() };
       rows.set(key, row);
     }

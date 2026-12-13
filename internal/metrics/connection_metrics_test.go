@@ -3,6 +3,7 @@ package metrics
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 const trafficHeader = "time,,bytes_in,bytes_out,rtt_avg,\n"
@@ -29,7 +30,7 @@ func TestConnectionMetricsRTTFormats(t *testing.T) {
 			row := "tcp4 127.0.0.1:5010<->127.0.0.1:80,"
 			input := trafficHeader + "12:00:00.0,App.42,,,,\n12:00:00.0," + row + "100,50,6.75 ms,\n" +
 				trafficHeader + "12:00:01.0,App.42,,,,\n12:00:01.0," + row + "300,100," + test.text + ",\n"
-			samples, err := parseConnectionMetrics(strings.NewReader(input))
+			samples, err := parseConnectionMetrics(strings.NewReader(input), 10*time.Second)
 			if !test.valid {
 				if err == nil {
 					t.Fatal("accepted invalid RTT")
@@ -63,7 +64,7 @@ func TestConnectionMetricsSkipsQUICFlowRows(t *testing.T) {
 				trafficHeader + "12:00:01.0,App.42,9999,9999,,\n" +
 				"12:00:01.0," + flow + ",9500,9500,6.00 ms,\n" +
 				"12:00:01.0,tcp4 127.0.0.1:5010<->127.0.0.1:80,300,100,6.00 ms,\n"
-			samples, err := parseConnectionMetrics(strings.NewReader(input))
+			samples, err := parseConnectionMetrics(strings.NewReader(input), 10*time.Second)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -83,7 +84,7 @@ func TestConnectionMetricsRatesAndOwnership(t *testing.T) {
 		"12:00:02.0,App.Helper.42,9999999,8888888,,\n" +
 		"12:00:02.0,tcp4 127.0.0.1:5010<->127.0.0.1:80,500,150,6.75 ms,\n" +
 		"12:00:02.0,udp4 *:5353<->*:*,0,0,,\n"
-	samples, err := parseConnectionMetrics(strings.NewReader(input))
+	samples, err := parseConnectionMetrics(strings.NewReader(input), 10*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +121,7 @@ func TestConnectionMetricsBaselineResetAndMissing(t *testing.T) {
 				input += "12:00:00.0," + row + test.before + "\n"
 			}
 			input += trafficHeader + "12:00:01.0,App.42,,,,\n12:00:01.0," + row + test.after + "\n"
-			samples, err := parseConnectionMetrics(strings.NewReader(input))
+			samples, err := parseConnectionMetrics(strings.NewReader(input), 10*time.Second)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -136,7 +137,7 @@ func TestConnectionMetricsBaselineResetAndMissing(t *testing.T) {
 func TestConnectionMetricsIPv6AndMidnight(t *testing.T) {
 	row := "tcp6 fe80::1%en0.5010<->fe80::2%en0.80,"
 	input := trafficHeader + "23:59:59.5,App.42,,,,\n23:59:59.5," + row + "100,100,2.00 ms,\n" + trafficHeader + "00:00:00.5,App.42,,,,\n00:00:00.5," + row + "200,300,2.00 ms,\n"
-	samples, err := parseConnectionMetrics(strings.NewReader(input))
+	samples, err := parseConnectionMetrics(strings.NewReader(input), 10*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func TestConnectionMetricsIPv6AndMidnight(t *testing.T) {
 		t.Fatal("ambiguous lsof tuple was assigned traffic")
 	}
 	input = strings.ReplaceAll(input, row+"200,300,2.00 ms,\n", row+"200,300,2.00 ms,\n00:00:00.5,"+row+"200,300,2.00 ms,\n")
-	samples, err = parseConnectionMetrics(strings.NewReader(input))
+	samples, err = parseConnectionMetrics(strings.NewReader(input), 10*time.Second)
 	if err != nil || len(samples) != 0 {
 		t.Fatalf("ambiguous nettop tuple: %+v %v", samples, err)
 	}
@@ -161,8 +162,34 @@ func TestConnectionMetricsIPv6AndMidnight(t *testing.T) {
 
 func TestConnectionMetricsRejectMalformedOutput(t *testing.T) {
 	for _, input := range []string{"", trafficHeader, "time,,bytes_in,\n", trafficHeader + "bad,App.42,,,,\nbad,tcp4 x<->y,1,2,3 ms,\n", trafficHeader + "12:00:00.0,App.42,,,,\n12:00:00.0,tcp4 x<->y,-1,2,3 ms,\n"} {
-		if _, err := parseConnectionMetrics(strings.NewReader(input)); err == nil {
+		if _, err := parseConnectionMetrics(strings.NewReader(input), 10*time.Second); err == nil {
 			t.Fatalf("accepted invalid CSV: %q", input)
+		}
+	}
+}
+
+func TestConnectionMetricsIndependentRatesAndClockChanges(t *testing.T) {
+	frame := func(at, counters string) string {
+		return trafficHeader + at + ",App.42,,,,\n" + at + ",tcp4 127.0.0.1:5010<->127.0.0.1:80," + counters + ",6.75 ms,\n"
+	}
+	for _, tc := range []struct {
+		at, counters     string
+		download, upload bool
+	}{
+		{"12:00:01.0", "300,", true, false},
+		{"12:00:01.0", ",300", false, true},
+		{"11:00:01.0", "300,300", false, false},
+		{"13:00:01.0", "300,300", false, false},
+	} {
+		input := frame("12:00:00.0", "100,100") + frame(tc.at, tc.counters)
+		samples, err := parseConnectionMetrics(strings.NewReader(input), 10*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := samples[connectionKey{42, "TCP", "127.0.0.1:5010", "127.0.0.1:80"}]
+		if m.RTT == nil || (m.Download != nil) != tc.download || (m.Upload != nil) != tc.upload ||
+			(m.Download != nil && *m.Download != 200) || (m.Upload != nil && *m.Upload != 200) {
+			t.Errorf("wrong rate availability for %+v: %+v", tc, m)
 		}
 	}
 }

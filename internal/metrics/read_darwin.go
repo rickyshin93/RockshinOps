@@ -64,7 +64,7 @@ func readNative(timeout time.Duration) rawSample {
 		}
 	}
 	gpu := C.lo_read_gpu()
-	raw.gpu = GPU{Name: C.GoString(&gpu.name[0]), Usage: float64(gpu.usage), Memory: uint64(gpu.memory), Available: gpu.available != 0}
+	raw.gpu = GPU{Name: C.GoString(&gpu.name[0]), Source: "IOAccelerator", Usage: float64(gpu.usage), Memory: uint64(gpu.memory), Available: gpu.available != 0}
 	if !raw.gpu.Available {
 		raw.gpu.Error = localization.T("当前系统未提供可读取的 GPU 性能计数")
 	}

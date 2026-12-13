@@ -28,7 +28,9 @@ export function bucketHistory(history: Trend[], keys: TrendKey[], end: number, s
 export function dots(history: Trend[], keys: TrendKey[], end: number, seconds: number, label: string, max = 100, geometry = { columns: 36, rows: 5, radius: 2.75 }): string {
   const { columns, rows, radius } = geometry;
   const data = bucketHistory(history, keys, end, seconds, columns);
-  const ceiling = max || Math.max(1, ...data.map(values => values?.reduce((a, b) => a + b, 0) || 0));
+  const totals = data.map(values => values?.reduce((a, b) => a + b, 0) ?? 0);
+  // A process can use more than one full CPU core.
+  const ceiling = Math.max(1, max, ...totals);
   // One square cell per dot: the grid scales with its card instead of squeezing columns together.
   const pitch = radius * 3;
   // Round caps turn zero-length segments into circles. Group by tone to patch
@@ -36,11 +38,11 @@ export function dots(history: Trend[], keys: TrendKey[], end: number, seconds: n
   const paths = { active: "", secondary: "", idle: "", empty: "" };
   for (let x = 0; x < columns; x++) {
     const values = data[x];
-    const total = values?.reduce((a, b) => a + b, 0) || 0;
+    const total = totals[x]!;
     for (let y = 0; y < rows; y++) {
       const level = (rows - y) / rows;
       const filled = values != null && total > 0 && level <= Math.max(1 / rows, total / ceiling);
-      const secondary = filled && values!.length > 1 && level <= values![1]! / ceiling;
+      const secondary = filled && values!.length > 1 && (values![0] === 0 || level <= values![1]! / ceiling);
       const tone = filled ? secondary ? "secondary" : "active" : values ? "idle" : "empty";
       paths[tone] += `M${+((x + .5) * pitch).toFixed(2)} ${+((y + .5) * pitch).toFixed(2)}h0`;
     }
@@ -91,8 +93,7 @@ export function lineChart(history: Trend[], key: TrendKey, end: number, seconds:
   const formatVal = (value: number) => chartValue(key, value);
   const compact = !!options?.compact;
   let areaPath = "";
-  let lastX = -1;
-  let lastY = -1;
+  let lastX = -1, lastY = -1;
   const peaks: string[] = [];
 
   const series = keys.map((seriesKey, i) => {
@@ -118,8 +119,10 @@ export function lineChart(history: Trend[], key: TrendKey, end: number, seconds:
         segBody += cmd;
         segLastX = x;
         segCount++;
-        lastX = x;
-        lastY = y;
+        if (point === data.at(-1) && end - at <= interval * 1000) {
+          lastX = x;
+          lastY = y;
+        }
       }
       drawing = true;
       previous = at;
@@ -134,7 +137,7 @@ export function lineChart(history: Trend[], key: TrendKey, end: number, seconds:
     ? null
     : options?.axisLabels || (max === 100 ? ["100%", "50%", "0%"] : [formatVal(ceiling), formatVal(ceiling / 2), formatVal(0)]);
   const gradId = `chart-grad-${key}`;
-  const endDot = hasData && lastX >= 0 && !compact
+  const endDot = lastY >= 0 && !compact
     ? `<span class="chart-end-dot" style="left:${(lastX / 9).toFixed(2)}%;top:${(lastY / 1.7).toFixed(2)}%" aria-hidden="true"></span>`
     : "";
   const scrubAttr = hasData ? ` data-scrub="${key}" data-secondary="${secondary ?? ""}" data-start="${start}" data-end="${end}" data-interval="${interval}" data-ceiling="${ceiling}"` : "";

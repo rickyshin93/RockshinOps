@@ -6,20 +6,25 @@ import (
 	"context"
 	"encoding/csv"
 	"fmt"
-	"rockshinops/internal/localization"
 	"math"
 	"os/exec"
 	"strconv"
 	"strings"
 	"time"
+
+	"rockshinops/internal/localization"
 )
 
 func readGPU(timeout time.Duration) GPU {
-	if gpu, found := readDriverGPU(); found {
+	gpu, found := readDriverGPU()
+	if gpu.Available {
 		return gpu
 	}
 	path, err := exec.LookPath("nvidia-smi")
 	if err != nil {
+		if found {
+			return gpu
+		}
 		return GPU{Error: localization.T("当前系统未提供可读取的 GPU 性能计数")}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -39,14 +44,14 @@ func parseNvidiaGPU(output string) GPU {
 		return GPU{Error: localization.T("Invalid nvidia-smi response")}
 	}
 	row := rows[0]
-	g := GPU{Name: strings.TrimSpace(row[0])}
+	g := GPU{Name: strings.TrimSpace(row[0]), Source: "NVIDIA SMI"}
 	usage, err := strconv.ParseFloat(strings.TrimSpace(row[1]), 64)
 	if err != nil || math.IsNaN(usage) || math.IsInf(usage, 0) || usage < 0 || usage > 100 {
 		g.Error = localization.T("GPU utilization unavailable")
 		return g
 	}
 	memory, err := strconv.ParseUint(strings.TrimSpace(row[2]), 10, 64)
-	if err != nil {
+	if err != nil || memory > math.MaxUint64/(1024*1024) {
 		g.Error = localization.T("GPU memory unavailable")
 		return g
 	}

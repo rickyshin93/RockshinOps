@@ -228,3 +228,108 @@ func TestProcessRatesRequireKnownIdentity(t *testing.T) {
 		t.Fatalf("unknown identity retained rates: %+v", got)
 	}
 }
+
+func TestTopCPUPlacesBaselinesAfterMeasuredZero(t *testing.T) {
+	m := performanceMonitor()
+	m.options.ProcessInterval = time.Second
+	ps := []rawProcess{{Process: Process{PID: 90}, start: 100}}
+	m.readProcesses = func() ([]rawProcess, int, error) { return ps, len(ps), nil }
+	now := time.Unix(100, 0)
+	m.refreshAt(now, false)
+	for i := 1; i <= 6; i++ {
+		ps = append(ps, rawProcess{Process: Process{PID: i}, start: uint64(i)})
+	}
+	if top := m.refreshAt(now.Add(time.Second), false).TopCPU; len(top) == 0 || top[0].PID != 90 || !top[0].CPUReady {
+		t.Fatalf("measured idle process displaced by newly sampled PIDs: %+v", top)
+	}
+}
+
+func TestProcessRatesIndependentOfCPUReset(t *testing.T) {
+	m := NewMonitor(Options{ProcessInterval: time.Second})
+	p := rawProcess{Process: Process{PID: 8}, start: 42, cpuTime: 10}
+	m.readProcesses = func() ([]rawProcess, int, error) { return []rawProcess{p}, 1, nil }
+	m.refreshProcesses(time.Unix(100, 0))
+	p.cpuTime, p.ReadBytes, p.WriteBytes = 1, 500, 300
+	got := m.refreshProcesses(time.Unix(101, 0)).Items[0]
+	if got.CPUReady || !got.IOReady || got.ReadRate != 500 || got.WriteRate != 300 {
+		t.Fatalf("unrelated CPU reset hid valid I/O: %+v", got)
+	}
+}
+
+func TestProcessRatesFollowSamplingTicker(t *testing.T) {
+	m := performanceMonitor()
+	m.options.Interval, m.options.ProcessInterval = 10*time.Second, time.Second
+	p := rawProcess{Process: Process{PID: 8}, start: 42}
+	m.readProcesses = func() ([]rawProcess, int, error) { return []rawProcess{p}, 1, nil }
+	m.refreshAt(time.Unix(100, 0), false)
+	p.cpuTime, p.ReadBytes = 10e9, 200
+	next := m.refreshAt(time.Unix(110, 0), false).TopCPU[0]
+	if !next.CPUReady || next.CPU != 100 || !next.IOReady || next.ReadRate != 20 {
+		t.Fatalf("normal ticker interval treated as a sleep gap: %+v", next)
+	}
+	if afterSleep := m.refreshAt(time.Unix(200, 0), false).TopCPU[0]; afterSleep.CPUReady || afterSleep.IOReady {
+		t.Fatal("real sleep gap still requires a new baseline")
+	}
+}
+
+func TestClockRollbackRebasesTimedCollectors(t *testing.T) {
+	m := performanceMonitor()
+	m.options.PowerAssertionInterval = time.Minute
+	m.refreshAt(time.Unix(4000, 0), false)
+	s := m.refreshAt(time.Unix(400, 0), false)
+	if !s.Disk.CapacityFresh || !s.PowerAssertions.UpdatedAt.Equal(s.UpdatedAt) || !s.ProcessUpdatedAt.Equal(s.UpdatedAt) || s.TopCPU[0].CPUReady {
+		t.Fatalf("future samples after rollback: disk fresh=%t assertions=%s processes=%s now=%s", s.Disk.CapacityFresh, s.PowerAssertions.UpdatedAt, s.ProcessUpdatedAt, s.UpdatedAt)
+	}
+}
+
+func TestTotalsRequireEveryIncludedCounter(t *testing.T) {
+	m := performanceMonitor()
+	now := time.Unix(100, 0)
+	a := ioCounter{id: "a", included: true, read: 50, write: 25}
+	b := ioCounter{id: "b", included: true, read: 80, write: 30}
+	v := ioCounter{id: "virtual", read: 5}
+	m.read = func() rawSample { return rawSample{disks: []ioCounter{a, b}, networks: []ioCounter{b, a, v}} }
+	m.refreshAt(now, false)
+	a.read += 20
+	b.write = 0
+	s := m.refreshAt(now.Add(2*time.Second), false)
+	if s.Disk.Ready || s.Disk.ReadRate != 0 || m.History()[1].DiskRead != nil {
+		t.Errorf("partial disk total was published: %+v", s.Disk)
+	}
+	if s.Network.Ready || s.Network.Download != 0 || m.History()[1].Download != nil {
+		t.Errorf("partial network total was published: %+v", s.Network)
+	}
+	if got := s.Network.Interfaces[1]; !got.Ready || got.Download != 10 || s.Network.Received != 150 {
+		t.Errorf("lost individual rate or cumulative bytes: %+v", s.Network)
+	}
+	a.read += 8
+	b.write += 6
+	v.read = 0
+	s = m.refreshAt(now.Add(4*time.Second), false)
+	if !s.Disk.Ready || !s.Network.Ready || s.Network.Download != 4 || s.Disk.WriteRate != 3 {
+		t.Fatalf("valid totals did not resume: %+v %+v", s.Disk, s.Network)
+	}
+}
+
+func TestNetworkTotalsRebaseWhenInterfacesJoin(t *testing.T) {
+	m := performanceMonitor()
+	now := time.Unix(100, 0)
+	items := []ioCounter{{id: "en0", included: true}}
+	m.read = func() rawSample { return rawSample{networks: items} }
+	m.refreshAt(now, false)
+	items = []ioCounter{{id: "en0", included: true, read: 20}, {id: "en1", included: true, read: 5000}}
+	if got := m.refreshAt(now.Add(time.Second), false).Network; got.Ready || !got.Interfaces[0].Ready || got.Interfaces[1].Ready {
+		t.Fatalf("new interface incorrectly counted as idle: %+v", got)
+	}
+}
+
+func TestInvalidCapacityIsNotAReading(t *testing.T) {
+	m := performanceMonitor()
+	for _, v := range []storage.Volume{{}, {Total: 100, Available: 101}, {Total: 100}} {
+		m.readVolume = func() (storage.Volume, error) { return v, nil }
+		s := m.refreshAt(time.Now(), true)
+		if (s.Disk.CapacityError == "") != (v.Total > 0 && v.Available <= v.Total) {
+			t.Fatalf("capacity %+v got error %q", v, s.Disk.CapacityError)
+		}
+	}
+}

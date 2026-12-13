@@ -35,7 +35,7 @@ func readConnections(ctx context.Context, timeout, interval time.Duration) (Conn
 	flowDone.Wait()
 	if err = flowErr; err == nil {
 		var samples map[connectionKey]ConnectionMetrics
-		samples, err = parseConnectionMetrics(&flowOut)
+		samples, err = parseConnectionMetrics(&flowOut, timeout)
 		if err == nil {
 			attachConnectionMetrics(result.Items, samples)
 		}

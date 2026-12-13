@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"rockshinops/internal/localization"
 	"rockshinops/internal/storage"
 )
 
@@ -92,6 +93,10 @@ func (m *Monitor) refreshAt(now time.Time, force bool) Snapshot {
 	m.sampleMu.Lock()
 	defer m.sampleMu.Unlock()
 	raw := m.read()
+	rolledBack := now.Before(m.snapshot.UpdatedAt)
+	if rolledBack {
+		m.previousAt, m.capacityAt, m.processAt, m.assertionsAt = time.Time{}, time.Time{}, time.Time{}, time.Time{}
+	}
 	seconds := now.Sub(m.previousAt).Seconds()
 	continuous := !m.previousAt.IsZero() && seconds > 0 && now.Sub(m.previousAt) <= m.options.Interval*3
 	s := Snapshot{UpdatedAt: now.UTC(), Memory: raw.memory, GPU: raw.gpu, Battery: raw.battery, UptimeSeconds: raw.uptime}
@@ -137,23 +142,29 @@ func (m *Monitor) refreshAt(now time.Time, force bool) Snapshot {
 		s.Disk.CapacityError = ""
 		if err != nil {
 			s.Disk.CapacityError = err.Error()
+		} else if volume.Total == 0 || volume.Available > volume.Total {
+			s.Disk.CapacityError = localization.T("系统返回了无效的磁盘容量")
 		}
 		m.capacityAt = now
 	}
 	previousDisk := indexIO(m.previous.disks)
+	s.Disk.Ready = continuous && raw.diskError == "" && m.previous.diskError == "" && len(raw.disks) > 0
 	for _, device := range raw.disks {
 		s.Disk.ReadBytes += device.read
 		s.Disk.WriteBytes += device.write
-		if continuous && raw.diskError == "" && m.previous.diskError == "" {
-			if read, write, ok := rate(device, previousDisk, seconds); ok {
-				s.Disk.ReadRate += read
-				s.Disk.WriteRate += write
-				s.Disk.Ready = true
-			}
+		if s.Disk.Ready {
+			read, write, ok := rate(device, previousDisk, seconds)
+			s.Disk.Ready = ok
+			s.Disk.ReadRate += read
+			s.Disk.WriteRate += write
 		}
+	}
+	if !s.Disk.Ready {
+		s.Disk.ReadRate, s.Disk.WriteRate = 0, 0
 	}
 	s.Network = Network{Interfaces: []NetworkInterface{}, Error: raw.networkError}
 	previousNetwork := indexIO(m.previous.networks)
+	var included, measured int
 	for _, device := range raw.networks {
 		n := NetworkInterface{Name: device.id, Received: device.read, Sent: device.write, Up: device.up, Included: device.included}
 		if continuous && raw.networkError == "" && m.previous.networkError == "" {
@@ -161,12 +172,19 @@ func (m *Monitor) refreshAt(now time.Time, force bool) Snapshot {
 		}
 		s.Network.Interfaces = append(s.Network.Interfaces, n)
 		if n.Included {
+			included++
+			if n.Ready {
+				measured++
+			}
 			s.Network.Received += n.Received
 			s.Network.Sent += n.Sent
 			s.Network.Download += n.Download
 			s.Network.Upload += n.Upload
-			s.Network.Ready = s.Network.Ready || n.Ready
 		}
+	}
+	s.Network.Ready = included > 0 && included == measured
+	if !s.Network.Ready {
+		s.Network.Download, s.Network.Upload = 0, 0
 	}
 	active := force || m.active.Load()
 	processes := m.processes
@@ -182,6 +200,12 @@ func (m *Monitor) refreshAt(now time.Time, force bool) Snapshot {
 	if processChanged {
 		s.TopCPU = slices.Clone(processes.Items)
 		slices.SortFunc(s.TopCPU, func(a, b Process) int {
+			if a.CPUReady != b.CPUReady {
+				if a.CPUReady {
+					return -1
+				}
+				return 1
+			}
 			if a.CPU > b.CPU {
 				return -1
 			}
@@ -234,7 +258,7 @@ func (m *Monitor) refreshAt(now time.Time, force bool) Snapshot {
 	defer m.mu.Unlock()
 	s.Sequence = m.snapshot.Sequence + 1
 	s.HistoryGeneration = m.snapshot.HistoryGeneration
-	if s.UpdatedAt.Before(m.snapshot.UpdatedAt) {
+	if rolledBack {
 		// Epochs keep the chart's wall-clock cursor ordered across clock changes.
 		s.HistoryGeneration++
 		clear(m.history)
@@ -279,7 +303,7 @@ func (m *Monitor) refreshProcesses(now time.Time) ProcessList {
 	items, total, err := m.readProcesses()
 	result := ProcessList{Items: make([]Process, 0, len(items)), Total: total, UpdatedAt: now.UTC()}
 	seconds := now.Sub(m.processAt).Seconds()
-	continuous := !m.processAt.IsZero() && seconds > 0 && now.Sub(m.processAt) <= m.options.ProcessInterval*3
+	continuous := !m.processAt.IsZero() && seconds > 0 && now.Sub(m.processAt) <= max(m.options.Interval, m.options.ProcessInterval)*3
 	previous := make(map[int]processCounters, len(items))
 	if err != nil {
 		result.Error = err.Error()
@@ -287,9 +311,11 @@ func (m *Monitor) refreshProcesses(now time.Time) ProcessList {
 	for _, raw := range items {
 		p := raw.Process
 		p.Identity = strconv.FormatUint(raw.start, 10)
-		if old, exists := m.processPrevious[p.PID]; exists && raw.start != 0 && old.start == raw.start && continuous && raw.cpuTime >= old.cpuTime {
-			p.CPU = float64(raw.cpuTime-old.cpuTime) / 1e9 / seconds * 100
-			p.CPUReady = true
+		if old, exists := m.processPrevious[p.PID]; exists && raw.start != 0 && old.start == raw.start && continuous {
+			if raw.cpuTime >= old.cpuTime {
+				p.CPU = float64(raw.cpuTime-old.cpuTime) / 1e9 / seconds * 100
+				p.CPUReady = true
+			}
 			if raw.IOError == "" && old.ioValid && raw.ReadBytes >= old.read && raw.WriteBytes >= old.write {
 				p.ReadRate = float64(raw.ReadBytes-old.read) / seconds
 				p.WriteRate = float64(raw.WriteBytes-old.write) / seconds

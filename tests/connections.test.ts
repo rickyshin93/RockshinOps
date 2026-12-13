@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { connectionRows, nextConnectionSort, splitEndpoint } from "../src/connections";
-import { actionControls, connectionSubtitle, renderBody, type ViewState } from "../src/views";
+import { actionControls, connectionSubtitle, processSubtitle, renderBody, type ViewState } from "../src/views";
 import type { Connection, Process } from "../src/mygo";
-import { t } from "../src/i18n";
+import { i18n, t } from "../src/i18n";
 
 test.each([
   ["127.0.0.1:443", "127.0.0.1", "443"],
@@ -14,13 +14,20 @@ test.each([
   expect(splitEndpoint(endpoint)).toEqual({ host, port });
 });
 
-const connection: Connection = { pid: 42, process: "Chrome He", userId: "501", protocol: "TCP", family: "IPv6", local: "[::1]:54321", remote: "[2001:db8::1]:443", state: "ESTABLISHED" };
-const process = { pid: 42, name: "Chrome Helper", app: "/Applications/Chrome.app", path: "/Applications/Chrome.app/Contents/Helper" } as Process;
+const connection: Connection = { pid: 42, processIdentity: "111", process: "Chrome He", userId: "501", protocol: "TCP", family: "IPv6", local: "[::1]:54321", remote: "[2001:db8::1]:443", state: "ESTABLISHED" };
+const process = { pid: 42, identity: "111", name: "Chrome Helper", app: "/Applications/Chrome.app", path: "/Applications/Chrome.app/Contents/Helper" } as Process;
 
 test("a stale listener keeps its sampled name when another process reuses its PID", () => {
   const bound = { ...connection, state: "LISTEN", processIdentity: "111", remote: "" };
   const rows = connectionRows([bound], [{ ...process, name: "Replacement", identity: "222" }], "");
   expect(rows[0]).toMatchObject({ process: connection.process, path: "" });
+});
+
+test("an unidentified socket never picks up a later process with the same PID", () => {
+  for (const identity of [undefined, "", "0"]) {
+    const [row] = connectionRows([{ ...connection, processIdentity: identity }], [process], "");
+    expect(row).toMatchObject({ stale: true, process: "Chrome He", path: "" });
+  }
 });
 
 test("header sorting toggles direction and sorts numeric ports with missing values last", () => {
@@ -58,6 +65,37 @@ test.each(["rtt", "download", "upload", "received", "sent"] as const)("sorts mea
   expect(connectionRows(items, [], "", { key, direction: "descending" }).map(row => row.pid)).toEqual([0, 1, 2, 3]);
 });
 
+test("connection filters match the displayed language, address family and original status", async () => {
+  const language = i18n.language;
+  try {
+    for (const locale of ["zh", "en"]) {
+      await i18n.changeLanguage(locale);
+      for (const search of [t("已连接"), "ESTABLISHED", "ipv6"]) {
+        expect(connectionRows([connection], [], search)).toHaveLength(1);
+      }
+    }
+  } finally {
+    await i18n.changeLanguage(language);
+  }
+});
+
+test("portable socket statuses display localized labels and sort unknowns last", () => {
+  const previousDocument = globalThis.document;
+  globalThis.document = { createElementNS: () => ({ setAttribute() {}, appendChild() {}, outerHTML: "<svg></svg>" }) } as unknown as Document;
+  try {
+    const items = [{ ...connection, protocol: "UDP", state: "NONE" }, { ...connection, state: "SYN_RECEIVED" }];
+    const state = { page: "connections", connections: { items, warning: "" }, info: { machine: { platform: "windows" } }, snapshot: {}, query: "" } as ViewState;
+    const html = renderBody(state);
+    expect(html).toContain(`title="SYN_RECEIVED">${t("连接中")}</td>`);
+    expect(html).toContain('title="NONE">—</td>');
+    for (const direction of ["ascending", "descending"] as const) {
+      expect(connectionRows(items, [], "", { key: "state", direction }).at(-1)?.state).toBe("NONE");
+    }
+  } finally {
+    globalThis.document = previousDocument;
+  }
+});
+
 test("connection view keeps unavailable telemetry explicit and exposes pause without metric ranges", () => {
   const previousDocument = globalThis.document;
   globalThis.document = { createElementNS: () => ({ setAttribute() {}, appendChild() {}, outerHTML: "<svg></svg>" }) } as unknown as Document;
@@ -88,6 +126,10 @@ test("connection view keeps unavailable telemetry explicit and exposes pause wit
     expect(html).toContain("appicon://localhost/?path=%2FApplications%2FChrome.app");
     expect(html).toContain("PID 42");
     expect(html).toContain("[::1]:54321");
+    for (const [code, label] of [["SYN_RCVD", "连接中"], ["FIN_WAIT_1", "关闭中"], ["FIN_WAIT_2", "关闭中"]] as const) {
+      const status = renderBody({ ...state, connections: { ...state.connections!, items: [{ ...connection, state: code }] } });
+      expect(status).toContain(`title="${code}">${t(label)}</td>`);
+    }
     const listener = { ...state.connections!, items: [{ ...connection, state: "LISTEN", processIdentity: "111", remote: "" }] };
     const owner = (identity: string) => renderBody({ ...state, connections: listener, processes: { ...state.processes!, items: [{ ...process, identity }] } });
     expect(owner("111")).toContain('data-process="42"');
@@ -149,6 +191,7 @@ test("process details show measured values and handle a process leaving the snap
     expect(visiblePids({ ...scoped, processOrder: { key: "memory", descending: true } })).toEqual([9, 7, 42]);
     expect(visiblePids({ ...scoped, processOrder: { key: "pid", descending: false } })).toEqual([7, 9, 42]);
     expect(visiblePids({ ...scoped, query: "shell" })).toEqual([7]);
+    expect(visiblePids({ ...scoped, query: "  shell  " })).toEqual([7]);
     const mixed = { ...state, processes: { ...state.processes!, items: [
       { ...item, pid: 1, cpu: 0, cpuReady: false, userId: -1 },
       { ...item, pid: 2, cpu: 0, userId: 0 }, item,
@@ -159,4 +202,79 @@ test("process details show measured values and handle a process leaving the snap
     }
     expect(visiblePids({ ...mixed, sort: "cpu" })).toEqual([42, 2, 1]);
   } finally { globalThis.document = previousDocument; }
+});
+
+test("process links match the sampled PID or bundle exactly, while typing keeps substring search", () => {
+  const before = globalThis.document;
+  globalThis.document = { createElementNS: () => ({ setAttribute() {}, appendChild() {}, outerHTML: "<svg></svg>" }) } as unknown as Document;
+  try {
+    const item = { ...process, identity: "111", cpu: 0, cpuReady: true, memory: 1, threads: 1, userId: 0 };
+    const neighbor = { ...item, pid: 142, identity: "222", app: item.app + "2", path: item.app + "2/Helper" };
+    const state = { page: "processes", snapshot: {}, processes: { items: [item, neighbor], total: 2, skipped: 0, updatedAt: "2026-10-29T01:00:00Z" },
+      info: { machine: { platform: "darwin" } }, query: "42", sort: "cpu" } as ViewState;
+    const target = { pid: item.pid, identity: item.identity };
+    expect(renderBody(state)).toContain('data-select-process="142"');
+    const linked = renderBody({ ...state, processTarget: target });
+    expect(linked).toContain('data-select-process="42"');
+    expect(linked).not.toContain('data-select-process="142"');
+    expect(renderBody({ ...state, processTarget: { pid: 42, identity: "old" } })).not.toContain("data-select-process=");
+    const app = renderBody({ ...state, query: item.app, processTarget: { app: item.app } });
+    expect(app).toContain('data-select-process="42"');
+    expect(app).not.toContain('data-select-process="142"');
+  } finally { globalThis.document = before; }
+});
+
+test("partially sampled apps sort below fully measured CPU readings", () => {
+  const before = globalThis.document;
+  globalThis.document = { createElementNS: () => ({ setAttribute() {}, appendChild() {}, outerHTML: "<svg></svg>" }) } as unknown as Document;
+  try {
+    const item = { ...process, cpu: 80, cpuReady: true, memory: 1 };
+    const html = renderBody({ page: "apps", snapshot: {}, query: "", sort: "cpu", info: { machine: { platform: "darwin" } },
+      processes: { items: [item, { ...item, cpu: 0, cpuReady: false }, { ...item, app: "/Idle.app", cpu: 0 }] } } as ViewState);
+    expect(html.indexOf('data-app="/Idle.app"')).toBeLessThan(html.indexOf('data-app="/Applications/Chrome.app"'));
+  } finally { globalThis.document = before; }
+});
+
+test("search by a helper PID finds its entire running app", () => {
+  const before = globalThis.document;
+  globalThis.document = { createElementNS: () => ({ setAttribute() {}, appendChild() {}, outerHTML: "<svg></svg>" }) } as unknown as Document;
+  try {
+    const item = { ...process, cpu: 10, cpuReady: true, memory: 1024 ** 2 };
+    const state = { page: "apps", snapshot: {}, query: " 79 ", sort: "cpu", info: { machine: { platform: "darwin" } },
+      processes: { items: [item, { ...item, pid: 79 }, { ...item, pid: 81, app: "/Other.app" }] } } as ViewState;
+    const html = renderBody(state);
+    expect(html).toContain('data-app="/Applications/Chrome.app"');
+    expect(html).toContain("2.0 MiB");
+    expect(html).not.toContain('data-app="/Other.app"');
+    expect(renderBody({ ...state, query: "  Chrome  " })).toContain("2.0 MiB");
+    expect(renderBody({ ...state, query: "7" })).not.toContain('data-app="/Applications/Chrome.app"');
+  } finally { globalThis.document = before; }
+});
+
+test("unavailable thread counts do not look like zero or lower the process total", () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElementNS: () => ({ setAttribute() {}, appendChild() {}, outerHTML: "<svg></svg>" }) } as unknown as Document;
+  try {
+    const items = [{ ...process, memory: 1234, threads: 0 }, { ...process, pid: 64, memory: 5678, threads: 4 }];
+    const state = { page: "processes", processes: { items }, info: { machine: { platform: "linux" } }, query: "", processOrder: { key: "threads", descending: false }, snapshot: {} } as unknown as ViewState;
+    const html = renderBody(state);
+    expect(processSubtitle(state)).not.toContain(`4 ${t("个线程")}`);
+    expect(html.indexOf('data-select-process="64"')).toBeLessThan(html.indexOf('data-select-process="42"'));
+    expect(html).not.toContain("<td>0</td>");
+    expect(renderBody({ ...state, selectedProcess: { pid: 42, identity: "111" } })).not.toContain(`${t("线程")}</dt><dd>0</dd>`);
+  } finally { globalThis.document = previous; }
+});
+
+test("failed process sampling never describes the cached process count as current", () => {
+  const state = { page: "processes", processError: "denied", processes: { items: [{ threads: 40 }] } } as ViewState;
+  expect(processSubtitle(state)).toContain(t("无法读取进程"));
+  expect(processSubtitle({ ...state, processes: null })).toContain(t("无法读取进程"));
+});
+
+test("connection subtitle names a failed first read, and flags subsequent stale data", () => {
+  const state = { page: "connections", connectionError: "offline", connections: null, query: "" } as ViewState;
+  expect(connectionSubtitle(state)).toContain(t("无法读取连接"));
+  const cached = { ...state, connections: { items: [connection], updatedAt: "2026-12-13T00:00:00Z", warning: "" } };
+  expect(connectionSubtitle(cached)).toContain(t("更新中断 · 上次数据"));
+  expect(connectionSubtitle({ ...cached, connectionMode: "ports" })).toContain(t("更新中断 · 上次数据"));
 });

@@ -46,3 +46,20 @@ export function preferencesDirty(state: SettingsState): boolean {
     state.sidebarToolsDraft.clipboard !== saved.sidebarTools.clipboard
   );
 }
+
+// A later edit can arrive while the native write is waiting for disk access.
+export function restoreFailedPreferences(state: SettingsState, saved: Preferences, pending: Preferences) {
+  if (state.languageDraft === pending.language) state.languageDraft = saved.language as Language;
+  if (state.displayKeysDraft === pending.displayKeys) state.displayKeysDraft = saved.displayKeys;
+  if (state.hideDockDraft === pending.hideDockOnClose) state.hideDockDraft = saved.hideDockOnClose;
+  if (state.updateProxyDraft === pending.updateUseSystemProxy) state.updateProxyDraft = saved.updateUseSystemProxy;
+  for (const key of alertKinds) {
+    if (state.alertDraft[key] === pending.alerts[key]) state.alertDraft[key] = saved.alerts[key];
+  }
+  for (const key of ["calculator", "clipboard"] as const) {
+    if (state.sidebarToolsDraft[key] === pending.sidebarTools[key]) state.sidebarToolsDraft[key] = saved.sidebarTools[key];
+  }
+  const changed = menuBarChoices.map(([key]) => key).filter(key => state.menuBarDraft.includes(key) !== pending.menuBarItems.includes(key));
+  state.menuBarDraft = changed.length ? menuBarChoices.map(([key]) => key).filter(key =>
+    (changed.includes(key) ? state.menuBarDraft : saved.menuBarItems).includes(key)) : [...saved.menuBarItems];
+}

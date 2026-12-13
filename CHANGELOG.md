@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.4.0
+
+- Use Launcher to convert units, timestamps and numbers. On macOS, paste clipboard history directly or as plain text, switch appearance and control paired Bluetooth devices.
+- Set independent silent alerts for sustained CPU use, low writable disk space and high battery drain. All three start off.
+- On macOS, schedule Keep Awake by time, running app or AC power. Keep the display awake separately. Closed-lid sessions require explicit approval each time.
+- Adjust brightness and speaker volume on compatible external displays from Devices on macOS, with optional media key controls.
+- Keep manual uninstall selections limited to the files you checked. Improve scan cancellation, settings recovery, calculator previews and process and connection readings.
+- Introduce the blue waveform icon for RockshinOps.
+
+### 中文
+
+- 启动器支持单位、时间戳和进制转换。macOS 可直接粘贴剪贴板历史或粘贴纯文本，也可切换系统外观、连接或断开已配对的蓝牙设备。
+- 新增持续高 CPU 占用、磁盘可写空间不足和电池高耗电三种静默提醒，默认关闭，可分别启用。
+- macOS 可按时段、运行中的应用或接电状态自动保持唤醒，也可单独保持屏幕常亮。合盖唤醒每次都需要手动授权。
+- macOS 设备页可调节兼容外接显示器的亮度和扬声器音量，也可启用亮度、音量快捷键。
+- 卸载时逐项勾选只包含已选路径，修复扫描停止、设置保存失败后的恢复、计算器关联预览和进程与连接数据显示问题。
+- RockshinOps 启用蓝色波形图标。
+
 ## 0.3.16
 
 - Keep macOS login launches in the menu bar without a window or Dock icon until the app is opened.

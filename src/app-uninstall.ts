@@ -84,12 +84,14 @@ async function removeFiles() {
     state.outcome = outcome;
     if (outcome.succeeded.length > 0) {
       invalidateSpace();
-      state.message = t("已将 {{count}} 项移入废纸篓。", { count: outcome.succeeded.length });
     }
     const removed = new Set([...outcome.succeeded, ...outcome.failed.filter(item => item.changed).map(item => item.path)]);
     state.selection = selection.filter(path => !removed.has(path));
     state.review = outcome.failed.length ? { ...review, files: review.files.filter(file => !removed.has(file.path)) } : null;
-    if (!state.review) state.apps = await System.installedApps();
+    if (!state.review) {
+      state.apps = null;
+      state.apps = await System.installedApps();
+    }
   } catch (error) { state.message = String(error); }
   finally { state.busy = false; notify(true); }
 }
@@ -114,14 +116,15 @@ export function bindAppUninstall(root: HTMLElement, render: (filters?: boolean) 
     const input = event.target as HTMLInputElement;
     if (!state.review || !(input.dataset.appSelectAll || input.dataset.appFile)) return;
     if (input.dataset.appSelectAll) {
+      selectAll = input.checked;
       state.selection = toggleAllAppFiles(state.review.files.map(file => file.path), !input.checked);
     } else {
+      selectAll = false;
       const selected = new Set(state.selection);
       if (input.checked) selected.add(input.dataset.appFile!);
       else selected.delete(input.dataset.appFile!);
       state.selection = [...selected];
     }
-    selectAll = state.review.files.length > 0 && state.selection.length === state.review.files.length;
     notify();
   });
 }
@@ -143,7 +146,9 @@ function appScanCoverage(review: AppReview): string {
 }
 
 export function installedAppsView(query: string, view: Readonly<Omit<typeof state, "installed">> = state): string {
-  const message = view.message ? `<div class="notice" role="status">${e(view.message)}</div>` : "";
+  const moved = view.outcome?.succeeded.length ?? 0;
+  const receipt = moved ? `<div class="notice" role="status">${t("已将 {{count}} 项移入废纸篓。", { count: moved })}</div>` : "";
+  const message = receipt + (view.message ? `<div class="notice" role="status">${e(view.message)}</div>` : "");
   const outcome = view.outcome?.failed.length ? `<details class="notice warning uninstall-coverage"><summary>${t("有 {{count}} 项未能移动", { count: view.outcome.failed.length })}</summary><ul>${view.outcome.failed.map(item => `<li><span class="path">${e(item.path)}</span><small>${e(item.changed ? t("文件已变化或无法读取。请重新扫描后审阅。") : item.error)}</small></li>`).join("")}</ul></details>` : "";
   if (view.busy && !view.review) return message + outcome + empty(t("正在读取 App"), t("请稍候。"));
   if (view.review) {
@@ -158,7 +163,8 @@ export function installedAppsView(query: string, view: Readonly<Omit<typeof stat
         <form method="dialog"><button class="secondary-button" autofocus>${t("取消")}</button><button class="primary-button" data-confirm-uninstall>${t("确认移动")}</button></form>
       </dialog></section>`;
   }
-  if (!view.apps) return message + outcome + empty(t("无法读取已安装的 App"), t("请重试。"));
-  const apps = view.apps.filter(app => `${app.name} ${app.path}`.toLowerCase().includes(query.toLowerCase()));
+  if (!view.apps) return message + outcome + empty(t("无法读取已安装的 App"), t("请重试。")) + `<button class="secondary-button" data-action="installed-apps">${t("重试")}</button>`;
+  const search = query.trim().toLowerCase();
+  const apps = view.apps.filter(app => `${app.name} ${app.path}`.toLowerCase().includes(search));
   return message + outcome + `<div class="installed-hint"><span>${t("选择 App 后可查看应用包和可能的关联文件。")}</span><button class="cleanup-action" data-action="open-full-disk-access">${t("打开完全磁盘访问权限")}</button></div>` + (apps.length ? `<div class="app-list installed-list">${apps.map(app => `<button data-review-app="${e(app.path)}">${appIcon(app.path, true)}<span><strong>${e(app.name)}</strong><small class="path">${e(app.path)}</small></span>${icon("chevron")}</button>`).join("")}</div>` : empty(t("没有匹配的 App"), t("试试其他名称或路径。")));
 }

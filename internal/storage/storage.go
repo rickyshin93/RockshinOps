@@ -2,6 +2,7 @@ package storage
 
 import (
 	"fmt"
+	"math"
 	"sync"
 	"time"
 
@@ -57,11 +58,18 @@ func (m *Monitor) Refresh() Snapshot {
 
 // FormatCapacity uses decimal units, matching the detail window.
 func FormatCapacity(bytes uint64) string {
-	if bytes >= 1_000_000_000_000 {
-		return fmt.Sprintf("%.2f TB", float64(bytes)/1_000_000_000_000)
+	switch {
+	case bytes == 0:
+		return "0.0 GB"
+	case bytes < 1_000:
+		return fmt.Sprintf("%d B", bytes)
+	case bytes < 1_000_000:
+		return fmt.Sprintf("%.1f KB", math.Round(float64(bytes)/100)/10)
+	case bytes < 1_000_000_000:
+		return fmt.Sprintf("%.1f MB", math.Round(float64(bytes)/100_000)/10)
+	case bytes < 1_000_000_000_000:
+		return fmt.Sprintf("%.1f GB", math.Round(float64(bytes)/100_000_000)/10)
+	default:
+		return fmt.Sprintf("%.2f TB", math.Round(float64(bytes)/10_000_000_000)/100)
 	}
-	if bytes > 0 && bytes < 1_000_000_000 {
-		return fmt.Sprintf("%.1f MB", float64(bytes)/1_000_000)
-	}
-	return fmt.Sprintf("%.1f GB", float64(bytes)/1_000_000_000)
 }

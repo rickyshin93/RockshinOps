@@ -19,12 +19,15 @@ export function SpaceView({ volume, capacityError, isMacOS, openDiskAccess }: { 
   const [confirmation, setConfirmation] = useState<CleanupConfirmationRequest | null>(null);
   const used = capacityError || volume.total <= 0 ? 0 : volume.total - volume.available;
   return <div className="space-page">
-    <StorageCard volume={volume} capacityError={capacityError} summary={space.summary} />
-    {space.notice && <Notice notice={space.notice} />}
-    {space.listingError && <div className="notice error" role="alert">{t("无法读取文件夹：")}{space.listingError}</div>}
+    <StorageCard volume={volume} capacityError={capacityError} summary={space.summary} isMacOS={isMacOS} />
+    {space.notice && <Notice notice={space.notice} hasResults={!!space.summary} />}
+    {!space.scanning && space.listingError && <div className="notice error" role="alert">
+      {t("无法读取文件夹：")}{space.listingError}
+      {!space.listing && <button className="secondary-button" disabled={!!space.busy} onClick={() => void openFolder("")}>{t("重试")}</button>}
+    </div>}
     {space.scanning ? <ScanCard used={used} /> : !space.summary ? <section className="space-card space-intro" aria-labelledby="space-intro-title">
       <div className="space-card-title"><Tile name="scan" /><h2 id="space-intro-title">{t("空间分析")}</h2></div>
-      <p>{t("扫描整块磁盘，按实际占用找出最大的文件夹和文件，再逐层打开查看。")}</p>
+      <p>{t("扫描整块磁盘，找出最大的文件夹和文件，再逐层打开查看。")}</p>
       <ul className="space-facts"><li>{t("只读取文件大小，不读取内容")}</li><li>{t("移入废纸篓前会再次确认")}</li><li>{t("文件较多时需要一两分钟")}</li></ul>
       <div className="space-intro-actions"><button className="primary-button" onClick={() => void scanSpace()}><Icon name="scan" />{t("开始扫描")}</button>{isMacOS && <button className="secondary-button" onClick={openDiskAccess}>{t("打开完全磁盘访问权限")}</button>}</div>
     </section> : <SpaceConfirmation value={setConfirmation}><Results summary={space.summary} isMacOS={isMacOS} openDiskAccess={openDiskAccess} volumeName={volume.name || volume.mount} /></SpaceConfirmation>}
@@ -32,14 +35,14 @@ export function SpaceView({ volume, capacityError, isMacOS, openDiskAccess }: { 
   </div>;
 }
 
-function StorageCard({ volume, capacityError, summary }: { volume: Volume; capacityError: string; summary: SpaceSummary | null }) {
+function StorageCard({ volume, capacityError, summary, isMacOS }: { volume: Volume; isMacOS: boolean; capacityError: string; summary: SpaceSummary | null }) {
   const { t } = useTranslation();
   const capacity = !capacityError && volume.total > 0;
   const available = capacity ? capacityParts(volume.available) : null;
   const used = capacity ? volume.total - volume.available : 0;
   const named = (summary?.top ?? []).filter(entry => !entry.other).slice(0, 4);
   const scannedOther = summary ? Math.max(0, summary.bytes - named.reduce((sum, entry) => sum + entry.bytes, 0)) : 0;
-  const segments: { label: string; bytes: number; tone: string }[] = summary
+  const segments: { label: string; bytes: number; tone: string }[] = summary && summary.bytes <= used
     ? [...named.map((entry, index) => ({ label: entry.name, bytes: entry.bytes, tone: `s${index}` })), { label: t("其他文件"), bytes: scannedOther, tone: "s4" }, { label: t("系统数据与未统计"), bytes: Math.max(0, used - summary.bytes), tone: "system" }]
     : [{ label: t("已占用及保留"), bytes: used, tone: "used" }];
   return <section className="storage-summary" aria-labelledby="storage-title">
@@ -51,26 +54,26 @@ function StorageCard({ volume, capacityError, summary }: { volume: Volume; capac
       <div><dt>{t("容量")}</dt><dd>{capacity ? formatCapacity(volume.total) : "—"}</dd></div>
     </dl>
     {capacity && <>
-      <div className="space-bar" role="img" aria-label={segments.map(segment => `${segment.label} ${formatCapacity(segment.bytes)}`).join(", ")}>
-        {segments.map(segment => <i key={segment.label} data-tone={segment.tone} style={{ flexGrow: segment.bytes } as CSSProperties} />)}
+      <div className="space-bar" role="img" aria-label={segments.map(segment => `${segment.label} ${formatBytes(segment.bytes)}`).join(", ")}>
+        {segments.map(segment => <i key={segment.tone} data-tone={segment.tone} style={{ flexGrow: segment.bytes } as CSSProperties} />)}
         <i data-tone="free" style={{ flexGrow: volume.available }} />
       </div>
-      <ul className="space-legend">{[...segments, { label: t("可用"), bytes: volume.available, tone: "free" }].filter(segment => segment.bytes > 0).map(segment => <li key={segment.label}><i data-tone={segment.tone} /><span>{segment.label}</span><strong>{formatCapacity(segment.bytes)}</strong></li>)}</ul>
+      <ul className="space-legend">{[...segments, { label: t("可用"), bytes: volume.available, tone: "free" }].filter(segment => segment.bytes > 0).map(segment => <li key={segment.tone}><i data-tone={segment.tone} /><span>{segment.label}</span><strong>{formatBytes(segment.bytes)}</strong></li>)}</ul>
     </>}
-    <p className="mt-3 text-caption text-muted">{t("当前用户可写的剩余容量")} · {t("用户主目录所在卷")}{summary ? ` · ${t("按实际占用统计；APFS 克隆和快照可能导致与系统数字略有出入")}` : ""}</p>
+    <p className="mt-3 text-caption text-muted">{t("当前用户可写的剩余容量")} · {t("用户主目录所在卷")}{summary && isMacOS ? ` · ${t("按实际占用统计；APFS 克隆和快照可能导致与系统数字略有出入")}` : ""}</p>
   </section>;
 }
 
-function Notice({ notice }: { notice: SpaceNotice }) {
+function Notice({ notice, hasResults }: { notice: SpaceNotice; hasResults: boolean }) {
   const { t } = useTranslation();
   if (notice.kind === "purged") return <div className={notice.failed.length || notice.postDeleteFailures.length ? "notice warning" : "notice"} role="status">
     {notice.count > 0 && <p>{t("已永久删除 {{count}} 个文件或目录（{{size}}）。", { count: notice.count, size: formatBytes(notice.bytes) })}</p>}
     <TrashIssues title={t("有 {{count}} 个顶层项目未完整删除", { count: notice.failed.length })} issues={notice.failed} />
     <TrashIssues title={t("有 {{count}} 项删除后的清理步骤失败", { count: notice.postDeleteFailures.length })} issues={notice.postDeleteFailures} />
   </div>;
-  const text = notice.kind === "trashed" ? t("已将「{{name}}」（{{size}}）移入废纸篓。清空废纸篓后才会释放空间。", { name: notice.name, size: formatCapacity(notice.bytes) })
+  const text = notice.kind === "trashed" ? t("已将「{{name}}」（{{size}}）移入废纸篓。清空废纸篓后才会释放空间。", { name: notice.name, size: formatBytes(notice.bytes) })
     : notice.kind === "trashEmpty" ? t("废纸篓没有可删除的项目。")
-    : notice.kind === "cancelled" ? t("扫描已停止，保留上一次的结果。")
+    : notice.kind === "cancelled" ? (hasResults ? t("扫描已停止，保留上一次的结果。") : t("扫描已停止。"))
     : `${t("操作未完成：")}${trashError(notice.message, t)}`;
   return <div className={notice.kind === "error" ? "notice error" : "notice"} role={notice.kind === "error" ? "alert" : "status"}>{text}</div>;
 }
@@ -138,7 +141,7 @@ function ScanCard({ used }: { used: number }) {
       <span className="scan-ring-value">{ratio === null ? <Tile name="cleanup" /> : `${ratio}%`}</span>
     </div>
     <h2>{stopping ? t("正在停止扫描…") : t("正在扫描本机空间")}</h2>
-    <p className="scan-progress">{progressFailed ? t("无法读取扫描进度，扫描仍在进行。") : progress ? t("已读取 {{size}} · {{files}} 个文件", { size: formatCapacity(progress.bytes), files: progress.files.toLocaleString(i18n.language) }) : t("正在准备…")}</p>
+    <p className="scan-progress">{progressFailed ? t("无法读取扫描进度，扫描仍在进行。") : progress ? t("已读取 {{size}} · {{files}} 个文件", { size: formatBytes(progress.bytes), files: progress.files.toLocaleString(i18n.language) }) : t("正在准备…")}</p>
     {progress?.path && <p className="scan-folder"><Icon name="folder" /><span className="path">{progress.path}</span></p>}
     <p className="scan-hint">{t("进度按已读取容量与磁盘已用容量估算，不代表剩余时间。无法读取的位置会在结果中标明。")}</p>
     <button className="secondary-button" onClick={() => void stopScan()} disabled={stopping}><Icon name="close" />{t("停止扫描")}</button>
@@ -167,7 +170,7 @@ function TrashButton({ entry }: { entry: SpaceEntry }) {
   const requestConfirmation = useContext(SpaceConfirmation)!;
   if (!entry.trashable) return <span className="space-trash" aria-hidden="true" />;
   return <button className="space-trash" disabled={!!busy} aria-busy={busy === entry.path} aria-label={t("将「{{name}}」移入废纸篓", { name: entry.name })} title={t("移入废纸篓")} aria-haspopup="dialog" onClick={() => requestConfirmation({
-    message: t("将「{{name}}」（{{size}}）移入废纸篓？目录内的全部内容都会一起移动。路径：{{path}}", { name: entry.name, size: formatCapacity(entry.bytes), path: entry.path }),
+    message: t("将「{{name}}」（{{size}}）移入废纸篓？目录内的全部内容都会一起移动。路径：{{path}}", { name: entry.name, size: formatBytes(entry.bytes), path: entry.path }),
     confirm: () => void trashItem(entry, summary?.id),
   })}><Icon name="trash" /></button>;
 }
@@ -185,7 +188,7 @@ function Folders({ volumeName }: { volumeName: string }) {
       <nav className="space-crumbs" aria-label={t("当前位置")}>{crumbs.map((entry, index) => index === crumbs.length - 1
         ? <strong key={entry.path} aria-current="page">{label(entry, index)}</strong>
         : <span key={entry.path}><button onClick={() => void openFolder(entry.path)}>{label(entry, index)}</button><Icon name="chevron" /></span>)}</nav>
-      <span className="space-head-size"><strong>{formatCapacity(listing.entry.bytes)}</strong><small>{t("{{count}} 个文件", { count: listing.entry.files.toLocaleString() })}</small></span>
+      <span className="space-head-size"><strong>{formatBytes(listing.entry.bytes)}</strong><small>{t("{{count}} 个文件", { count: listing.entry.files.toLocaleString() })}</small></span>
     </div>
     {listing.children.length ? <div className="space-rows">{listing.children.map(entry => <Row key={entry.other ? "other" : entry.path} entry={entry} whole={listing.entry.bytes} />)}</div>
       : <p className="space-empty">{t("此文件夹内没有超过 1 MB 的内容。")}</p>}
@@ -201,7 +204,7 @@ function Row({ entry, whole }: { entry: SpaceEntry; whole: number }) {
       <small>{entry.other ? t("单个小于 1 MB，或不在前 200 项内") : entry.directory ? `${t("{{count}} 个文件", { count: entry.files.toLocaleString() })}${entry.partial ? ` · ${t("部分无法读取")}` : ""}` : t("文件")}</small></span>
     <span className="space-share" aria-hidden="true"><i style={{ width: `${ratio * 100}%` }} /></span>
     <span className="space-percent">{percent(ratio * 100)}</span>
-    <span className="space-size">{formatCapacity(entry.bytes)}</span>
+    <span className="space-size">{formatBytes(entry.bytes)}</span>
   </>;
   return <div className="space-row" data-other={entry.other || undefined}>
     {entry.directory ? <button className="space-row-main" onClick={() => void openFolder(entry.path)} title={entry.path}>{body}<span className="space-chevron"><Icon name="chevron" /></span></button>
@@ -228,7 +231,7 @@ function LargestFiles({ summary }: { summary: SpaceSummary }) {
           <span className="space-row-icon"><Icon name="file" /></span>
           <span className="space-row-name"><strong>{entry.name}</strong><small className="path">{folder}</small></span>
           <span className="space-share" aria-hidden="true"><i style={{ width: `${share(entry.bytes, largest) * 100}%` }} /></span>
-          <span className="space-size">{formatCapacity(entry.bytes)}</span>
+          <span className="space-size">{formatBytes(entry.bytes)}</span>
           <button className="space-reveal" onClick={() => void openFolder(folder)} aria-label={t("在空间分布中查看「{{name}}」", { name: entry.name })} title={t("在空间分布中查看")}><Icon name="reveal" /></button>
         </div>
         <TrashButton entry={entry} />
@@ -243,12 +246,12 @@ function Suggestions({ summary }: { summary: SpaceSummary }) {
   const requestConfirmation = useContext(SpaceConfirmation)!;
   const total = summary.suggestions.reduce((sum, item) => sum + item.bytes, 0);
   return <section className="space-card space-browser" aria-label={t("建议清理")}>
-    <div className="space-browser-head"><h2>{t("常见可清理位置")}</h2><span className="space-head-size"><strong>{formatCapacity(total)}</strong><small>{t("合计")}</small></span></div>
+    <div className="space-browser-head"><h2>{t("常见可清理位置")}</h2><span className="space-head-size"><strong>{formatBytes(total)}</strong><small>{t("合计")}</small></span></div>
     <div className="space-rows">{summary.suggestions.map(item => <div className="space-row" key={item.path}>
       <div className="space-row-main">
         <span className="space-suggestion-icon" data-kind={item.trash ? "trash" : "folder"}><Icon name={item.trash ? "trash" : item.name === "下载文件" ? "hide" : "cleanup"} /></span>
         <span className="space-row-name"><strong>{t(item.name)}</strong><small className="path">{item.path}</small></span>
-        <span className="space-size">{!item.found ? t("未找到") : item.bytes < 1_000_000 ? "< 1 MB" : formatCapacity(item.bytes)}</span>
+        <span className="space-size">{!item.found ? t("未找到") : formatBytes(item.bytes)}</span>
       </div>
       <div className="space-suggestion-actions">
         {item.found && item.bytes >= 1_000_000 && <button className="cleanup-action" onClick={() => void openFolder(item.path)}>{t("查看")}</button>}

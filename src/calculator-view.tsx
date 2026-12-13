@@ -228,7 +228,7 @@ export function CalculatorView({ initialExpression, initialRowIDs, incoming, onI
   }, [native, refreshHistory]);
   useEffect(() => {
     const id = editing?.id;
-    if (!native || !id || !editingChanged || editingEntry?.pending) return;
+    if (!native || !id || !editingChanged) return;
     let active = true;
     void System.calculatorPreviewEdit(id, expression, calculatorReferenceBindings(expression, rowIDs)).then(rows => {
       if (active) setPreview({ id, expression, sheet, rows });
@@ -236,7 +236,7 @@ export function CalculatorView({ initialExpression, initialRowIDs, incoming, onI
       if (active) { console.error(reason); setPreview({ id, expression, sheet, rows: null }); }
     });
     return () => { active = false; };
-  }, [expression, native, editing?.id, editingChanged, editingEntry?.pending, sheet, rowIDs]);
+  }, [expression, native, editing?.id, editingChanged, sheet, rowIDs]);
   const applyImport = useEffectEvent((request: CalculatorImport) => {
     if (!onImportHandled(request)) return;
     if (editing) changeEditing();

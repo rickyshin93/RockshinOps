@@ -18,6 +18,15 @@ describe("real history rendering", () => {
     expect(count(sampled, "active")).toBe(3);
     expect(count(sampled, "empty")).toBe(246);
   });
+  test("process dots distinguish one core from three fully occupied cores", () => {
+    const chart = dots([point(4, 100), point(0, 300)], ["cpu"], end, 60, "CPU", 100, { columns: 42, rows: 6, radius: 1.7 });
+    expect(chart.match(/class="dot-active" d="([^"]+)"/)?.[1]?.match(/h0/g)).toHaveLength(8);
+  });
+  test("the minimum visible dot uses the upload color when there was no download", () => {
+    const samples = [{ ...point(4, null), download: 100, upload: 0 }, { ...point(0, null), download: 0, upload: 1 }];
+    const chart = dots(samples, ["download", "upload"], end, 60, "Network", 0);
+    expect(chart.match(/class="dot-secondary" d="([^"]+)"/)?.[1]?.match(/h0/g)).toHaveLength(1);
+  });
   test("does not fill unrecorded buckets or coerce unavailable readings into zero", () => {
     expect(bucketHistory([point(9, 0), point(8, 20), point(5, null), point(0, 80)], ["cpu"], end, 10, 5)).toEqual([[0], [20], null, null, [80]]);
   });
@@ -102,4 +111,13 @@ test("the overview dot grid stays bounded even with all four tones present", () 
   expect(html.match(/<path /g)).toHaveLength(4);
   expect(html.match(/h0/g)).toHaveLength(180);
   expect(html).toContain('stroke-linecap="round" stroke-width="5.5"');
+});
+
+test("a missing current reading cannot leave a live marker on a historical point", () => {
+  const history = [point(6, 30), point(4, 42)];
+  const gap = lineChart([...history, point(0, null)], "cpu", end, 60, "CPU");
+  expect(gap).not.toContain('class="chart-end-dot"');
+  expect(gap).toContain('data-peak="cpu"');
+  expect(lineChart(history, "cpu", end, 60, "CPU")).not.toContain('class="chart-end-dot"');
+  expect(lineChart([point(0, 0)], "cpu", end, 60, "CPU")).toContain('class="chart-end-dot"');
 });

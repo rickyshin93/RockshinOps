@@ -42,7 +42,7 @@ export function CleanupView(props: Props) {
 
 function QuickCleanup({ volume, capacityError, isMacOS, openDiskAccess, targets }: Props) {
   const { t, i18n } = useTranslation();
-  const { scan, selected, scanning, moving, stopping, progress, outcome, error, cancelled } = useCleanup();
+  const { scan, selected, scanning, moving, stopping, progress, progressFailed, outcome, error, cancelled } = useCleanup();
   const [confirming, setConfirming] = useState(false);
   const items = useMemo(() => scan?.categories.flatMap(category => category.items) ?? [], [scan]);
   const selection = items.filter(item => selected.has(item.path));
@@ -57,10 +57,10 @@ function QuickCleanup({ volume, capacityError, isMacOS, openDiskAccess, targets 
         <span className="cleanup-symbol"><Icon name="scan" /></span>
         <div className="cleanup-start-copy">
           <h2 id="cleanup-scan-title">{stopping ? t("正在停止扫描…") : t("正在扫描清理位置")}</h2>
-          <p role="status">{progress ? t(progress.category) : t("正在准备…")}</p>
+          <p role="status">{progressFailed ? t("无法读取扫描进度，扫描仍在进行。") : progress ? t(progress.category) : t("正在准备…")}</p>
           <progress className="cleanup-progress" aria-label={t("扫描进度")} max={progress?.total} value={progress?.completed} />
         </div>
-        <button className="secondary-button" disabled={!progress || stopping} onClick={() => void stopCleanup()}>{t("停止扫描")}</button>
+        <button className="secondary-button" disabled={(!progress && !progressFailed) || stopping} onClick={() => void stopCleanup()}>{t("停止扫描")}</button>
       </section> : !scan ? <>
         <section className="cleanup-start space-card" aria-labelledby="cleanup-start-title">
           <span className="cleanup-symbol"><Icon name="cleanup" /></span>

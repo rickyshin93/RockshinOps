@@ -306,3 +306,46 @@ func BenchmarkClipboardTextSearch(b *testing.B) {
 		}
 	}
 }
+
+func TestClipboardClearRetiresEvictionQueuesAndPendingPreviews(t *testing.T) {
+	store := clipboardStore{dir: t.TempDir(), config: clipboardHistoryConfig{MaxEntries: 10, MaxHistoryBytes: 1 << 20}}
+	for _, format := range []string{"png", "txt"} {
+		clipboardTestRecord(t, store, clipboardContent{format: format, data: []byte("fixture")}, time.Now())
+	}
+	for _, item := range clipboardTestSearch(t, store, "", 0).Items {
+		if !item.ClipboardImage {
+			continue
+		}
+		path, _, err := store.entryPath(item.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := loadClipboardPreview(path, 112, func(string, int) ([]byte, error) { return []byte("thumb"), nil }); err != nil {
+			t.Fatal(err)
+		}
+		// The user clears history while a full-size preview is still rendering.
+		_, err = loadClipboardPreview(path, 1440, func(string, int) ([]byte, error) {
+			return []byte("preview"), store.clear()
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		clipboardCache.mu.Lock()
+		defer clipboardCache.mu.Unlock()
+		if _, ok := clipboardCache.preview[clipboardPreviewKey{path, 1440}]; ok {
+			t.Error("late image restored a cleared preview")
+		}
+		for _, key := range clipboardCache.previewOrder {
+			if key.path == path {
+				t.Errorf("preview queue retained a cleared item at %dpx", key.pixels)
+			}
+		}
+		for _, path := range clipboardCache.textOrder {
+			if filepath.Dir(path) == store.dir {
+				t.Error("text queue retained a cleared item")
+			}
+		}
+		return
+	}
+	t.Fatal("missing image fixture")
+}

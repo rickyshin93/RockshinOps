@@ -76,7 +76,7 @@ test("temperature color bands follow displayed values without changing native th
 test("CPU and GPU details link to the matching component maxima without substituting the die or battery", () => withIcons(() => {
   const state = {
     history: [], range: 60, page: "cpu", info: { machine: { platform: "darwin" } },
-    snapshot: { ...snapshot, cpu: { ready: false, cores: [], error: "" }, gpu: { available: true, usage: 15, memory: 100, name: "GPU" }, topCPU: [] },
+    snapshot: { ...snapshot, cpu: { ready: false, cores: [], error: "" }, gpu: { available: true, source: "IOAccelerator", usage: 15, memory: 100, name: "GPU" }, topCPU: [] },
   } as ViewState;
   const cpu = renderBody(state);
   expect(cpu).toContain('data-page="sensors"');

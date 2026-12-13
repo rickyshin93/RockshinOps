@@ -524,3 +524,25 @@ func TestCalculatorFormatPersistsWithoutRoundingLinkedArithmetic(t *testing.T) {
 		t.Fatal("invalid grouping must fail")
 	}
 }
+
+func TestPreviewEditingAnUnfinishedRowRecalculatesItsDependents(t *testing.T) {
+	s := calculatorTestSystem(t, filepath.Join(t.TempDir(), "preferences.json"))
+	first, err := s.CalculatorCommit("2+2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CalculatorCommit("#1*3"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CalculatorDeleteResult(first.CreatedAt); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := s.CalculatorPreviewEdit(first.CreatedAt, "2+3")
+	if err != nil || len(preview) != 2 || preview[1].Pending || preview[1].Result.Value != "5" || preview[0].Result.Value != "15" {
+		t.Fatalf("edited pending source and its dependent: %+v, %v", preview, err)
+	}
+	saved, err := s.CalculatorHistory()
+	if err != nil || !saved[1].Pending || saved[0].Error != errCalculationDependency.Error() {
+		t.Fatalf("preview changed saved rows: %+v, %v", saved, err)
+	}
+}

@@ -821,7 +821,7 @@
   "开始扫描": "Start scan",
   "当前位置": "Current location",
   "扫描已停止，保留上一次的结果。": "Scan stopped; the previous result is kept.",
-  "扫描整块磁盘，按实际占用找出最大的文件夹和文件，再逐层打开查看。": "Scan the whole disk to find the largest folders and files by space actually used, then open them level by level.",
+  "扫描整块磁盘，找出最大的文件夹和文件，再逐层打开查看。": "Scan the whole disk to find the largest folders and files, then open them level by level.",
   "扫描结果": "Scan result",
   "按实际占用统计；APFS 克隆和快照可能导致与系统数字略有出入": "Counted by space actually used; APFS clones and snapshots can make this differ slightly from system figures",
   "操作未完成：": "Action did not complete: ",

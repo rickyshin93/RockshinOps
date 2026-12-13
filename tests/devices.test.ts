@@ -36,6 +36,7 @@ test("permission denial routes to settings, and unsupported software volume cann
 test("audio controls retain output identity and volume drafts; scanned names are escaped", () => withIcons(() => {
   const html = devicesView({devices:data,deviceNetworks:[{ssid:"Test <Network>",signal:-55,band:"5 GHz",channel:52,secure:true}],deviceVolumeDraft:25});
   expect(html).toContain('data-device-volume="speaker"');
+  expect(html).toContain('data-row-key="volume-speaker"');
   expect(html).toContain('value="25"');
   expect(html).toContain('Test &lt;Network&gt;');
 }));

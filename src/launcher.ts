@@ -138,7 +138,8 @@ function row(r: LauncherResult): HTMLLIElement {
   copy.className = "launcher-copy";
   const title = document.createElement("span");
   title.className = "launcher-title";
-  title.textContent = r.kind === "calculation" ? formatCalculation({ value: r.title, approximate: !!r.approximate }, language, r.grouping) : r.title;
+  title.textContent = r.kind === "calculation" ? formatCalculation({ value: r.title, approximate: !!r.approximate }, language, r.grouping)
+    : r.kind === "conversion" && r.approximate ? `≈ ${r.title}` : r.title;
   const subtitle = document.createElement("span");
   subtitle.className = "launcher-subtitle";
   subtitle.textContent = r.subtitle;
@@ -293,9 +294,11 @@ function render() {
 }
 
 function search(preserveSelection = false) {
+  const wasConfirming = !!confirming;
   confirming = renderedConfirmation = "";
   refreshingClipboard = clipboardMode && preserveSelection;
   feedback = "";
+  if (wasConfirming) render();
   const query = input.value;
   const clipboard = clipboardMode;
   const next = operation.then(async () => {
@@ -325,6 +328,9 @@ function search(preserveSelection = false) {
     if (next !== request) return;
     console.error(reason);
     results = [];
+    selected = 0;
+    refreshingClipboard = false;
+    clearClipboardStatus();
     feedback = "搜索失败，请重试。";
     render();
   });
@@ -348,6 +354,7 @@ async function open(action: "open" | "reveal" | "copy", shift = false, confirmed
     const intent = processIntent(r, confirmedAtKeyDown, confirming);
     if (intent === "review") { confirming = r.id; render(); return; }
     confirming = renderedConfirmation = "";
+    if (intent === "confirm") render();
     resultAction = intent;
   }
   const pending = { appLaunch: isMac && r.kind === "app" && resultAction === "open" };
@@ -374,12 +381,16 @@ function resetClipboardView() {
   selected = 0;
   feedback = "";
   confirming = "";
+  input.value = "";
+  clearClipboardStatus();
+}
+
+function clearClipboardStatus() {
   pasteTarget = undefined;
   clipboardStatus = undefined;
   clipboardCount = 0;
   clipboardPinnedCount = 0;
   clipboardWarning = "";
-  input.value = "";
 }
 
 function setMode(clipboard: boolean) {
@@ -471,9 +482,11 @@ events.launcherShown.on(clipboard => { void show(clipboard); });
 events.launcherHidden.on(() => {
   presentation++;
   visible = false;
+  const wasConfirming = !!confirming;
   confirming = renderedConfirmation = "";
   positionHighlight();
-  if (clipboardMode) { resetClipboardView(); render(); }
+  if (clipboardMode) resetClipboardView();
+  if (clipboardMode || wasConfirming) render();
 });
 events.clipboardHistoryChanged.on(() => {
   if (visible && clipboardMode && !clipboardBusy) search(true);

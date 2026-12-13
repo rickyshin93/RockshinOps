@@ -224,7 +224,7 @@ func (s *System) Processes() metrics.ProcessList { return s.monitor.Processes() 
 func (s *System) Connections(ctx context.Context) (metrics.Connections, error) {
 	before := s.monitor.Processes()
 	connections, err := metrics.ReadConnections(ctx, time.Duration(s.config.ConnectionTimeoutSeconds)*time.Second, time.Duration(s.config.ConnectionSampleIntervalSeconds)*time.Second)
-	connections.BindListeners(before)
+	connections.BindProcesses(before)
 	return connections, err
 }
 

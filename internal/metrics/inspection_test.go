@@ -14,3 +14,16 @@ func TestConnectionRecordsKeepIPv6AndProcessOwnership(t *testing.T) {
 		t.Fatal("accepted invalid process")
 	}
 }
+
+func TestConnectionIdentitySurvivesProcessRefresh(t *testing.T) {
+	conns := Connections{Items: []Connection{
+		{PID: 42, Protocol: "TCP", State: "ESTABLISHED"},
+		{PID: 42, Protocol: "UDP"},
+	}}
+	conns.BindProcesses(ProcessList{Items: []Process{{PID: 42, Identity: "100"}}})
+	for _, c := range conns.Items {
+		if c.ProcessIdentity != "100" {
+			t.Errorf("%s row can adopt a new owner on PID reuse: %+v", c.Protocol, c)
+		}
+	}
+}

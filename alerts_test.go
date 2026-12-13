@@ -267,3 +267,19 @@ func TestDisabledAlertIgnoresLatePermissionError(t *testing.T) {
 		t.Fatal("completed delivery retained")
 	}
 }
+
+func TestAlertsRespectSlowerMetricsTicker(t *testing.T) {
+	c := alertConfig(t)
+	c.MetricsIntervalSeconds, c.SampleIntervalSeconds, c.ProcessIntervalSeconds = 10, 1, 1
+	c.AlertRules.CPUSeconds, c.AlertRules.DiskSeconds = 20, 20
+	var a alertMonitor
+	p := metrics.Process{PID: 42, Identity: "100", Name: "Worker", CPU: 100, CPUReady: true}
+	disk := metrics.Disk{CapacityFresh: true, Volume: storage.Volume{Total: 100e9, Available: 1e9}}
+	for _, second := range []int64{0, 10, 20, 30} {
+		at := time.Unix(second, 0)
+		got := a.check(AlertPreferences{CPU: true, Disk: true}, &c, metrics.Snapshot{UpdatedAt: at, Disk: disk}, metrics.ProcessList{UpdatedAt: at, Items: []metrics.Process{p}})
+		if (second == 20 && len(got) != 2) || (second != 20 && len(got) != 0) {
+			t.Errorf("at %d: expected both alerts once at 20s, got %v", second, got)
+		}
+	}
+}

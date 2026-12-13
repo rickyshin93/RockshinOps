@@ -21,6 +21,8 @@ func TestLauncherConversions(t *testing.T) {
 	now := time.UnixMilli(1700000000123).In(time.FixedZone("LOCAL", 8*3600))
 	for _, tc := range []struct{ query, want string }{
 		{"1700000000", "2023-11-15 06:13:20"}, {"1700000000123", "2023-11-15 06:13:20.123"}, {"now", "1700000000"},
+		{"08 B to b", "64"}, {"010 B to b", "80"}, {"9007199254740993 B to b", "72057594037927944"}, {"123456789012345 B to B", "123456789012345"},
+		{"0.00000000000001 C to F", "32.000000000000018"}, {"base64 decode YQ==\r\n", "a"},
 		{"1 Mb to MB", "0.125"}, {"1 B to b", "8"}, {"1 GiB to MiB", "1024"}, {"1GB in MB", "1000"}, {"1h转min", "60"}, {"1.5 km to m", "1500"}, {"-40 °F to °C", "-40"}, {"32 f to c", "0"},
 		{"255 to hex", "FF"}, {"hex 255", "FF"}, {"0xff", "255"}, {"0b101 to oct", "5"}, {"010 to bin", "1010"}, {"9007199254740993 to hex", "20000000000001"},
 		{"base64  一 ", "IOS4gCA="}, {"base64 decode 5L2g5aW9", "你好"}, {"b64d YQ", "a"}, {"url encode a b+c/", "a%20b%2Bc%2F"}, {"url decode %E4%B8%AD%2B", "中+"},
@@ -30,16 +32,19 @@ func TestLauncherConversions(t *testing.T) {
 			t.Errorf("%q: got %+v %q, want %q", tc.query, got, msg, tc.want)
 		}
 	}
+	if got, _ := launcherConversions("1 s to min", now); len(got) != 1 || !got[0].Approximate || got[0].Title != "0.016666666666667" {
+		t.Errorf("recurring conversion needs an approximation indicator: %+v", got)
+	}
 	items, _ := launcherConversions("now", now)
 	if len(items) != 2 || items[1].Title != "1700000000123" {
 		t.Errorf("milliseconds: %+v", items)
 	}
-	for _, q := range []string{"base64 decode ???", "base64 decode /w==", "urldecode %zz", "1 km to kg", "1 °km to m", "url decode"} {
+	for _, q := range []string{"base64 decode ???", "base64 decode \r\n", "base64 decode /w==", "urldecode %zz", "1 km to kg", "1 °km to m", "url decode"} {
 		if results, msg := launcherConversions(q, now); len(results) != 0 || msg == "" {
 			t.Errorf("invalid conversion %s: %+v %q", q, results, msg)
 		}
 	}
-	for _, q := range []string{"1+2.pdf", "1234", "airpods", "some file", "now.txt"} {
+	for _, q := range []string{"1+2.pdf", "1234", "airpods", "some file", "now.txt", "1minute", "2minutes", "3minutemeeting"} {
 		if results, msg := launcherConversions(q, now); len(results) != 0 || msg != "" {
 			t.Errorf("intercepted search %q", q)
 		}

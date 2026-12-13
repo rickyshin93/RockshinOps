@@ -131,7 +131,7 @@ func (a *alertMonitor) check(p AlertPreferences, c *Config, s metrics.Snapshot, 
 		v := s.Disk.Volume
 		if s.Disk.CapacityError != "" || v.Total == 0 {
 			a.disk.interrupt()
-		} else if a.disk.observe(s.UpdatedAt, v.Available < uint64(r.DiskGB)*1_000_000_000, c.SampleIntervalSeconds, r.DiskSeconds, r.RecoverySeconds) {
+		} else if a.disk.observe(s.UpdatedAt, v.Available < uint64(r.DiskGB)*1_000_000_000, max(c.MetricsIntervalSeconds, c.SampleIntervalSeconds), r.DiskSeconds, r.RecoverySeconds) {
 			add(diskAlert, localization.T("磁盘可用空间不足"), fmt.Sprintf(localization.T("当前用户可写空间已持续 %d 秒低于 %d GB，剩余 %s。"), r.DiskSeconds, r.DiskGB, storage.FormatCapacity(v.Available)))
 		}
 	}
@@ -171,7 +171,7 @@ func (a *alertMonitor) checkCPU(c *Config, list metrics.ProcessList) (peak metri
 		w := a.cpu[key]
 		if !p.CPUReady {
 			w.interrupt()
-		} else if w.observe(list.UpdatedAt, p.CPU >= float64(r.CPUPercent), c.ProcessIntervalSeconds, r.CPUSeconds, r.RecoverySeconds) {
+		} else if w.observe(list.UpdatedAt, p.CPU >= float64(r.CPUPercent), max(c.MetricsIntervalSeconds, c.ProcessIntervalSeconds), r.CPUSeconds, r.RecoverySeconds) {
 			count++
 			if p.CPU > peak.CPU {
 				peak = p

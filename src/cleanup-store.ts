@@ -8,6 +8,7 @@ type CleanupState = {
   scanning: boolean;
   stopping: boolean;
   progress: CleanupProgress | null;
+  progressFailed: boolean;
   moving: boolean;
   cancelled: boolean;
   error: string;
@@ -16,7 +17,7 @@ type CleanupState = {
 
 let state: CleanupState = {
   mode: "quick", scan: null, selected: new Set(), scanning: false, stopping: false,
-  progress: null, moving: false, cancelled: false, error: "", outcome: null,
+  progress: null, progressFailed: false, moving: false, cancelled: false, error: "", outcome: null,
 };
 const listeners = new Set<() => void>();
 
@@ -50,9 +51,11 @@ export function selectCleanup(paths: string[], checked: boolean) {
   set({ selected });
 }
 
+let scanRequest = 0;
 export async function scanCleanup() {
   if (state.scanning || state.moving) return;
-  set({ scanning: true, stopping: false, progress: null, cancelled: false, error: "", outcome: null });
+  scanRequest++;
+  set({ scanning: true, stopping: false, progress: null, progressFailed: false, cancelled: false, error: "", outcome: null });
   let active = true;
   let polling = false;
   const timer = setInterval(async () => {
@@ -60,9 +63,11 @@ export async function scanCleanup() {
     polling = true;
     try {
       const progress = await System.cleanupProgress();
-      if (active && progress.total > 0 && progress.category !== state.progress?.category) set({ progress });
-    } catch (error) {
-      if (active) set({ error: String(error) });
+      if (active && progress.total > 0 && (state.progressFailed || progress.category !== state.progress?.category || progress.completed !== state.progress?.completed)) {
+        set({ progress, progressFailed: false });
+      }
+    } catch {
+      if (active) set({ progressFailed: true });
     } finally { polling = false; }
   }, 250);
   try {
@@ -74,15 +79,16 @@ export async function scanCleanup() {
   } finally {
     active = false;
     clearInterval(timer);
-    set({ scanning: false, stopping: false, progress: null });
+    set({ scanning: false, stopping: false, progress: null, progressFailed: false });
   }
 }
 
 export async function stopCleanup() {
-  if (!state.scanning || state.stopping || !state.progress) return;
+  if (!state.scanning || state.stopping || (!state.progress && !state.progressFailed)) return;
+  const request = scanRequest;
   set({ stopping: true });
   try { await System.cancelCleanupScan(); }
-  catch (error) { set({ stopping: false, error: String(error) }); }
+  catch (error) { if (state.scanning && request === scanRequest) set({ stopping: false, error: String(error) }); }
 }
 
 export async function trashSelectedCleanup() {
@@ -102,7 +108,8 @@ export async function trashSelectedCleanup() {
 }
 
 export async function revealCleanup(path: string) {
-  if (!state.scan) return;
-  try { await System.revealCleanupItem(state.scan.id, path); }
-  catch (error) { set({ error: String(error) }); }
+  const scan = state.scan;
+  if (!scan) return;
+  try { await System.revealCleanupItem(scan.id, path); }
+  catch (error) { if (state.scan === scan && !state.scanning) set({ error: String(error) }); }
 }

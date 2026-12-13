@@ -1,9 +1,12 @@
 import { temperatureColorThresholds } from "../rockshinops.json";
 import { t, i18n } from "./i18n";
 export function capacityParts(bytes: number): { value: string; unit: string } {
-  if (bytes >= 1_000_000_000_000) return { value: (bytes / 1_000_000_000_000).toFixed(2), unit: "TB" };
-  if (bytes > 0 && bytes < 1_000_000_000) return { value: (bytes / 1_000_000).toFixed(1), unit: "MB" };
-  return { value: (bytes / 1_000_000_000).toFixed(1), unit: "GB" };
+  if (bytes === 0) return { value: "0.0", unit: "GB" };
+  if (bytes < 1_000) return { value: bytes.toFixed(0), unit: "B" };
+  if (bytes < 1_000_000) return { value: (Math.round(bytes / 100) / 10).toFixed(1), unit: "KB" };
+  if (bytes < 1_000_000_000) return { value: (Math.round(bytes / 100_000) / 10).toFixed(1), unit: "MB" };
+  if (bytes < 1_000_000_000_000) return { value: (Math.round(bytes / 100_000_000) / 10).toFixed(1), unit: "GB" };
+  return { value: (Math.round(bytes / 10_000_000_000) / 100).toFixed(2), unit: "TB" };
 }
 
 export function formatCapacity(bytes: number): string {
@@ -12,9 +15,7 @@ export function formatCapacity(bytes: number): string {
 }
 
 export function formatBytes(bytes: number): string {
-  if (bytes < 1_000) return `${bytes.toFixed(0)} B`;
-  if (bytes < 1_000_000) return `${(bytes / 1_000).toFixed(1)} KB`;
-  return formatCapacity(bytes);
+  return bytes === 0 ? "0 B" : formatCapacity(bytes);
 }
 
 export function memoryParts(bytes: number): { value: string; unit: string } {

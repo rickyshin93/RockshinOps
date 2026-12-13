@@ -1,3 +1,4 @@
+import { t } from "./i18n";
 import type { Connection, Process } from "./mygo";
 
 export type ConnectionSortKey = "process" | "host" | "port" | "protocol" | "state" | "rtt" | "download" | "upload" | "received" | "sent";
@@ -15,20 +16,43 @@ export function splitEndpoint(endpoint: string): { host: string; port: string } 
 
 const connectionCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
+export function connectionOwner(connection: Connection, byPID: Map<number, Process>) {
+  const identity = connection.processIdentity;
+  if (!identity || identity === "0") return undefined;
+  const process = byPID.get(connection.pid);
+  return process?.identity === identity ? process : undefined;
+}
+
+export function connectionStatus(status: string): string {
+  switch (status) {
+    case "ESTABLISHED": return t("已连接");
+    case "LISTEN": return t("监听中");
+    case "SYN_RECEIVED": case "SYN_SENT": case "SYN_RECV": case "SYN_RCVD": return t("连接中");
+    case "DELETE": case "TIME_WAIT": case "CLOSE_WAIT": case "FIN_WAIT1": case "FIN_WAIT2": case "FIN_WAIT_1": case "FIN_WAIT_2": case "LAST_ACK": case "CLOSING": return t("关闭中");
+    case "CLOSED": case "CLOSE": return t("已关闭");
+    case "NONE": return "—";
+    default: return status || "—";
+  }
+}
+
 export function connectionRows(items: Connection[], processes: Process[], query: string, sort: ConnectionSort | null = null) {
   const byPID = new Map(processes.map(process => [process.pid, process]));
   const search = query.trim().toLowerCase();
+  const labels = new Map<string, string>();
   const rows = items.map(connection => {
-    const sampled = byPID.get(connection.pid);
-    const stale = !!connection.processIdentity && connection.processIdentity !== sampled?.identity;
-    const process = stale ? undefined : sampled;
-    return { ...connection, stale, process: process?.name || connection.process, path: process?.app || "" };
-  }).filter(connection => !search || `${connection.process} ${connection.pid} ${connection.path} ${connection.protocol} ${connection.local} ${connection.remote} ${connection.state}`.toLowerCase().includes(search));
+    const process = connectionOwner(connection, byPID);
+    return { ...connection, stale: !process, process: process?.name || connection.process, path: process?.app || "" };
+  }).filter(row => {
+    if (!search) return true;
+    if (!labels.has(row.state)) labels.set(row.state, connectionStatus(row.state));
+    return `${row.process} ${row.pid} ${row.path} ${row.protocol} ${row.family} ${row.local} ${row.remote} ${row.state} ${labels.get(row.state)}`.toLowerCase().includes(search);
+  });
   if (sort) {
     const value = (row: typeof rows[number]) => sort.key === "host" || sort.key === "port"
       ? splitEndpoint(row.remote || row.local)[sort.key]
       : sort.key === "process" ? row.process || String(row.pid)
-      : sort.key === "protocol" || sort.key === "state" ? row[sort.key] : row.metrics?.[sort.key];
+      : sort.key === "state" ? (row.state === "NONE" ? "" : row.state)
+      : sort.key === "protocol" ? row.protocol : row.metrics?.[sort.key];
     rows.sort((a, b) => {
       const left = value(a), right = value(b);
       const missingLeft = left == null || left === "", missingRight = right == null || right === "";

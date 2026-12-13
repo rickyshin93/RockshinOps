@@ -1,11 +1,14 @@
 package main
 
 import (
+	"encoding/binary"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,23 +39,41 @@ var clipboardCache = struct {
 	preview      map[clipboardPreviewKey][]byte
 	previewOrder []clipboardPreviewKey
 	previewBytes int
+	previewEpoch uint64
 }{
 	text:    map[string]clipboardTextEntry{},
 	preview: map[clipboardPreviewKey][]byte{},
 }
 
-func loadClipboardText(path string) (clipboardTextEntry, error) {
+func loadClipboardText(path string, file clipboardFile) (clipboardTextEntry, error) {
 	clipboardCache.mu.Lock()
 	entry, ok := clipboardCache.text[path]
 	clipboardCache.mu.Unlock()
 	if ok {
 		return entry, nil
 	}
-	raw, err := os.ReadFile(path)
+	// Only the text prefix is searchable. A paired image may be many MiB.
+	f, err := os.Open(path)
 	if err != nil {
 		return clipboardTextEntry{}, err
 	}
-	plain, _, err := (clipboardContent{format: clipboardFileFormat(filepath.Base(path)), data: raw}).textParts()
+	defer f.Close()
+	size := file.bytes
+	if file.format != "txt" {
+		var n uint32
+		if err := binary.Read(f, binary.BigEndian, &n); err != nil {
+			return clipboardTextEntry{}, err
+		}
+		if int64(n) >= size-4 {
+			return clipboardTextEntry{}, errors.New("invalid clipboard text length")
+		}
+		size = int64(n)
+	}
+	raw := make([]byte, size)
+	if _, err := io.ReadFull(f, raw); err != nil {
+		return clipboardTextEntry{}, err
+	}
+	plain, _, err := (clipboardContent{format: "txt", data: raw}).textParts()
 	if err != nil {
 		return clipboardTextEntry{}, err
 	}
@@ -75,6 +96,7 @@ func loadClipboardText(path string) (clipboardTextEntry, error) {
 func loadClipboardPreview(path string, pixels int, render func(string, int) ([]byte, error)) ([]byte, error) {
 	key := clipboardPreviewKey{path: path, pixels: pixels}
 	clipboardCache.mu.Lock()
+	epoch := clipboardCache.previewEpoch
 	data, ok := clipboardCache.preview[key]
 	clipboardCache.mu.Unlock()
 	if ok {
@@ -86,7 +108,7 @@ func loadClipboardPreview(path string, pixels int, render func(string, int) ([]b
 	}
 	if len(data) <= clipboardPreviewCacheMax {
 		clipboardCache.mu.Lock()
-		if _, exists := clipboardCache.preview[key]; !exists {
+		if _, exists := clipboardCache.preview[key]; !exists && epoch == clipboardCache.previewEpoch {
 			for clipboardCache.previewBytes+len(data) > clipboardPreviewCacheMax && len(clipboardCache.previewOrder) > 0 {
 				oldest := clipboardCache.previewOrder[0]
 				clipboardCache.previewOrder = clipboardCache.previewOrder[1:]
@@ -106,14 +128,17 @@ func loadClipboardPreview(path string, pixels int, render func(string, int) ([]b
 
 func evictClipboardCache(path string) {
 	clipboardCache.mu.Lock()
+	clipboardCache.previewEpoch++
 	delete(clipboardCache.text, path)
-	for _, pixels := range []int{112, 1440} {
-		key := clipboardPreviewKey{path: path, pixels: pixels}
-		if old, ok := clipboardCache.preview[key]; ok {
-			clipboardCache.previewBytes -= len(old)
-			delete(clipboardCache.preview, key)
+	clipboardCache.textOrder = slices.DeleteFunc(clipboardCache.textOrder, func(name string) bool { return name == path })
+	clipboardCache.previewOrder = slices.DeleteFunc(clipboardCache.previewOrder, func(key clipboardPreviewKey) bool {
+		if key.path != path {
+			return false
 		}
-	}
+		clipboardCache.previewBytes -= len(clipboardCache.preview[key])
+		delete(clipboardCache.preview, key)
+		return true
+	})
 	clipboardCache.mu.Unlock()
 }
 
@@ -260,8 +285,18 @@ func (s clipboardStore) search(query string, limit int, includeSnippets bool, re
 				break
 			}
 			item := LauncherResult{ID: "clipboard:" + file.name, Kind: "clipboard", Subtitle: file.at.Local().Format("01-02 15:04"), ClipboardPinned: file.pinned}
-			if clipboardTextFormat(file.format) {
-				entry, err := loadClipboardText(filepath.Join(s.dir, file.name))
+			format, paired := strings.CutSuffix(file.format, "+txt")
+			item.ClipboardImage = !clipboardTextFormat(file.format)
+			if item.ClipboardImage {
+				item.ClipboardImageText = paired
+				item.Title = localization.T("图片")
+				item.Subtitle = strings.ToUpper(format) + " · " + item.Subtitle
+			}
+			if !item.ClipboardImage || (query != "" && !strings.Contains("image screenshot 图片 截图 "+format, query)) {
+				if item.ClipboardImage && !paired {
+					continue
+				}
+				entry, err := loadClipboardText(filepath.Join(s.dir, file.name), file)
 				if err != nil {
 					return err
 				}
@@ -269,13 +304,6 @@ func (s clipboardStore) search(query string, limit int, includeSnippets bool, re
 					continue
 				}
 				item.Title = entry.preview
-			} else {
-				if query != "" && !strings.Contains("image screenshot 图片 截图 "+file.format, query) {
-					continue
-				}
-				item.Title, item.ClipboardImage = localization.T("图片"), true
-				item.ClipboardImageText = strings.HasSuffix(file.format, "+txt")
-				item.Subtitle = strings.ToUpper(file.format) + " · " + item.Subtitle
 			}
 			result.Items = append(result.Items, item)
 		}

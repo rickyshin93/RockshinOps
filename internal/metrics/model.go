@@ -32,6 +32,7 @@ type Memory struct {
 
 type GPU struct {
 	Name      string  `json:"name"`
+	Source    string  `json:"source"`
 	Usage     float64 `json:"usage"`
 	Memory    uint64  `json:"memory"`
 	Available bool    `json:"available"`

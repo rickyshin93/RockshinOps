@@ -34,7 +34,10 @@ func readLinuxBattery(root string) Battery {
 				fields[strings.TrimPrefix(key, "POWER_SUPPLY_")] = value
 			}
 		}
-		if fields["TYPE"] == "Battery" && fields["SCOPE"] != "Device" && fields["PRESENT"] != "0" {
+		if fields["SCOPE"] == "Device" || fields["PRESENT"] == "0" {
+			continue
+		}
+		if fields["TYPE"] == "Battery" {
 			// One battery panel: select the first system battery in sysfs name order.
 			if battery == nil {
 				battery = fields
@@ -56,12 +59,18 @@ func readLinuxBattery(root string) Battery {
 		return b
 	}
 	b.Percent = percent
-	b.Charging = battery["STATUS"] == "Charging"
-	if battery["STATUS"] == "" {
+	status := battery["STATUS"]
+	switch status {
+	case "Charging":
+		b.Charging, b.ExternalPower = true, true
+	case "Discharging", "Full", "Not charging":
+	default:
 		b.Error = localization.T("Battery status unavailable")
 	}
 	optional := func(key string) *float64 {
-		value, err := parseSysNumber(battery[key])
+		// These uevent fields are integral micro-units, counts or seconds.
+		n, err := strconv.ParseInt(battery[key], 10, 64)
+		value := float64(n)
 		if err != nil {
 			return nil
 		}
@@ -77,14 +86,8 @@ func readLinuxBattery(root string) Battery {
 	if value := optional("TEMP"); value != nil {
 		b.Temperature = ptr(*value / 10)
 	}
-	if value := optional("CYCLE_COUNT"); value != nil {
-		v := int(*value)
+	if v, err := strconv.Atoi(battery["CYCLE_COUNT"]); err == nil && v >= 0 {
 		b.Cycles = &v
-	}
-	if power := optional("POWER_NOW"); power != nil {
-		b.Watts = ptr(*power / 1e6)
-	} else if current, voltage := optional("CURRENT_NOW"), optional("VOLTAGE_NOW"); current != nil && voltage != nil {
-		b.Watts = ptr(*current * *voltage / 1e12)
 	}
 	for _, unit := range []string{"ENERGY", "CHARGE"} {
 		full, design := optional(unit+"_FULL"), optional(unit+"_FULL_DESIGN")
@@ -93,13 +96,48 @@ func readLinuxBattery(root string) Battery {
 			break
 		}
 	}
-	if seconds := optional("TIME_TO_EMPTY_NOW"); seconds != nil && !b.Charging {
-		b.Minutes = int(*seconds / 60)
-	} else if energy := optional("ENERGY_NOW"); energy != nil && b.Watts != nil && *b.Watts > 0 && battery["STATUS"] == "Discharging" {
-		b.Minutes = int(*energy / 1e6 / *b.Watts * 60)
+	if !b.Charging && status != "Discharging" {
+		return b
 	}
-	if b.Watts != nil && battery["STATUS"] == "Discharging" {
-		*b.Watts = -*b.Watts
+	current, power := optional("CURRENT_NOW"), optional("POWER_NOW")
+	if voltage := optional("VOLTAGE_NOW"); power == nil && current != nil && voltage != nil {
+		power = ptr(*current * *voltage / 1e6)
+	}
+	if power != nil {
+		b.Watts = ptr(*power / 1e6)
+		if !b.Charging {
+			*b.Watts = -*b.Watts
+		}
+	}
+	timeKey := "TIME_TO_EMPTY_NOW"
+	if b.Charging {
+		timeKey = "TIME_TO_FULL_NOW"
+	}
+	if seconds := optional(timeKey); seconds != nil {
+		b.Minutes = int(*seconds / 60)
+		return b
+	}
+	// Estimate only from matching micro-units (Wh/W or Ah/A).
+	for _, pair := range []struct {
+		unit string
+		rate *float64
+	}{{"ENERGY", power}, {"CHARGE", current}} {
+		now := optional(pair.unit + "_NOW")
+		if now == nil || pair.rate == nil || *pair.rate == 0 {
+			continue
+		}
+		remaining := *now
+		if b.Charging {
+			full := optional(pair.unit + "_FULL")
+			if full == nil || *full < *now {
+				continue
+			}
+			remaining = *full - *now
+		}
+		if minutes := remaining / *pair.rate * 60; minutes < math.MaxInt {
+			b.Minutes = int(minutes)
+			break
+		}
 	}
 	return b
 }

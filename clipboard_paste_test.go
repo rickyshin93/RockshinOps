@@ -65,6 +65,15 @@ func TestClipboardImageWithPlainAlternative(t *testing.T) {
 	if len(items) != 1 || !items[0].ClipboardImage || !items[0].ClipboardImageText {
 		t.Fatal(items)
 	}
+	for _, limit := range []int{0, 1} {
+		matches := clipboardTestSearch(t, store, "ABC", limit).Items
+		if len(matches) != 1 || matches[0].ID != items[0].ID || !matches[0].ClipboardImageText {
+			t.Errorf("lost text search on mixed entry: %+v", matches)
+		}
+		if got := clipboardTestSearch(t, store, "PNGdata", limit).Items; len(got) != 0 {
+			t.Fatalf("searched binary image bytes: %+v", got)
+		}
+	}
 	item, err := store.copyEntry(items[0].ID)
 	if err != nil {
 		t.Fatal(err)

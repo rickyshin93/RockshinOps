@@ -285,6 +285,7 @@ export interface FileOutcome {
 
 export interface GPU {
   name: string;
+  source: string;
   usage: number;
   memory: number;
   available: boolean;

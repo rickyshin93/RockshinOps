@@ -150,6 +150,7 @@ func (s *System) CalculatorPreviewEdit(createdAt time.Time, expression string, b
 		return nil, err
 	}
 	history[index].Expression = strings.TrimSpace(expression)
+	history[index].Pending = false
 	preview := history[:index+1]
 	recalculateCalculatorRows(preview, calculationReferences(history[index+1:]), format.DecimalPlaces)
 	return preview, nil

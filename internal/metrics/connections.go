@@ -40,9 +40,18 @@ func ReadConnections(ctx context.Context, timeout, interval time.Duration) (Conn
 	return readConnections(ctx, timeout, interval)
 }
 
-// BindListeners uses process identities sampled before the socket enumeration.
-// The close action rechecks both the socket and the identity against the OS.
+// BindProcesses keeps each socket tied to its sampled owner across process
+// refreshes. Closing a port separately requires a verified TCP listener.
+func (c Connections) BindProcesses(before ProcessList) {
+	c.bindProcesses(before, false)
+}
+
+// BindListeners restricts launcher actions to listening TCP sockets.
 func (c Connections) BindListeners(before ProcessList) {
+	c.bindProcesses(before, true)
+}
+
+func (c Connections) bindProcesses(before ProcessList, listenersOnly bool) {
 	if before.Error != "" {
 		return
 	}
@@ -53,7 +62,7 @@ func (c Connections) BindListeners(before ProcessList) {
 		}
 	}
 	for i := range c.Items {
-		if c.Items[i].Protocol == "TCP" && c.Items[i].State == "LISTEN" {
+		if !listenersOnly || (c.Items[i].Protocol == "TCP" && c.Items[i].State == "LISTEN") {
 			c.Items[i].ProcessIdentity = identities[c.Items[i].PID]
 		}
 	}

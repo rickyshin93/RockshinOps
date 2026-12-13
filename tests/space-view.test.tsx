@@ -23,7 +23,9 @@ let purgeResponse: Promise<SpaceTrashOutcome> | undefined;
 let prepareResponse: Promise<TrashReview> | undefined;
 const discardedReviews: number[] = [];
 let pending: { reject: (error: Error) => void } | null = null;
+let discardError = false;
 let cancellationError = "scan cancelled";
+let cancelResponse: Promise<void> | undefined;
 let listingOverride: ((path: string) => Promise<SpaceListing> | undefined) | undefined;
 const volume = { name: "Macintosh HD", mount: "/", format: "apfs", total: 500e9, available: 150e9 };
 const previous = { mygo: (globalThis as any).mygo, document: globalThis.document };
@@ -35,11 +37,14 @@ beforeAll(async () => {
     switch (method) {
       case "System.ScanSpace": return pending ? new Promise((_, reject) => { pending = { reject }; }) : summary;
       case "System.SpaceListing": return listingOverride?.(String(args[0])) ?? (args[0] === "/Users" ? { entry: users, ancestors: [root], children: [iso, other] } : { entry: root, ancestors: [], children: [users, other] });
-      case "System.CancelScan": pending?.reject(new Error(cancellationError)); return;
+      case "System.CancelScan":
+        if (cancelResponse) return cancelResponse;
+        pending?.reject(new Error(cancellationError));
+        return;
       case "System.TrashSpaceItem": return trashResponse ?? { ...summary, largest: [] };
       case "System.EmptySpaceTrash": return purgeResponse;
       case "System.PrepareSpaceTrash": return prepareResponse;
-      case "System.DiscardTrashReview": discardedReviews.push(Number(args[0])); return;
+      case "System.DiscardTrashReview": if (discardError) throw new Error("release failed"); discardedReviews.push(Number(args[0])); return;
       case "System.SpaceProgress": return { scanning: true, files: 10, bytes: 1e9, skipped: 0, path: "/Users" };
       default: throw new Error(method);
     }
@@ -101,12 +106,16 @@ test("folder responses respect the latest folder or tab selection", async () => 
 
 test("a successful trash move survives a failed folder refresh", async () => {
   await scanSpace();
+  await openFolder("/Users");
+  expect(render()).toContain("Move “big.iso” to Trash");
   listingOverride = async () => { throw new Error("listing failed"); };
   await trashItem(iso);
   listingOverride = undefined;
   expect(spaceStore.get().summary?.largest).toEqual([]);
   expect(spaceStore.get().notice?.kind).toBe("trashed");
   expect(render()).toContain("listing failed");
+  expect(render()).not.toContain("Move “big.iso” to Trash");
+  expect(render()).toContain("Retry");
 });
 
 test("a real scan error is visible even when stop was requested", async () => {
@@ -186,4 +195,109 @@ test("an invalidated or empty preparation releases its backend review", async ()
   expect(discardedReviews.at(-1)).toBe(34);
   expect(spaceStore.get().notice?.kind).toBe("trashEmpty");
   prepareResponse = undefined;
+});
+
+test("cancelling the initial scan does not promise a nonexistent previous scan", async () => {
+  invalidateSpace();
+  pending = { reject() {} };
+  const running = scanSpace();
+  await stopScan();
+  await running;
+  pending = null;
+  expect(render()).toContain("Scan stopped.");
+  expect(render()).not.toContain("previous result");
+});
+
+test("switching tabs during a post-move reload cannot restore the old listing", async () => {
+  await scanSpace();
+  await openFolder("/Users");
+  const pendingOpen = Promise.withResolvers<SpaceListing>();
+  const afterMove = Promise.withResolvers<SpaceListing>();
+  listingOverride = () => pendingOpen.promise;
+  const opening = openFolder("/");
+  const refreshing = Promise.withResolvers<void>();
+  listingOverride = () => { refreshing.resolve(); return afterMove.promise; };
+  const moving = trashItem(iso);
+  await refreshing.promise;
+  showTab("files");
+  pendingOpen.resolve({ entry: root, ancestors: [], children: [users] });
+  afterMove.resolve({ entry: root, ancestors: [], children: [users] });
+  await Promise.all([opening, moving]);
+  listingOverride = undefined;
+  expect(spaceStore.get().tab).toBe("files");
+  showTab("folders");
+  expect(render()).not.toContain("Move “big.iso” to Trash");
+  expect(spaceStore.get().listing).not.toBeNull();
+});
+
+test("a failed review release is not replaced with an empty-trash notice", async () => {
+  await scanSpace();
+  discardError = true;
+  prepareResponse = Promise.resolve({ ...reviewedTrash, count: 0, items: [] });
+  try {
+    await prepareTrash();
+    expect(spaceStore.get().notice).toEqual({ kind: "error", message: "release failed" });
+  } finally {
+    discardError = false;
+    prepareResponse = undefined;
+  }
+});
+
+test("a scan error after invalidation does not reappear on the cleared page", async () => {
+  pending = { reject() {} };
+  const running = scanSpace();
+  invalidateSpace();
+  pending.reject(new Error("obsolete scan"));
+  pending = null;
+  await running;
+  expect(spaceStore.get().notice).toBeNull();
+  expect(spaceStore.get().scanning).toBe(false);
+});
+
+test("a late cancel failure cannot overwrite a newer disk scan", async () => {
+  const cancel = Promise.withResolvers<void>();
+  cancelResponse = cancel.promise;
+  const first = scanSpace();
+  const stopping = stopScan();
+  await first;
+  cancelResponse = undefined;
+  pending = { reject() {} };
+  const next = scanSpace();
+  try {
+    cancel.reject(new Error("obsolete cancellation"));
+    await stopping;
+    expect(spaceStore.get().notice).toBeNull();
+    expect(spaceStore.get().scanning).toBe(true);
+  } finally {
+    await stopScan();
+    await next;
+    pending = null;
+  }
+});
+
+test("the disk scan cannot be stopped after the result arrives while the root folder loads", async () => {
+  const loading = Promise.withResolvers<void>();
+  const folder = Promise.withResolvers<SpaceListing>();
+  listingOverride = () => { loading.resolve(); return folder.promise; };
+  const running = scanSpace();
+  try {
+    await loading.promise;
+    const start = calls.length;
+    await stopScan();
+    expect(calls.slice(start)).not.toContain("System.CancelScan");
+    expect(spaceStore.get().scanning).toBe(false);
+  } finally {
+    folder.resolve({ entry: root, ancestors: [], children: [users, other] });
+    listingOverride = undefined;
+    await running;
+  }
+});
+
+test("a scan larger than the volume's used space cannot shrink the free-space bar", async () => {
+  await scanSpace();
+  const props = { volume: { ...volume, available: 400e9 }, capacityError: "", isMacOS: false, openDiskAccess() {} };
+  const html = renderToStaticMarkup(createElement(I18nextProvider, { i18n }, createElement(SpaceView, props)));
+  expect(html).not.toContain("APFS");
+  const total = [...html.matchAll(/flex-grow:(\d+)/g)].reduce((sum, match) => sum + Number(match[1]), 0);
+  expect(total).toBe(volume.total);
 });

@@ -14,11 +14,11 @@ import { singleFlight } from "./single-flight";
 import { installSortControl } from "./dropdown";
 import { nextConnectionSort, type ConnectionSortKey } from "./connections";
 import { listeningPorts, portActionKey } from "./ports";
-import { alertKinds, menuBarChoices, preferencesDirty } from "./settings";
+import { alertKinds, menuBarChoices, preferencesDirty, restoreFailedPreferences } from "./settings";
 import type { CalculatorDraft } from "./react-pages";
 import { clipboardIntent, pasteError } from "./clipboard-ui";
 import { showClipboardPreview, showClipboardSnippetDialog } from "./clipboard-view";
-import { actionControls, canQuit, matchesSelection, selectedProcess, connectionSubtitle, processSubtitle, filterControls, metricPages, navigation, pages, renderBody, type Page, type ViewState } from "./views";
+import { actionControls, canQuit, matchesSelection, selectedProcess, connectionSubtitle, processSubtitle, filterControls, hasNetworkCounters, metricPages, navigation, pages, renderBody, type Page, type ViewState } from "./views";
 
 const el = (id: string) => document.getElementById(id)!;
 const hasClipboardHistory = isMyGo() && navigator.userAgent.includes("Mac");
@@ -94,6 +94,11 @@ function playEntrance() {
   scroll.setAttribute("data-entering", "");
   clearTimeout(entranceTimer);
   entranceTimer = window.setTimeout(() => scroll.removeAttribute("data-entering"), 900);
+}
+function renderListFromTop(filters = false) {
+  const scroll = el("page-body").querySelector<HTMLElement>(".activity-scroll") ?? el("content-scroll");
+  scroll.scrollTop = 0;
+  render(filters);
 }
 function render(filters = false) {
   renderFilters ||= filters;
@@ -218,13 +223,13 @@ function renderSidebarMetrics() {
   const s = state.snapshot;
   if (!s) return;
   el("nav-cpu").textContent = s.cpu.ready ? percent(s.cpu.usage) : "—";
-  el("nav-memory").textContent = !s.memory.error ? percent(s.memory.used / s.memory.total * 100) : "—";
-  el("nav-disk").textContent = s.disk.capacityError ? "—" : formatCapacity(s.disk.volume.available);
+  el("nav-memory").textContent = !s.memory.error && s.memory.total > 0 ? percent(s.memory.used / s.memory.total * 100) : "—";
+  el("nav-disk").textContent = s.disk.capacityError || !s.disk.volume.total ? "—" : formatCapacity(s.disk.volume.available);
   el("nav-gpu").textContent = s.gpu.available ? percent(s.gpu.usage) : "—";
   el("nav-gpu").title = s.gpu.available ? t("GPU 使用率") : s.gpu.error || t("不可用");
   const networkReady = s.network.ready && !s.network.error;
   el("nav-network").textContent = networkReady ? `↓ ${formatRate(s.network.download)}` : "—";
-  el("nav-network").title = networkReady ? t("下载") : s.network.error || t("采样中");
+  el("nav-network").title = networkReady ? t("下载") : s.network.error || (hasNetworkCounters(s.network) ? t("采样中") : t("不可用"));
   el("nav-sensors").textContent = s.sensors.dieTemperature == null ? "—" : `${s.sensors.dieTemperature.toFixed(1)}°`;
   el("nav-sensors").title = t("HID 芯片传感器最高读数，非 CPU 核心温度。");
   const batteryAvailable = !s.battery.error && s.battery.present;
@@ -260,7 +265,7 @@ async function loadProcesses(live = false, force = false) {
     if (live && state.paused) return;
     state.processes = result; state.processError = state.processes.error; recordProcessSample();
   }
-  catch (reason) { state.processError = String(reason); }
+  catch (reason) { if (!live || !state.paused) state.processError = String(reason); }
 }
 const refreshProcessView = singleFlight(async () => {
   await loadProcesses(true);
@@ -270,11 +275,14 @@ const refreshConnectionView = singleFlight(async () => {
   await connections(true);
   if (state.page === "connections" && !state.paused && !document.hidden) render();
 });
-async function readHistory(snapshot: Snapshot, live = false) {
+function queueSnapshot(snapshot: Snapshot) {
+  if (!queuedSnapshot || snapshot.sequence >= queuedSnapshot.sequence) queuedSnapshot = snapshot;
+}
+async function readHistory(snapshot: Snapshot, live: boolean) {
   const historySeconds = state.info!.historySeconds;
   const last = state.snapshot?.historyGeneration === snapshot.historyGeneration ? state.history.at(-1) : undefined;
   const incoming = last ? await System.historySince(last.at) : await System.history();
-  if (live && state.paused) return;
+  if (live && state.paused) return queueSnapshot(snapshot);
   if (!state.snapshot || snapshot.sequence >= state.snapshot.sequence) {
     if (state.snapshot?.historyGeneration !== snapshot.historyGeneration) {
       state.history = [];
@@ -288,8 +296,7 @@ async function receive(snapshot: Snapshot) {
   if (stopped || !state.info) return;
   if (state.snapshot && snapshot.sequence < state.snapshot.sequence) return;
   if (updating || state.paused || document.hidden) {
-    if (!queuedSnapshot || snapshot.sequence >= queuedSnapshot.sequence) queuedSnapshot = snapshot;
-    return;
+    return queueSnapshot(snapshot);
   }
   updating = true;
   queuedSnapshot = null;
@@ -299,7 +306,7 @@ async function receive(snapshot: Snapshot) {
   try {
     await readHistory(snapshot, true);
     if (state.paused || stopped) return;
-    if (document.hidden) { queuedSnapshot ||= snapshot; return; }
+    if (document.hidden) return queueSnapshot(snapshot);
     if (errorKind === "data") error("");
     if (epoch === navigationEpoch) {
       const cleanupDiskChanged = state.page === "cleanup" && (
@@ -323,8 +330,11 @@ async function receive(snapshot: Snapshot) {
     if (state.page === "devices") void loadDevices();
     if (state.page === "launcher" && state.launcher?.indexing) void loadLauncherSettings();
     if (state.page === "settings" && state.preferences) void refreshTrayPreview();
-  } catch (reason) { error(`${t("读取历史失败：")}${String(reason)}${t("。当前显示上次成功的数据。")}`); render(); }
-  finally {
+  } catch (reason) {
+    if (state.paused || stopped) return;
+    error(`${t("读取历史失败：")}${String(reason)}${t("。当前显示上次成功的数据。")}`);
+    render();
+  } finally {
     updating = false;
     if (queuedSnapshot && !state.paused && !document.hidden && !stopped) void receive(queuedSnapshot);
   }
@@ -346,13 +356,13 @@ async function openFullDiskAccessSettings() {
   catch (reason) { error(t("无法打开系统设置：{{error}}", { error: String(reason) }), "action"); }
 }
 async function connections(live = false, force = false) {
-  if (!force && state.connections && !state.connectionError && Date.now() - connectionTime < state.info!.processRefreshSeconds * 1000) return;
-  connectionTime = Date.now();
+  if (!force && state.connections && !state.connectionError && performance.now() - connectionTime < state.info!.processRefreshSeconds * 1000) return;
+  connectionTime = performance.now();
   try {
     const result = await readConnections(force);
     if (live && state.paused && state.page === "connections") return;
     state.connections = result; state.connectionError = "";
-    connectionTime = Date.now();
+    connectionTime = performance.now();
   } catch (reason) {
     if (!live || !state.paused || state.page !== "connections") state.connectionError = String(reason);
   }
@@ -363,7 +373,7 @@ function preloadInspection() {
   const preload = () => {
     if (stopped) return;
     // Forms load on first navigation; keep inspection data warm for the tables.
-    void loadProcesses().then(() => {
+    void loadProcesses(true).then(() => {
       if (!state.paused && ["processes", "apps", "connections"].includes(state.page)) render();
     });
     void connections(true).then(() => {
@@ -380,19 +390,22 @@ async function refresh(reinitialize = false) {
     return;
   }
   if (!isMyGo()) { error(t("实时数据仅在 RockshinOps 桌面应用中可用。请运行 bun run dev 启动应用。")); return; }
+  const live = !state.paused;
   reactPageError = "";
   state.busy = true; error(""); render();
   try {
     if (reinitialize || !state.info) await initialize();
     else {
       const snapshot = await System.refresh();
-      await readHistory(snapshot);
+      await readHistory(snapshot, live);
+      if (live && state.paused) return;
     }
-    if (["processes", "apps", "connections"].includes(state.page)) await loadProcesses(false, true);
-    if (state.page === "connections") await connections(false, true);
+    if (["processes", "apps", "connections"].includes(state.page)) await loadProcesses(live, true);
+    if (state.page === "connections") await connections(live, true);
     if (state.page === "devices") await loadDevices(true);
-  } catch (reason) { error(`${t("连接采集服务失败：")}${String(reason)}${t("。可再次点击刷新重试。")}`); }
-  finally {
+  } catch (reason) {
+    if (!live || !state.paused) error(`${t("连接采集服务失败：")}${String(reason)}${t("。可再次点击刷新重试。")}`);
+  } finally {
     state.busy = false;
     render();
     if (reinitializeAfterRefresh) {
@@ -406,7 +419,8 @@ const updateCalculatorInputSource = calculatorInputTransitions(active => System.
   error(`${t("无法切换计算器输入法：")}${String(reason)}`);
 });
 
-async function navigate(page: Page, query = "") {
+async function navigate(page: Page, target?: ViewState["processTarget"]) {
+  const query = target ? ("app" in target ? target.app : String(target.pid)) : "";
   const current = navigationTarget || state;
   if (page === current.page && query === current.query) return;
   const epoch = ++navigationEpoch;
@@ -422,9 +436,18 @@ async function navigate(page: Page, query = "") {
   }
   navigationTarget = null;
   if (state.page === "clipboard") clearClipboardView();
-  if (state.page === "devices" && !writingDisplay) displayDrafts.clear();
+  if (state.page === "devices") {
+    if (!writingDisplay) displayDrafts.clear();
+    state.deviceVolumeDraft = null;
+    state.deviceVolumeTarget = null;
+  }
   state.page = page; state.query = query; state.selectedProcess = null;
-  if (!metricPages.includes(page)) state.paused = false;
+  state.processTarget = target;
+  if (target) { state.processScope = "all"; state.onlyMine = false; state.processHistory = []; }
+  if (state.paused && !metricPages.includes(page)) {
+    state.paused = false;
+    if (queuedSnapshot) void receive(queuedSnapshot);
+  }
   if (page === "apps" && !["cpu", "memory", "name"].includes(state.sort)) state.sort = "cpu";
   el("content-scroll").scrollTop = 0; render(true);
   if (page === "settings") {
@@ -451,7 +474,18 @@ async function navigate(page: Page, query = "") {
 const readDeviceState = singleFlight(() => System.devices());
 const refreshDeviceState = singleFlight(() => System.refreshDevices());
 function applyDeviceState(next: DeviceState) {
-  if (!state.devices || next.sequence >= state.devices.sequence) state.devices = next;
+  if (state.devices && next.sequence < state.devices.sequence) return;
+  state.devices = next;
+  if (state.deviceVolumeTarget && (state.deviceVolumeTarget !== next.audio.defaultId || !next.audio.volumeSettable || next.audio.volume == null)) {
+    state.deviceVolumeDraft = null;
+    state.deviceVolumeTarget = null;
+    queuedVolume = null;
+  }
+  if (next.wifi.location !== "allowed" || !next.wifi.powered) {
+    state.deviceNetworks = null;
+    state.deviceScanAt = undefined;
+    state.deviceScanError = "";
+  }
 }
 let displayRequest = 0;
 const displayWrites = new Map<string, { id: string; control: string; value: number }>();
@@ -464,11 +498,12 @@ async function loadDisplays(force: boolean) {
     const displays = await System.displayControls(force);
     if (request !== displayRequest) return;
     state.displays = displays;
+    state.displayReadFailed = false;
     if (force) state.displayError = "";
   } catch {
     if (request !== displayRequest) return;
     state.displays = undefined;
-    state.displayError = t("无法读取外接显示器，请刷新。");
+    state.displayReadFailed = true;
   }
   if (state.page === "devices") render();
 }
@@ -501,14 +536,21 @@ async function commitDisplay(slider: HTMLInputElement) {
   if (state.displayError) void loadDisplays(false);
   if (state.page === "devices") render();
 }
+let deviceReadRequest = 0;
 async function loadDevices(force = false) {
   if (state.deviceBusy) return;
+  const request = ++deviceReadRequest;
   try {
-    applyDeviceState(force ? await refreshDeviceState() : await readDeviceState());
+    const devices = force ? await refreshDeviceState() : await readDeviceState();
+    if (request !== deviceReadRequest && (!state.devices || devices.sequence <= state.devices.sequence)) return;
+    applyDeviceState(devices);
     if (state.devices?.supported) void loadDisplays(force);
     state.deviceReadError = "";
   }
-  catch (reason) { state.deviceReadError = String(reason); }
+  catch (reason) {
+    if (request !== deviceReadRequest) return;
+    state.deviceReadError = String(reason);
+  }
   if (state.page === "devices") render();
 }
 let deviceVolumeRevision = 0;
@@ -522,7 +564,10 @@ async function deviceAction(action: string, id: string, value = 0, volumeRevisio
   try {
     if (action === "scan") {
       state.deviceScanError = "";
-      state.deviceNetworks = await System.scanWiFi();
+      const networks = await System.scanWiFi();
+      const wifi = state.devices?.wifi;
+      if (!wifi?.powered || wifi.location !== "allowed") return;
+      state.deviceNetworks = networks;
       state.deviceScanAt = new Date().toISOString();
     } else {
       applyDeviceState(await System.deviceAction(action, id, value));
@@ -590,8 +635,7 @@ async function copyPortAddress(address: string) {
   render();
 }
 async function inspectPortProcess(pid: number, identity: string) {
-  state.processScope = "all"; state.onlyMine = false; state.processHistory = [];
-  await navigate("processes", String(pid));
+  await navigate("processes", { pid, identity });
   if (state.page !== "processes" || state.query !== String(pid)) return;
   state.selectedProcess = { pid, identity }; recordProcessSample(); render();
 }
@@ -621,9 +665,12 @@ const loadSettings = singleFlight(async () => {
   if (state.page === "devices") render();
   if (state.page === "settings") { render(); void refreshTrayPreview(); }
 });
+let alertRequest = 0;
 async function loadAlertError() {
-  try { state.alertError = await System.alertError(); }
-  catch { state.alertError = "unavailable"; }
+  const request = ++alertRequest;
+  const status = await System.alertError().catch(() => "unavailable");
+  if (request !== alertRequest) return;
+  state.alertError = status;
   if (state.page === "settings") render();
 }
 function loadSettingsStatus() {
@@ -639,6 +686,7 @@ async function loadStartupSettings() {
     state.startup = startup; state.startupError = "";
   } catch (reason) {
     if (request !== startupRequest) return;
+    state.startup = null;
     state.startupError = `${t("无法读取设置：")}${String(reason)}`;
   }
   if (state.page === "settings") render();
@@ -688,6 +736,7 @@ async function loadClipboard() {
   } catch (reason) {
     if (request !== clipboardRequest) return;
     console.error(reason);
+    state.clipboardHistory = null;
     state.clipboardReadError = true;
   }
   render();
@@ -784,8 +833,8 @@ async function saveSettings() {
   if (state.preferencesBusy || !preferencesDirty(state)) return;
   state.preferencesBusy = true; state.preferencesError = "";
   try {
-    while (preferencesDirty(state)) {
-      state.preferences = await System.savePreferences({
+    while (state.preferences && preferencesDirty(state)) {
+      const pending = {
         alerts: { ...state.alertDraft },
         displayKeys: state.displayKeysDraft,
         hideDockOnClose: state.hideDockDraft,
@@ -793,14 +842,16 @@ async function saveSettings() {
         language: state.languageDraft,
         updateUseSystemProxy: state.updateProxyDraft,
         sidebarTools: { ...state.sidebarToolsDraft },
-      });
+      };
+      try {
+        state.preferences = await System.savePreferences(pending);
+      } catch (reason) {
+        restoreFailedPreferences(state, state.preferences, pending);
+        renderSidebarTools();
+        state.preferencesError = `${t("保存失败，设置已恢复：")}${String(reason)}${t("。请重试。")}`;
+      }
     }
-  } catch (reason) {
-    if (state.preferences) resetSettingsDrafts(state.preferences);
-    renderSidebarTools();
-    state.preferencesError = `${t("保存失败，设置已恢复：")}${String(reason)}${t("。请重试。")}`;
-  }
-  finally { state.preferencesBusy = false; render(); void refreshTrayPreview(); }
+  } finally { state.preferencesBusy = false; render(); void refreshTrayPreview(); }
 }
 async function terminateSelectedProcess(force: boolean) {
   if (state.processAction?.busy) return;
@@ -880,10 +931,10 @@ document.addEventListener("click", event => {
     state.menuBarDraft = menuBarChoices.map(([id]) => id).filter(id => selected.has(id)); render(); void saveSettings(); return;
   }
   if (button.dataset.page) { void navigate(button.dataset.page as Page); return; }
-  if (button.dataset.app) { void navigate("processes", button.dataset.app); return; }
-  if (button.dataset.process) { void navigate("processes", button.dataset.process); return; }
-  if (button.dataset.processScope) { state.processScope = button.dataset.processScope as ViewState["processScope"]; state.onlyMine = false; render(true); return; }
-  if (button.dataset.processSort) { const key = button.dataset.processSort as NonNullable<ViewState["processOrder"]>["key"]; state.processOrder = { key, descending: state.processOrder?.key === key ? !state.processOrder.descending : key !== "name" }; render(); return; }
+  if (button.dataset.app) { void navigate("processes", { app: button.dataset.app }); return; }
+  if (button.dataset.process) { void navigate("processes", { pid: Number(button.dataset.process), identity: button.dataset.identity || "" }); return; }
+  if (button.dataset.processScope) { state.processScope = button.dataset.processScope as ViewState["processScope"]; state.onlyMine = false; renderListFromTop(true); return; }
+  if (button.dataset.processSort) { const key = button.dataset.processSort as NonNullable<ViewState["processOrder"]>["key"]; state.processOrder = { key, descending: state.processOrder?.key === key ? !state.processOrder.descending : key !== "name" }; renderListFromTop(); return; }
   if (button.dataset.connectionMode) { state.connectionMode = button.dataset.connectionMode as "all" | "ports"; state.query = ""; state.portMessage = undefined; state.portAction = undefined; render(true); return; }
   if (button.dataset.favoritePort) { void toggleFavoritePort(Number(button.dataset.favoritePort)); return; }
   if (button.dataset.copyPort) { void copyPortAddress(button.dataset.copyPort); return; }
@@ -891,7 +942,7 @@ document.addEventListener("click", event => {
   if (button.dataset.closePort) { void closePortProcess(button.dataset.closePort); return; }
   if (button.dataset.portScope) { state.portScope = button.dataset.portScope as ViewState["portScope"]; render(); return; }
   if (button.dataset.portQuery) { state.query = `:${button.dataset.portQuery}`; state.portScope = "all"; render(true); return; }
-  if (button.dataset.connectionSort) { state.connectionSort = nextConnectionSort(state.connectionSort, button.dataset.connectionSort as ConnectionSortKey); render(); return; }
+  if (button.dataset.connectionSort) { state.connectionSort = nextConnectionSort(state.connectionSort, button.dataset.connectionSort as ConnectionSortKey); renderListFromTop(); return; }
   if (button.dataset.range) { state.range = Number(button.dataset.range); render(); return; }
   switch (button.dataset.action) {
     case "toggle-sidebar-calculator": toggleSidebarTool("calculator"); break;
@@ -919,6 +970,7 @@ el("page-filters").addEventListener("input", event => {
   const input = event.target as HTMLInputElement;
   if (input.id === "search") {
     state.query = input.value;
+    state.processTarget = undefined;
     if (state.page === "clipboard") {
       clipboardRequest++;
       state.clipboardHistory = null;
@@ -927,15 +979,17 @@ el("page-filters").addEventListener("input", event => {
       setClipboardCopyFeedback();
       render();
       clipboardSearch = loadClipboard();
-    } else render();
+    } else renderListFromTop();
   }
 });
 el("page-filters").addEventListener("change", event => {
   const input = event.target as HTMLInputElement;
-  if (input.id === "only-mine") state.onlyMine = input.checked;
-  render();
+  if (input.id === "only-mine") {
+    state.onlyMine = input.checked;
+    renderListFromTop();
+  }
 });
-installSortControl(value => { state.sort = value; render(true); });
+installSortControl(value => { state.sort = value; renderListFromTop(true); });
 el("page-body").addEventListener("scroll", event => {
   const scroll = event.target as HTMLElement;
   if (!scroll.classList.contains("activity-scroll")) return;
@@ -999,7 +1053,8 @@ function applyLocalizedChrome(language: string) {
   el("navigation").setAttribute("aria-label", t("监控页面"));
 }
 if (!initialLanguage.startsWith("zh")) {
-  void ensureLanguage(initialLanguage).then(() => {
+  void ensureLanguage(initialLanguage).then(current => {
+    if (!current) return;
     applyLocalizedChrome(i18n.language);
     render(true);
   });
@@ -1008,7 +1063,8 @@ if (isMyGo()) {
   // A WebView reload starts on Overview even if the native window was in Calculator.
   void updateCalculatorInputSource(false);
   const offLocale = onLocaleChange(language => {
-    void ensureLanguage(language).then(() => {
+    void ensureLanguage(language).then(current => {
+      if (!current) return;
       applyLocalizedChrome(language);
       state.processes = null; state.connections = null;
       inspectionPreloadScheduled = false;
@@ -1036,6 +1092,7 @@ if (isMyGo()) {
   });
   const off = events.metricsChanged.on(snapshot => { void receive(snapshot); });
   const offAlerts = events.alertErrorChanged.on(status => {
+    alertRequest++;
     state.alertError = status;
     if (state.page === "settings") render();
   });

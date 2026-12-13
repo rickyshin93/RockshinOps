@@ -39,7 +39,7 @@ test.each([
 });
 
 test("numeric searches match exact local port or PID; names and addresses remain searchable", () => {
-  const rows = listeningPorts([listener, { ...listener, pid: 3000, local: "*:9000" }, { ...listener, pid: 90, local: "*:30001" }], [{ pid: 42, name: "Web dev server", app: "/Applications/Editor.app" } as Process]);
+  const rows = listeningPorts([{ ...listener, processIdentity: "111" }, { ...listener, pid: 3000, local: "*:9000" }, { ...listener, pid: 90, local: "*:30001" }], [{ pid: 42, identity: "111", name: "Web dev server", app: "/Applications/Editor.app" } as Process]);
   expect(filterPorts(rows, "3000", "all").map(row => row.port)).toEqual([3000, 9000]);
   expect(filterPorts(rows, ":3000", "all").map(row => row.port)).toEqual([3000]);
   expect(filterPorts(rows, "EDITOR", "loopback")).toHaveLength(1);
@@ -87,4 +87,10 @@ test("same wildcard endpoint on IPv4 and IPv6 preserves both bindings", () => {
   const rows = listeningPorts([{ ...listener, local: "*:5000" }, { ...listener, local: "*:5000", family: "IPv6" }], []);
   expect(rows).toHaveLength(1);
   expect(rows[0]!.addresses).toEqual(["0.0.0.0:5000", "[::]:5000"]);
+});
+
+test("unknown listener owners cannot inherit process names or actions from a later sample", () => {
+  const replacement = { pid: 42, identity: "222", name: "replacement", app: "/Replacement.app" } as Process;
+  expect(listeningPorts([listener], [replacement])[0]).toMatchObject({ process: "node", app: "", identity: "" });
+  expect(listeningPorts([{ ...listener, processIdentity: "0" }], [{ ...replacement, identity: "0" }])[0]!.identity).toBe("");
 });

@@ -54,7 +54,7 @@ func keyForConnection(c Connection) connectionKey {
 	return connectionKey{c.PID, c.Protocol, connectionEndpoint(c.Local), connectionEndpoint(c.Remote)}
 }
 
-func parseConnectionMetrics(reader io.Reader) (map[connectionKey]ConnectionMetrics, error) {
+func parseConnectionMetrics(reader io.Reader, timeout time.Duration) (map[connectionKey]ConnectionMetrics, error) {
 	r := csv.NewReader(reader)
 	r.FieldsPerRecord = -1
 	frames := []map[connectionKey]connectionSample{}
@@ -202,11 +202,17 @@ func parseConnectionMetrics(reader io.Reader) (map[connectionKey]ConnectionMetri
 			if elapsed < 0 {
 				elapsed += 24 * time.Hour
 			}
-			before := previous.metrics
-			if elapsed > 0 && before.Received != nil && before.Sent != nil && metrics.Received != nil && metrics.Sent != nil && *metrics.Received >= *before.Received && *metrics.Sent >= *before.Sent {
-				download := float64(*metrics.Received-*before.Received) / elapsed.Seconds()
-				upload := float64(*metrics.Sent-*before.Sent) / elapsed.Seconds()
-				metrics.Download, metrics.Upload = &download, &upload
+			// A wall-clock jump can look like a midnight rollover. The two
+			// snapshots cannot be farther apart than the command timeout.
+			if elapsed > 0 && elapsed <= timeout {
+				rate := func(before, after *uint64) *float64 {
+					if before == nil || after == nil || *after < *before {
+						return nil
+					}
+					return ptr(float64(*after-*before) / elapsed.Seconds())
+				}
+				metrics.Download = rate(previous.metrics.Received, metrics.Received)
+				metrics.Upload = rate(previous.metrics.Sent, metrics.Sent)
 			}
 		}
 		result[key] = metrics

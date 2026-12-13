@@ -18,7 +18,7 @@ import (
 var (
 	unixInput  = regexp.MustCompile(`^-?([0-9]{10}|[0-9]{13})$`)
 	radixInput = regexp.MustCompile(`(?i)^([+-]?(?:0[xob])?[0-9a-f]+)\s*(?:to|in|->|转)\s*(bin|oct|dec|hex|2|8|10|16)$`)
-	unitInput  = regexp.MustCompile(`(?i)^([+-]?(?:[0-9]*\.)?[0-9]+)\s*([a-z°]+)\s*(?:to|in|->|转)\s*([a-z°]+)$`)
+	unitInput  = regexp.MustCompile(`(?i)^([+-]?(?:[0-9]*\.)?[0-9]+)\s*([a-z°]+)(\s*(?:to|in|->|转)\s*)([a-z°]+)$`)
 )
 
 var radices = map[string]int{"bin": 2, "oct": 8, "dec": 10, "hex": 16, "2": 2, "8": 8, "10": 10, "16": 16}
@@ -77,6 +77,9 @@ func launcherConversions(input string, now time.Time) ([]LauncherResult, string)
 				case "decode", "解码":
 					payload, decode = rest, true
 				}
+			}
+			if decode && !isURL {
+				payload = strings.TrimRight(payload, "\r\n")
 			}
 			if payload == "" {
 				return nil, t("请输入要转换的内容。")
@@ -140,29 +143,46 @@ func launcherConversions(input string, now time.Time) ([]LauncherResult, string)
 	}
 	if m := unitInput.FindStringSubmatch(q); m != nil {
 		from, a := parseUnit(m[2])
-		to, b := parseUnit(m[3])
-		if a.family == "" && b.family == "" {
+		to, b := parseUnit(m[4])
+		// An embedded "in" or "to" in a search term like "1minute" is
+		// only an operator when both adjacent units are recognized.
+		if (a.family == "" && b.family == "") || ((a.family == "" || b.family == "") && (strings.EqualFold(m[3], "in") || strings.EqualFold(m[3], "to"))) {
 			return nil, ""
 		}
 		if a.family != b.family {
 			return nil, t("请使用同一类型的单位。")
 		}
-		v, err := strconv.ParseFloat(m[1], 64)
+		v, _ := new(big.Rat).SetString(m[1])
 		if a.family == "temp" && from != to {
+			offset := big.NewRat(32, 1)
 			if from == "c" {
-				v = v*9/5 + 32
+				v.Mul(v, big.NewRat(9, 5)).Add(v, offset)
 			} else {
-				v = (v - 32) * 5 / 9
+				v.Sub(v, offset).Mul(v, big.NewRat(5, 9))
 			}
 		} else {
-			v = v * a.scale / b.scale
+			v.Mul(v, a.factor()).Quo(v, b.factor())
 		}
-		if err != nil || math.IsInf(v, 0) {
-			return nil, t("数值超出范围。")
+		result := conversion("", m[1]+" "+m[2]+" → "+m[4])
+		if digits, exact := v.FloatPrec(); exact {
+			result.Title = v.FloatString(digits)
+		} else {
+			rounded, _ := v.Float64()
+			if math.IsInf(rounded, 0) || rounded == 0 {
+				return nil, t("数值超出范围。")
+			}
+			result.Title = strconv.FormatFloat(rounded, 'g', 14, 64)
+			result.Approximate = true
 		}
-		return []LauncherResult{conversion(strconv.FormatFloat(v, 'g', 14, 64), m[1]+" "+m[2]+" → "+m[3])}, ""
+		return []LauncherResult{result}, ""
 	}
 	return nil, ""
+}
+
+func (u conversionUnit) factor() *big.Rat {
+	// Use the decimal definition of each unit, without the binary float tail.
+	value, _ := new(big.Rat).SetString(strconv.FormatFloat(u.scale, 'f', -1, 64))
+	return value
 }
 
 func parseUnit(raw string) (string, conversionUnit) {
