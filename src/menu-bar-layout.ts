@@ -41,13 +41,13 @@ export function currentMenuBarItem(items: Item[], identity: MenuBarIdentity | nu
 }
 
 // Preview the exact move requested from macOS; the native result confirms it.
-export function moveMenuBarItem(items: Item[], identity: MenuBarIdentity, section: string, before = 0): Item[] {
+export function moveMenuBarItem(items: Item[], identity: MenuBarIdentity, section: string, before = 0, atEnd = false): Item[] {
   const original = currentMenuBarItem(items, identity);
   if (!original) return items;
   const moving = { ...original, section };
   const remaining = items.filter(item => item.id !== original.id);
   const target = before ? remaining.findIndex(item => item.id === before)
-    : section === "visible" && original.section !== section ? remaining.findIndex(item => item.section === section) : -1;
+    : !atEnd && section === "visible" && original.section !== section ? remaining.findIndex(item => item.section === section) : -1;
   const last = remaining.reduce((index, item, current) => item.section === section ? current : index, -1);
   remaining.splice(target >= 0 ? target : last + 1, 0, moving);
   return remaining;

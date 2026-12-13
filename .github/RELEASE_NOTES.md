@@ -1,22 +1,14 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.4.0
+### Changes in v0.4.1
 
-- Use Launcher to convert units, timestamps and numbers. On macOS, paste clipboard history directly or as plain text, switch appearance and control paired Bluetooth devices.
-- Set independent silent alerts for sustained CPU use, low writable disk space and high battery drain. All three start off.
-- On macOS, schedule Keep Awake by time, running app or AC power. Keep the display awake separately. Closed-lid sessions require explicit approval each time.
-- Adjust brightness and speaker volume on compatible external displays from Devices on macOS, with optional media key controls.
-- Keep manual uninstall selections limited to the files you checked. Improve scan cancellation, settings recovery, calculator previews and process and connection readings.
-- Introduce the blue waveform icon for RockshinOps.
+- Open the macOS menu bar overflow faster using cached layout while refreshing hidden icons in the background. Recover when the system item list is temporarily unavailable.
+- Fix rapid reopening, temporary icon return, drag placement, settings recovery and shortcut recording.
 
 ### 中文
 
-- 启动器支持单位、时间戳和进制转换。macOS 可直接粘贴剪贴板历史或粘贴纯文本，也可切换系统外观、连接或断开已配对的蓝牙设备。
-- 新增持续高 CPU 占用、磁盘可写空间不足和电池高耗电三种静默提醒，默认关闭，可分别启用。
-- macOS 可按时段、运行中的应用或接电状态自动保持唤醒，也可单独保持屏幕常亮。合盖唤醒每次都需要手动授权。
-- macOS 设备页可调节兼容外接显示器的亮度和扬声器音量，也可启用亮度、音量快捷键。
-- 卸载时逐项勾选只包含已选路径，修复扫描停止、设置保存失败后的恢复、计算器关联预览和进程与连接数据显示问题。
-- RockshinOps 启用蓝色波形图标。
+- 加快 macOS 菜单栏展开，后台刷新隐藏图标，并在系统图标列表暂时不可用后恢复。
+- 修复快速重新打开、临时图标归位、拖动位置、设置恢复和快捷键录制问题。
 
 ### Upgrade notice / 升级说明
 
@@ -32,7 +24,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.4.0-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.4.1-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

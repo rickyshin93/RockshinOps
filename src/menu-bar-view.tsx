@@ -4,6 +4,7 @@ import { System, events, type ImageUpdate, type MenuBarConfiguration, type Setti
 import { icon } from "./icons";
 import { currentMenuBarItem, type MenuBarIdentity, mergeMenuBarImages, moveMenuBarItem, reconcileMenuBarState } from "./menu-bar-layout";
 import { MenuBarIcon } from "./menu-bar-icon";
+import { acceleratorFromEvent } from "./shortcut";
 
 const sections = [["visible", "可见"], ["hidden", "隐藏"], ["alwaysHidden", "始终隐藏"]] as const;
 const tabs = [["layout", "布局"], ["general", "通用"], ["appearance", "外观"], ["hotkeys", "快捷键"], ["advanced", "高级"]] as const;
@@ -20,6 +21,18 @@ function Toggle({ label, on, disabled, change }: { label: string; on: boolean; d
 function Options({ label, value, choices, disabled, change }: { label: string; value: string; choices: readonly (readonly [string, string])[]; disabled: boolean; change: (v: string) => void }) {
   return <div className="segmented" role="radiogroup" aria-label={label}>{choices.map(([id, title]) => <label key={id}><input type="radio" checked={value === id} name={label} disabled={disabled} onChange={() => change(id)} /><span>{title}</span></label>)}</div>;
 }
+function errorMessage(reason: unknown) {
+  return reason instanceof Error ? reason.message : String(reason);
+}
+function DelayInput({ label, value, min = 0, max, step = 1, disabled, change }: {
+  label: string; value: number; min?: number; max: number; step?: number; disabled: boolean; change: (value: number) => Promise<boolean>;
+}) {
+  return <input key={value} aria-label={label} className="menu-number" type="number" min={min} max={max} step={step} required defaultValue={value} disabled={disabled}
+    onBlur={async e => {
+      const input = e.currentTarget;
+      if (!input.checkValidity() || (input.valueAsNumber !== value && !await change(input.valueAsNumber))) input.value = String(value);
+    }} />;
+}
 function Hotkey({ label, value, disabled, change }: { label: string; value: string; disabled: boolean; change: (v: string) => void }) {
   const { t } = useTranslation();
   const [recording, setRecording] = useState(false);
@@ -27,10 +40,10 @@ function Hotkey({ label, value, disabled, change }: { label: string; value: stri
     if (!recording) return;
     e.preventDefault(); e.stopPropagation();
     if (e.key === "Escape") { setRecording(false); return; }
-    if (["Meta", "Control", "Alt", "Shift"].includes(e.key)) return;
-    if (!e.metaKey && !e.ctrlKey && !e.altKey) return;
-    const key = e.code.startsWith("Key") ? e.code.slice(3) : e.code.startsWith("Digit") ? e.code.slice(5) : e.key === " " ? "Space" : e.key;
-    change([e.metaKey && "Cmd", e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", key].filter(Boolean).join("+")); setRecording(false);
+    const key = acceleratorFromEvent(e.nativeEvent);
+    if (!key) return;
+    if (key !== value) change(key);
+    setRecording(false);
   }
   return <div className="menu-hotkey"><button type="button" className="secondary-button" data-pending={disabled || undefined} disabled={disabled} aria-label={`${label}: ${value || t("未设置")}`} onClick={e => { e.currentTarget.focus(); setRecording(true); }} onKeyDown={record} onBlur={() => setRecording(false)}>{recording ? t("按下组合键，Esc 取消") : value || t("录制快捷键")}</button>{value && <button type="button" className="text-button" data-pending={disabled || undefined} disabled={disabled} aria-label={`${t("清除")}: ${label}`} onClick={() => change("")}>{t("清除")}</button>}</div>;
 }
@@ -60,6 +73,9 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
   const dragFrame = useRef(0);
   const dragging = useRef(false);
   const [moving, setMoving] = useState<number | null>(null);
+  const blocked = busy || moving !== null;
+  const savingColor = useRef(false);
+  const queuedColor = useRef<Partial<MenuBarSettings> | null>(null);
   const layout = useRef<HTMLDivElement>(null);
   const positions = useRef<Map<number, { x: number; y: number }> | null>(null);
   const [theme, setTheme] = useState<"light" | "dark">("light");
@@ -88,11 +104,11 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
         const snapshot = await System.menuBarAction("refresh");
         if (active && version === revision.current) updateState(snapshot);
       }
-    }).catch(reason => { if (active && version === revision.current) setError(String(reason)); });
+    }).catch(reason => { if (active && version === revision.current) setError(errorMessage(reason)); });
     return () => { active = false; off(); };
   }, [isMacOS]);
   useEffect(() => {
-    if ((!config?.settings.enabled && !config?.state.capturing) || busy || drag || moving !== null) return;
+    if ((!config?.settings.enabled && !config?.state.capturing && !config?.state.iceRunning) || blocked || drag) return;
     let active = true;
     let timer: number;
     async function poll() {
@@ -102,15 +118,18 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
         reading.current = true;
         try {
           const snapshot = await System.menuBarAction("state");
-          if (active && version === revision.current && !operation.current && !pointer.current) updateState(snapshot);
-        } catch (reason) { if (active && version === revision.current) setError(String(reason)); }
+          if (active && version === revision.current && !operation.current && !pointer.current) {
+            updateState(snapshot);
+            if (!snapshot.error) setError("");
+          }
+        } catch (reason) { if (active && version === revision.current) setError(errorMessage(reason)); }
         finally { reading.current = false; }
       }
       if (active) timer = window.setTimeout(poll, refreshSeconds * 1000);
     }
     timer = window.setTimeout(poll, refreshSeconds * 1000);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [config?.settings.enabled, config?.state.capturing, busy, drag, moving, refreshSeconds]);
+  }, [config?.settings.enabled, config?.state.capturing, config?.state.iceRunning, blocked, drag, refreshSeconds]);
   function updateState(snapshot: MenuBarState) {
     setConfig(old => {
       if (!old) return old;
@@ -161,7 +180,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     if (!beginOperation()) return;
     setBusy(true); setError(""); setMessage("");
     try { updateState(await action()); }
-    catch (reason) { setError(String(reason)); }
+    catch (reason) { setError(errorMessage(reason)); }
     finally { operation.current = false; setBusy(false); }
   }
   async function reload() {
@@ -172,20 +191,43 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
       setConfig(next);
       updateState(await System.menuBarAction("refresh"));
     }
-    catch (reason) { setError(String(reason)); }
+    catch (reason) { setError(errorMessage(reason)); }
     finally { operation.current = false; setBusy(false); }
   }
-  async function save(patch: Partial<MenuBarSettings>) {
-    if (!settings || !beginOperation()) return;
+  async function save(patch: Partial<MenuBarSettings>, color = false): Promise<boolean> {
+    if (color && savingColor.current) { queuedColor.current = patch; return true; }
+    if (!settings || !beginOperation()) return false;
+    savingColor.current = color;
     setBusy(true); setError(""); setMessage("");
-    try { const next = await System.saveMenuBarSettings({ ...settings, ...patch }); setConfig(next); if (!next.settings.enabled) setSelected(null); setMessage(t("已保存")); }
-    catch (reason) { setError(`${t("保存失败，设置已恢复：")}${String(reason)}`); }
-    finally { operation.current = false; setBusy(false); }
+    try {
+      let current = settings;
+      queuedColor.current = patch;
+      while (queuedColor.current) {
+        const next = { ...current, ...queuedColor.current };
+        queuedColor.current = null;
+        await System.saveMenuBarSettings(next);
+        current = next;
+        setConfig(old => old && { ...old, settings: next });
+      }
+      savingColor.current = false;
+      if (!current.enabled) setSelected(null);
+      setMessage(t("已保存"));
+      try { updateState(await System.menuBarAction("state")); }
+      catch (reason) { setError(`${t("设置已保存，刷新菜单栏失败。")}${errorMessage(reason)}`); }
+      return true;
+    } catch (reason) {
+      setError(`${t("无法保存设置。")}${errorMessage(reason)}`);
+      return false;
+    } finally {
+      queuedColor.current = null;
+      savingColor.current = false;
+      operation.current = false; setBusy(false);
+    }
   }
   function toggle(key: keyof MenuBarSettings, label: string, description?: string) {
-    return <Row label={t(label)} description={description && t(description)}><Toggle label={t(label)} on={Boolean(settings?.[key])} disabled={busy} change={() => void save({ [key]: !settings?.[key] })} /></Row>;
+    return <Row label={t(label)} description={description && t(description)}><Toggle label={t(label)} on={Boolean(settings?.[key])} disabled={blocked} change={() => void save({ [key]: !settings?.[key] })} /></Row>;
   }
-  async function move(item: MenuBarItem, section: string, before = 0) {
+  async function move(item: MenuBarItem, section: string, before = 0, atEnd = false) {
     if (operation.current || !state || item.id === before || !currentMenuBarItem(state.items, item)) { cancelDrag(); return; }
     const neighbor = before ? state.items.find(i => i.id === before && i.section === section) : undefined;
     if (before && !neighbor) { cancelDrag(); return; }
@@ -194,21 +236,21 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     if (ghost) positions.current?.set(item.id, { x: ghost.x, y: ghost.y });
     finishDrag(); beginOperation(); setMoving(item.id); setError("");
     const previous = state;
-    const preview = moveMenuBarItem(previous.items, item, section, before);
+    const preview = moveMenuBarItem(previous.items, item, section, before, atEnd);
     setConfig(old => old ? { ...old, state: { ...old.state, items: preview } } : old);
     try {
-      const next = await System.moveMenuBarItem(item.id, item.pid, section, before, neighbor?.pid ?? 0);
+      const next = await System.moveMenuBarItem(item.id, item.pid, section, before, neighbor?.pid ?? 0, atEnd);
       capturePositions();
       setConfig(old => old ? { ...old, state: reconcileMenuBarState(old.state, next) } : old);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(errorMessage(reason));
       capturePositions();
       setConfig(old => old ? { ...old, state: previous } : old);
       try {
         const actual = await System.menuBarAction("refresh");
         capturePositions();
         setConfig(old => old ? { ...old, state: actual } : old);
-      } catch (refreshError) { setError(`${reason instanceof Error ? reason.message : String(reason)} · ${refreshError instanceof Error ? refreshError.message : String(refreshError)}`); }
+      } catch (refreshError) { setError(`${errorMessage(reason)} · ${errorMessage(refreshError)}`); }
     } finally { operation.current = false; setMoving(null); }
   }
   function startPointer(e: ReactPointerEvent<HTMLButtonElement>, item: MenuBarItem) {
@@ -255,7 +297,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
       if (section === p.section && before === p.before) return;
       p.section = section; p.before = before;
       capturePositions();
-      setDragPreview(moveMenuBarItem(state!.items, p.item, section, before));
+      setDragPreview(moveMenuBarItem(state!.items, p.item, section, before, !before));
     };
     dragFrame.current = requestAnimationFrame(p.frame);
   }
@@ -280,67 +322,67 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     if (!p || p.id !== e.pointerId) return;
     cancelAnimationFrame(dragFrame.current);
     p.frame?.();
-    const preview = moveMenuBarItem(state!.items, p.item, p.section, p.before);
+    const preview = moveMenuBarItem(state!.items, p.item, p.section, p.before, !p.before);
     const changed = preview.some((item, index) => item.id !== state!.items[index]?.id || item.section !== state!.items[index]?.section);
-    if (p.ghost && p.valid && changed) void move(p.item, p.section, p.before);
+    if (p.ghost && p.valid && changed) void move(p.item, p.section, p.before, !p.before);
     else cancelDrag();
   }
   function appearance(a: Appearance) {
-    const update = (patch: Partial<Appearance>) => void save({ [settings?.dynamic ? theme : "light"]: { ...a, ...patch } });
+    const update = (patch: Partial<Appearance>) => void save({ [settings?.dynamic ? theme : "light"]: { ...a, ...patch } }, patch.color !== undefined);
     return <div className="settings-card">
-      <Row label={t("色调")}><Options label={t("色调")} value={a.tint} disabled={busy} choices={[["none", t("无")], ["solid", t("纯色")], ["gradient", t("渐变")]]} change={tint => update({ tint })} /></Row>
-      {a.tint !== "none" && <Row label={t("颜色")}><input className="menu-color" type="color" aria-label={t("颜色")} value={a.color} disabled={busy} onChange={e => update({ color: e.target.value })} /></Row>}
-      <Row label={t("阴影")}><Toggle label={t("阴影")} on={a.shadow} disabled={busy} change={() => update({ shadow: !a.shadow })} /></Row>
-      <Row label={t("边框")}><Toggle label={t("边框")} on={a.border} disabled={busy} change={() => update({ border: !a.border })} /></Row>
-      <Row label={t("菜单栏形状")}><Options label={t("菜单栏形状")} value={a.shape} disabled={busy} choices={[["none", t("无")], ["rounded", t("圆角")], ["split", t("分段")]]} change={shape => update({ shape })} /></Row>
+      <Row label={t("色调")}><Options label={t("色调")} value={a.tint} disabled={blocked} choices={[["none", t("无")], ["solid", t("纯色")], ["gradient", t("渐变")]]} change={tint => update({ tint })} /></Row>
+      {a.tint !== "none" && <Row label={t("颜色")}><input className="menu-color" type="color" aria-label={t("颜色")} value={a.color} disabled={blocked && !savingColor.current} onChange={e => update({ color: e.target.value })} /></Row>}
+      <Row label={t("阴影")}><Toggle label={t("阴影")} on={a.shadow} disabled={blocked} change={() => update({ shadow: !a.shadow })} /></Row>
+      <Row label={t("边框")}><Toggle label={t("边框")} on={a.border} disabled={blocked} change={() => update({ border: !a.border })} /></Row>
+      <Row label={t("菜单栏形状")}><Options label={t("菜单栏形状")} value={a.shape} disabled={blocked} choices={[["none", t("无")], ["rounded", t("圆角")], ["split", t("分段")]]} change={shape => update({ shape })} /></Row>
     </div>;
   }
   if (!isMacOS) return <div className="empty-state"><h2>{t("菜单栏管理仅支持 macOS")}</h2><p>{t("系统监控与托盘读数仍可正常使用。")}</p></div>;
-  if (!config) return <div className="empty-state"><h2>{t("读取菜单栏")}</h2><p role={error ? "alert" : "status"}>{error || t("正在读取本机偏好…")}</p>{error && <ActionButton blocked={busy || moving !== null} className="secondary-button" onClick={() => void reload()}>{t("重试")}</ActionButton>}</div>;
+  if (!config) return <div className="empty-state"><h2>{t("读取菜单栏")}</h2><p role={error ? "alert" : "status"}>{error || t("正在读取本机偏好…")}</p>{error && <ActionButton blocked={blocked} className="secondary-button" onClick={() => void reload()}>{t("重试")}</ActionButton>}</div>;
   const editable = Boolean(settings?.enabled && state?.accessibility && !state.iceRunning);
-  return <div className="menu-manager" aria-busy={busy || moving !== null}>
-    <div className="settings-card menu-enable"><Row label={t("启用菜单栏管理")} description={settings?.enabled ? t("将不常用图标收进隐藏分区，点击菜单栏箭头随时展开。") : t("开启后可拖动图标、调整分区和修改下方设置。") }><span className="menu-enable-state">{settings?.enabled ? t("已启用") : t("未开启")}</span><Toggle label={t("启用菜单栏管理")} on={Boolean(settings?.enabled)} disabled={busy} change={() => void save({ enabled: !settings?.enabled })} /></Row></div>
+  return <div className="menu-manager" aria-busy={blocked}>
+    <div className="settings-card menu-enable"><Row label={t("启用菜单栏管理")} description={settings?.enabled ? t("将不常用图标收进隐藏分区，点击菜单栏箭头随时展开。") : t("开启后可拖动图标、调整分区和修改下方设置。") }><span className="menu-enable-state">{settings?.enabled ? t("已启用") : t("未开启")}</span><Toggle label={t("启用菜单栏管理")} on={Boolean(settings?.enabled)} disabled={blocked} change={() => void save({ enabled: !settings?.enabled })} /></Row></div>
     {state?.iceRunning && <div className="notice">{t("请先退出 Ice，避免两个菜单栏管理器同时运行。")}</div>}
     {notice && <div className="notice error" role="alert">{notice}</div>}
     <fieldset className="menu-controls" disabled={!settings?.enabled} inert={!settings?.enabled} aria-label={t("菜单栏管理")}>
     <div className="menu-toolbar">
       <div className="segmented menu-tabs" role="tablist" aria-label={t("菜单栏管理")}>{tabs.map(([id, label]) => <button key={id} id={`menu-tab-${id}`} tabIndex={tab === id ? 0 : -1} onKeyDown={e => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) { e.preventDefault(); const index=tabs.findIndex(([key])=>key===id); const next=e.key==="Home"?0:e.key==="End"?tabs.length-1:(index+(e.key==="ArrowRight"?1:tabs.length-1))%tabs.length; setTab(tabs[next]![0]); document.getElementById(`menu-tab-${tabs[next]![0]}`)?.focus(); } }} role="tab" aria-selected={tab === id} aria-controls="menu-tab-panel" className={tab === id ? "selected" : ""} onClick={() => setTab(id)}>{t(label)}</button>)}</div>
-      <ActionButton blocked={busy || moving !== null} type="button" className="secondary-button" onClick={() => void reload()}><span dangerouslySetInnerHTML={{ __html: icon("refresh") }} />{t("刷新")}</ActionButton>
+      <ActionButton blocked={blocked} type="button" className="secondary-button" onClick={() => void reload()}><span dangerouslySetInnerHTML={{ __html: icon("refresh") }} />{t("刷新")}</ActionButton>
     </div>
     <div id="menu-tab-panel" role="tabpanel" aria-labelledby={`menu-tab-${tab}`}>
       {tab === "layout" && <div className="menu-layout" ref={layout} onPointerMove={trackPointer} onPointerUp={endPointer} onPointerCancel={cancelDrag} onLostPointerCapture={() => { if (pointer.current) cancelDrag(); }} onPointerDown={e => { if (!(e.target as Element).closest("button, input, label")) setSelected(null); }}>
         <div className="menu-layout-actions"><label className="menu-search"><span dangerouslySetInnerHTML={{ __html: icon("search") }} /><input aria-label={t("搜索菜单栏图标")} placeholder={t("搜索菜单栏图标")} value={query} onChange={e => setQuery(e.target.value)} /></label>
-          <ActionButton blocked={busy || moving !== null} className="secondary-button" disabled={!settings?.enabled} onClick={() => void run(() => System.menuBarAction("all"))}>{t("显示全部分区")}</ActionButton>
-          <ActionButton blocked={busy || moving !== null} className="secondary-button" disabled={!settings?.enabled} onClick={() => void run(() => System.menuBarAction(state?.expanded ? "collapse" : "expand"))}>{state?.expanded ? t("收起") : t("展开")}</ActionButton>
-          <ActionButton blocked={busy || moving !== null} className="secondary-button" disabled={!settings?.enabled || !state?.screenRecording} onClick={() => void run(() => System.menuBarAction("panel"))}>{t("打开展开栏")}</ActionButton>
-          <ActionButton blocked={busy || moving !== null} className="secondary-button" aria-label={t("搜索菜单栏图标")} title={t("搜索菜单栏图标")} disabled={!settings?.enabled || !state?.screenRecording} onClick={() => void run(() => System.menuBarAction("search"))}><span dangerouslySetInnerHTML={{ __html: icon("search") }} /></ActionButton>
+          <ActionButton blocked={blocked} className="secondary-button" disabled={!settings?.enabled} onClick={() => void run(() => System.menuBarAction("all"))}>{t("显示全部分区")}</ActionButton>
+          <ActionButton blocked={blocked} className="secondary-button" disabled={!settings?.enabled} onClick={() => void run(() => System.menuBarAction(state?.expanded ? "collapse" : "expand"))}>{state?.expanded ? t("收起") : t("展开")}</ActionButton>
+          <ActionButton blocked={blocked} className="secondary-button" disabled={!settings?.enabled || !state?.screenRecording} onClick={() => void run(() => System.menuBarAction("panel"))}>{t("打开展开栏")}</ActionButton>
+          <ActionButton blocked={blocked} className="secondary-button" aria-label={t("搜索菜单栏图标")} title={t("搜索菜单栏图标")} disabled={!settings?.enabled || !state?.screenRecording} onClick={() => void run(() => System.menuBarAction("search"))}><span dangerouslySetInnerHTML={{ __html: icon("search") }} /></ActionButton>
         </div>
-        {!state?.accessibility && <div className="menu-help"><p>{t("需要辅助功能权限以操作菜单栏图标。")}</p><ActionButton blocked={busy || moving !== null} className="secondary-button" onClick={() => void run(() => System.menuBarPermission("accessibility"))}>{t("打开辅助功能设置")}</ActionButton><p>{t("如果系统开关已开启但仍无法拖动，请退出 RockshinOps，在辅助功能列表中移除旧条目，重新添加当前安装的 RockshinOps 并开启权限，再打开应用。本地临时签名版本更新后可能需要重新授权。")}</p></div>}
+        {!state?.accessibility && <div className="menu-help"><p>{t("需要辅助功能权限以操作菜单栏图标。")}</p><ActionButton blocked={blocked} className="secondary-button" onClick={() => void run(() => System.menuBarPermission("accessibility"))}>{t("打开辅助功能设置")}</ActionButton><p>{t("如果系统开关已开启但仍无法拖动，请退出 RockshinOps，在辅助功能列表中移除旧条目，重新添加当前安装的 RockshinOps 并开启权限，再打开应用。本地临时签名版本更新后可能需要重新授权。")}</p></div>}
         {!state?.screenRecording && <p className="menu-help">{t("授权屏幕录制后可显示真实图标；当前显示应用名称。")}</p>}
         {itemGroups.filter(({ id }) => id !== "alwaysHidden" || settings?.alwaysHidden).map(({ id, title, items }) => {
-          return <section className="menu-section" key={id} aria-labelledby={`section-${id}`}><div className="menu-section-heading"><h2 id={`section-${id}`}>{t(title)}<span>{items.length}</span></h2>{selected && <ActionButton blocked={busy || moving !== null} className="secondary-button" disabled={!editable || !selected.movable || selected.section === id} onClick={() => move(selected, id)}>{t("移到此分区")}</ActionButton>}</div>
+          return <section className="menu-section" key={id} aria-labelledby={`section-${id}`}><div className="menu-section-heading"><h2 id={`section-${id}`}>{t(title)}<span>{items.length}</span></h2>{selected && <ActionButton blocked={blocked} className="secondary-button" disabled={!editable || !selected.movable || selected.section === id} onClick={() => move(selected, id)}>{t("移到此分区")}</ActionButton>}</div>
             <div className="menu-strip" data-section={id}>
-              {items.length ? items.map(item => <button key={item.id} type="button" data-menu-id={item.id} data-section={id} data-movable={editable && item.movable || undefined} className={`menu-item${selected?.id === item.id ? " selected" : ""}${drag?.id === item.id ? " dragging" : ""}${moving === item.id ? " moving" : ""}`} aria-pressed={selected?.id === item.id} aria-label={item.name} title={item.owner === item.name ? item.name : `${item.owner} · ${item.name}`} onKeyDown={e => { delete e.currentTarget.dataset.pointerSelected; }} onBlur={e => { delete e.currentTarget.dataset.pointerSelected; }} onPointerDown={e => { if (e.button === 0) { e.currentTarget.dataset.pointerSelected = "true"; e.currentTarget.focus({ preventScroll: true }); setSelected(selected?.id === item.id ? null : item); startPointer(e, item); } }} onClick={e => { if (e.detail === 0) setSelected(selected?.id === item.id ? null : item); }}><MenuBarIcon image={item.image} name={item.name} /></button>) : <span className="menu-empty">{query ? t("没有匹配图标") : t("此分区没有图标")}</span>}
+              {items.length ? items.map(item => <button key={item.id} type="button" data-menu-id={item.id} data-section={id} data-movable={editable && item.movable || undefined} className={`menu-item${selected?.id === item.id ? " selected" : ""}${drag?.id === item.id ? " dragging" : ""}${moving === item.id ? " moving" : ""}`} aria-pressed={selected?.id === item.id} aria-label={item.name} title={item.owner === item.name ? item.name : `${item.owner} · ${item.name}`} onKeyDown={e => { delete e.currentTarget.dataset.pointerSelected; }} onBlur={e => { delete e.currentTarget.dataset.pointerSelected; }} onPointerDown={e => { if (e.button === 0) { e.currentTarget.dataset.pointerSelected = "true"; e.currentTarget.focus({ preventScroll: true }); setSelected(selected?.id === item.id ? null : item); startPointer(e, item); } }} onClick={e => { if (e.detail === 0) setSelected(selected?.id === item.id ? null : item); }}>{!state?.screenRecording ? <span>{item.name}</span> : <MenuBarIcon image={item.image} name={item.name} />}</button>) : <span className="menu-empty">{query ? t("没有匹配图标") : t("此分区没有图标")}</span>}
             </div>
           </section>;
         })}
-        {settings?.enabled && <div className="menu-selection">{selected ? <><span className="menu-selection-name">{selected.name}{selected.owner !== selected.name && <span>{selected.owner}</span>}</span><ActionButton blocked={busy || moving !== null} className="secondary-button" disabled={!editable} onClick={() => void run(() => System.activateMenuBarItem(selected.id, selected.pid))}>{t("打开图标菜单")}</ActionButton>{(["previous", "next"] as const).map(direction => { const same = state!.items.filter(i => i.section === selected.section); const index = same.findIndex(i => i.id === selected.id); const target = direction === "previous" ? same[index - 1] : same[index + 2]; return <ActionButton blocked={busy || moving !== null} key={direction} className="secondary-button" disabled={!editable || !selected.movable || (direction === "previous" ? index <= 0 : index >= same.length - 1)} onClick={() => move(selected, selected.section, target?.id || 0)}>{direction === "previous" ? t("向左移动") : t("向右移动")}</ActionButton>; })}<button className="menu-clear" onClick={() => setSelected(null)}>{t("取消选择")}</button></> : <span className="menu-selection-hint">{t("点击图标选择，拖动调整位置")}</span>}</div>}
+        {settings?.enabled && <div className="menu-selection">{selected ? <><span className="menu-selection-name">{selected.name}{selected.owner !== selected.name && <span>{selected.owner}</span>}</span><ActionButton blocked={blocked} className="secondary-button" disabled={!editable} onClick={() => void run(() => System.activateMenuBarItem(selected.id, selected.pid))}>{t("打开图标菜单")}</ActionButton>{(["previous", "next"] as const).map(direction => { const same = state!.items.filter(i => i.section === selected.section); const index = same.findIndex(i => i.id === selected.id); const target = direction === "previous" ? same[index - 1] : same[index + 2]; return <ActionButton blocked={blocked} key={direction} className="secondary-button" disabled={!editable || !selected.movable || (direction === "previous" ? index <= 0 : index >= same.length - 1)} onClick={() => move(selected, selected.section, target?.id || 0)}>{direction === "previous" ? t("向左移动") : t("向右移动")}</ActionButton>; })}<button className="menu-clear" onClick={() => setSelected(null)}>{t("取消选择")}</button></> : <span className="menu-selection-hint">{t("点击图标选择，拖动调整位置")}</span>}</div>}
       </div>}
       {tab === "general" && <div className="settings-card">
         {toggle("usePanel", "使用独立展开栏", "在菜单栏下方显示隐藏图标，适合带刘海的显示器。")}
         {toggle("showOnHover", "悬停时展开", "将指针停在菜单栏箭头上自动展开隐藏图标。")}
-        <Row label={t("单个图标停留时长")} description={t("临时显示的图标至少保留此时长（5–60 秒）；菜单打开期间不会收回。") }><input key={settings?.temporaryRevealSeconds} aria-label={t("单个图标停留时长")} className="menu-number" type="number" min="5" max="60" step="1" required defaultValue={settings?.temporaryRevealSeconds} disabled={busy} onBlur={e => { if (!e.target.reportValidity()) return; if (Number(e.target.value) !== settings?.temporaryRevealSeconds) void save({ temporaryRevealSeconds: Number(e.target.value) }); }} /><span>{t("秒")}</span></Row>
-        <Row label={t("自动收起延迟")} description={t("设为 0 表示不自动收起；菜单打开或正在拖动时不会收起。")}><input key={settings?.rehideDelay} aria-label={t("自动收起延迟")} className="menu-number" type="number" min="0" max="300" defaultValue={settings?.rehideDelay} disabled={busy} onBlur={e => { if (e.target.checkValidity() && Number(e.target.value) !== settings?.rehideDelay) void save({ rehideDelay: Number(e.target.value) }); }} /><span>{t("秒")}</span></Row>
+        <Row label={t("单个图标停留时长")} description={t("临时显示的图标至少保留此时长（5–60 秒）；菜单打开期间不会收回。") }><DelayInput label={t("单个图标停留时长")} value={config.settings.temporaryRevealSeconds} min={5} max={60} disabled={blocked} change={value => save({ temporaryRevealSeconds: value })} /><span>{t("秒")}</span></Row>
+        <Row label={t("自动收起延迟")} description={t("设为 0 表示不自动收起；菜单打开或正在拖动时不会收起。")}><DelayInput label={t("自动收起延迟")} value={config.settings.rehideDelay} max={300} disabled={blocked} change={value => save({ rehideDelay: value })} /><span>{t("秒")}</span></Row>
       </div>}
-      {tab === "appearance" && <div className="menu-appearance"><div className="settings-card">{toggle("dynamic", "跟随系统外观", "为系统浅色和深色菜单栏分别配置外观。")}</div>{settings?.dynamic && <Options label={t("编辑外观")} value={theme} choices={[["light", t("浅色")], ["dark", t("深色")]]} disabled={busy} change={value => setTheme(value as "light" | "dark")} />}{settings && appearance(settings[settings.dynamic ? theme : "light"])}<p className="settings-note">{t("外观应用到系统菜单栏，不影响图标点击；全屏与自动隐藏行为以 macOS 为准。")}</p></div>}
-      {tab === "hotkeys" && <div className="settings-card">{([["toggleHotkey", "展开或收起隐藏图标"], ["searchHotkey", "搜索菜单栏图标"], ["panelHotkey", "打开展开栏"], ["menusHotkey", "切换应用菜单"]] as const).map(([key, label]) => <Row key={key} label={t(label)}><Hotkey label={t(label)} value={settings?.[key] || ""} disabled={busy} change={value => void save({ [key]: value })} /></Row>)}</div>}
+      {tab === "appearance" && <div className="menu-appearance"><div className="settings-card">{toggle("dynamic", "跟随系统外观", "为系统浅色和深色菜单栏分别配置外观。")}</div>{settings?.dynamic && <Options label={t("编辑外观")} value={theme} choices={[["light", t("浅色")], ["dark", t("深色")]]} disabled={blocked} change={value => setTheme(value as "light" | "dark")} />}{settings && appearance(settings[settings.dynamic ? theme : "light"])}<p className="settings-note">{t("外观应用到系统菜单栏，不影响图标点击；全屏与自动隐藏行为以 macOS 为准。")}</p></div>}
+      {tab === "hotkeys" && <div className="settings-card">{([["toggleHotkey", "展开或收起隐藏图标"], ["searchHotkey", "搜索菜单栏图标"], ["panelHotkey", "打开展开栏"], ["menusHotkey", "切换应用菜单"]] as const).map(([key, label]) => <Row key={key} label={t(label)}><Hotkey label={t(label)} value={settings?.[key] || ""} disabled={blocked} change={value => void save({ [key]: value })} /></Row>)}</div>}
       {tab === "advanced" && <div className="menu-advanced"><div className="settings-card">
         {toggle("alwaysHidden", "启用始终隐藏分区", "普通展开不显示此分区；使用显示全部分区访问。")}
         {toggle("showAllOnDrag", "Command 拖动时显示全部分区")}
-        <Row label={t("分隔符样式")}><Options label={t("分隔符样式")} value={settings?.divider || "line"} disabled={busy} choices={[["none", t("无")], ["line", t("线条")], ["dot", t("圆点")]]} change={divider => void save({ divider })} /></Row>
+        <Row label={t("分隔符样式")}><Options label={t("分隔符样式")} value={settings?.divider || "line"} disabled={blocked} choices={[["none", t("无")], ["line", t("线条")], ["dot", t("圆点")]]} change={divider => void save({ divider })} /></Row>
         {toggle("hideAppMenus", "展开时隐藏应用菜单", "展开时暂时切换到 RockshinOps 的空菜单，收起后恢复原应用。")}
         {toggle("secondaryMenu", "空白区域右键菜单", "在系统菜单栏空白处右键打开分区操作。")}
-        <Row label={t("悬停延迟")}><input key={settings?.hoverDelay} aria-label={t("悬停延迟")} className="menu-number" type="number" min="0" max="5" step="0.1" defaultValue={settings?.hoverDelay} disabled={busy} onBlur={e => { if (e.target.checkValidity() && Number(e.target.value) !== settings?.hoverDelay) void save({ hoverDelay: Number(e.target.value) }); }} /><span>{t("秒")}</span></Row>
+        <Row label={t("悬停延迟")}><DelayInput label={t("悬停延迟")} value={config.settings.hoverDelay} max={5} step={0.1} disabled={blocked} change={value => save({ hoverDelay: value })} /><span>{t("秒")}</span></Row>
       </div></div>}
     </div>
     <section className="settings-group menu-permissions" aria-labelledby="menu-permissions">
@@ -349,7 +391,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
         {([["accessibility", "辅助功能", "允许移动和打开其他应用的菜单栏图标。"], ["screenRecording", "屏幕录制", "仅捕获菜单栏图标窗口，用于布局预览与展开栏。"]] as const).map(([key, label, description]) => (
           <Row key={key} label={t(label)} description={t(description)} lead={<span className={`content-icon ${key}`} aria-hidden="true" dangerouslySetInnerHTML={{ __html: icon(key) }} />}>
             {state?.[key] ? <span className="menu-granted"><span dangerouslySetInnerHTML={{ __html: icon("check") }} />{t("已授权")}</span> : (
-              <ActionButton blocked={busy || moving !== null} className="menu-grant" onClick={() => void run(() => {
+              <ActionButton blocked={blocked} className="menu-grant" onClick={() => void run(() => {
                 if (key === "screenRecording") setRequestedScreenRecording(true);
                 return System.menuBarPermission(key);
               })}>{t("授权")}<span dangerouslySetInnerHTML={{ __html: icon("chevron") }} /></ActionButton>
@@ -361,6 +403,6 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
       {(!state?.screenRecording || requestedScreenRecording) && <p className="settings-note">{t("首次在系统设置中开启屏幕录制后，请退出并重新打开 RockshinOps。")}</p>}
     </section>
     </fieldset>
-    <span className="menu-save-status" role="status" aria-live="polite">{busy || moving !== null ? t("正在应用…") : message}</span>
+    <span className="menu-save-status" role="status" aria-live="polite">{blocked ? t("正在应用…") : message}</span>
   </div>;
 });

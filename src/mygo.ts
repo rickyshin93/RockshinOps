@@ -771,7 +771,7 @@ export const System = {
   menuBarPermission: bind<[string], State>("System.MenuBarPermission", (permission: string) => [permission]),
   /** MenuBarPreview renders items against the latest snapshot without saving them. */
   menuBarPreview: bind<[string[]], MenuBarPreview>("System.MenuBarPreview", (items: string[]) => [items]),
-  moveMenuBarItem: bind<[number, number, string, number, number], State>("System.MoveMenuBarItem", (id: number, pid: number, section: string, before: number, beforePID: number) => [id, pid, section, before, beforePID]),
+  moveMenuBarItem: bind<[number, number, string, number, number, boolean], State>("System.MoveMenuBarItem", (id: number, pid: number, section: string, before: number, beforePID: number, atEnd: boolean) => [id, pid, section, before, beforePID, atEnd]),
   openDeviceSettings: bind<[string], void>("System.OpenDeviceSettings", (section: string) => [section]),
   openFullDiskAccessSettings: bind<[], void>("System.OpenFullDiskAccessSettings", () => []),
   /** OpenShortcutSettings opens the Keyboard settings, where Spotlight's shortcut is turned off. */
@@ -789,7 +789,7 @@ export const System = {
   saveCalculatorFormat: bind<[CalculatorFormat], void>("System.SaveCalculatorFormat", (format: CalculatorFormat) => [format]),
   saveClipboardSnippet: bind<[string, string], void>("System.SaveClipboardSnippet", (id: string, name: string) => [id, name]),
   saveFavoritePorts: bind<[number[]], number[]>("System.SaveFavoritePorts", (ports: number[]) => [ports]),
-  saveMenuBarSettings: bind<[Settings], MenuBarConfiguration>("System.SaveMenuBarSettings", (next: Settings) => [next]),
+  saveMenuBarSettings: bind<[Settings], void>("System.SaveMenuBarSettings", (next: Settings) => [next]),
   savePreferences: bind<[Preferences], Preferences>("System.SavePreferences", (p: Preferences) => [p]),
   scanCleanup: bind<[], CleanupScan>("System.ScanCleanup", () => []),
   /**

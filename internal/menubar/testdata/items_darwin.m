@@ -24,6 +24,13 @@ static void *fixtureSymbol(void *handle,const char *name) {
 #define CGPreflightScreenCaptureAccess() NO
 #define CGEventPost(tap,event) abort() // No input may be posted by a stale action.
 #define CGWindowListCopyWindowInfo fixtureWindowList
+@interface NSEvent (MenuBarFixture)
+@property(class,readonly) NSUInteger fixtureButtons;
+@end
+@implementation NSEvent (MenuBarFixture)
++ (NSUInteger)fixtureButtons { return 0; }
+@end
+#define pressedMouseButtons fixtureButtons
 #import "../native_darwin.m"
 void rockshin_menubar_action(char *action) {}
 void rockshin_menubar_image(unsigned int wid, int pid, const char *image) {}
@@ -86,6 +93,24 @@ int main(void) { @autoreleasepool {
     listAvailable=NO;
     NSDictionary *failed=[subject state];
     if([failed[@"items"] count] || ![failed[@"error"] isEqual:@"无法读取系统菜单栏图标列表，请稍后刷新。"]){puts("FAIL missing registration must be explicit");return 1;}
+    // The original window is detached, but that cannot be known until the list recovers.
+    subject.temporaryItem=@{@"id":@6,@"pid":pid,@"section":@"hidden"};
+    subject.revealTimer=[NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer){}];
+    NSDictionary *disable=@{@"enabled":@NO};
+    if(![subject prepareLayoutChange:disable] || !subject.temporaryItem || !subject.revealTimer.valid){
+        puts("FAIL: transient lookup loss must preserve the return position and timer");return 1;
+    }
+    listAvailable=YES;
+    NSMutableDictionary *popup=[window(9,@"Popup",100,YES) mutableCopy];
+    popup[(__bridge NSString *)kCGWindowLayer]=@(NSPopUpMenuWindowLevel);
+    fixtureWindows=[fixtureWindows arrayByAddingObject:popup];
+    if(![[subject prepareLayoutChange:disable] isEqual:@"请先关闭当前图标菜单，再操作其他图标。"] || !subject.temporaryItem){
+        puts("FAIL: a live popup must still protect the temporary item");return 1;
+    }
+    popup[(__bridge NSString *)kCGWindowLayer]=@(NSNormalWindowLevel);
+    if([subject prepareLayoutChange:disable] || subject.temporaryItem || subject.revealTimer || subject.activating){
+        puts("FAIL: detached items must no longer block disable after recovery");return 1;
+    }
     puts("PASS: replicas excluded; real hidden and permission-redacted items retained");
     return 0;
 } }

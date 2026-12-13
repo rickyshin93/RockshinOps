@@ -13,7 +13,7 @@
 - Launcher: verify startup, shortcut and tray lifecycle beyond Apple Silicon, plus WeChat permissions, icons, reveal, copy, live updates and installed right-click Quit. Whole-app startup footprint remains unmeasured.
 - Space and Uninstall: complete installed scan, trash and empty lifecycle checks and real-app removal/residual coverage. Isolated trash review and permanent removal have passed.
 - Connections and developer ports: check native pause, hover, app icons, clipboard and favorites after restart, plus installed-package lifecycle on supported desktops.
-- Settings and menu bar: check an installed login item after a real macOS sign-in, memory usage, Dock and Overview icon rendering, real dragging and disabled controls, third-party menus, shortcuts, older macOS timing, multi-display/fullscreen and sleep/wake.
+- 2026-12-13 — Menu bar fixes are local. Rapid reopen, cached overflow, recovery from missing lists, temporary return, drag order, settings and shortcuts passed [offscreen checks and Apple Silicon packaging](work/menu-fix-20261213/verification.md). Verify installed arrow latency, third-party menus, dragging, shortcuts, older macOS, multiple displays, fullscreen and wake. Settings still needs real login, memory, Dock and Overview icon checks.
 
 ## Next
 

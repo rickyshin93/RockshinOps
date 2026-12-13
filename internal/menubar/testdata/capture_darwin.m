@@ -29,20 +29,36 @@ void rockshin_menubar_action(char *action) {}
 void rockshin_menubar_image(unsigned int wid, int pid, const char *image) { notifications++; }
 
 @interface VisiblePanel : MBPanel
+@property int presentations;
 @end
 @implementation VisiblePanel
 - (BOOL)isVisible { return YES; }
+- (void)makeKeyAndOrderFront:(id)sender { self.presentations++; }
+- (void)orderOut:(id)sender {}
+@end
+
+@interface TestControl : NSObject
+@end
+@implementation TestControl
+- (id)button { return nil; }
 @end
 
 @interface CaptureSubject : MBManager
 @property CGFloat position;
 @property NSArray *renderedItems;
+@property int reads;
+@property BOOL failRead;
 @end
 @implementation CaptureSubject
+- (void)updateLengths {}
+- (void)refreshAppearance {}
 - (void)renderPanel { self.renderedItems=self.panelItems; }
 - (NSArray *)items {
+    self.reads++;
+    self.itemListUnavailable=self.failRead;
+    if(self.failRead)return @[];
     NSMutableArray *items=[NSMutableArray new];
-    for(int wid=1;wid<=4;wid++)[items addObject:@{@"id":@(wid),@"pid":@42,@"name":[@(wid) stringValue],@"x":@(self.position+(wid==4?-9000:wid*24)),@"width":@24,@"section":wid==4?@"alwaysHidden":@"visible",@"image":self.imageURLs[@[@(wid),@42]] ?: @""}];
+    for(int wid=1;wid<=4;wid++)[items addObject:@{@"id":@(wid),@"pid":@42,@"name":[@(wid+(int)self.position) stringValue],@"x":@(self.position+(wid==4?-9000:wid*24)),@"width":@24,@"section":wid==4?@"alwaysHidden":@"visible",@"image":self.imageURLs[@[@(wid),@42]] ?: @""}];
     return items;
 }
 @end
@@ -115,5 +131,25 @@ int main(void) { @autoreleasepool {
     waitForCapture(subject);
     fixtureAPI=NO;[subject captureImages:NO];
     CHECK(!subject.capturing && [subject.lastError isEqual:@"当前系统不支持菜单栏窗口捕获。"],"missing runtime API must fail explicitly");
+    fixtureAPI=YES;
+    subject.settings=@{@"usePanel":@YES,@"captureTimeoutSeconds":@1,@"rehideDelay":@10};
+    subject.control=(id)[TestControl new];
+    subject.panelItems=nil;
+    subject.reads=0;
+    [subject clicked:nil]; // Dismiss, then reopen before the animation finishes.
+    [subject clicked:nil];
+    CHECK(((VisiblePanel *)subject.panel).presentations==1,"second click must interrupt close");
+    CHECK(subject.reads<=1,"showing the panel must not enumerate twice on the main thread");
+    waitForCapture(subject);
+    subject.failRead=YES;
+    [subject refreshIcons];
+    CHECK(subject.renderedItems.count==4,"one unavailable list must not erase the panel");
+    subject.failRead=NO;subject.position+=100;
+    [subject state];
+    CHECK([subject.renderedItems isEqual:[subject items]],"a healthy read must reconcile an open stale panel");
+    [subject armRehide];
+    NSTimer *prior=subject.rehideTimer;
+    [subject apply:@{@"settings":@{@"enabled":@YES,@"rehideDelay":@0}}];
+    CHECK(!prior.valid,"setting delay to zero must cancel the previous timer");
     return failures?1:0;
 } }

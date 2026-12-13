@@ -31,6 +31,10 @@ test("revealing an icon previews the native slot immediately beside the divider"
   const original = [item(1, "visible"), item(2, "visible"), item(3, "hidden")];
   expect(moveMenuBarItem(original, item(3, ""), "visible").filter(i => i.section === "visible").map(i => i.id)).toEqual([3, 1, 2]);
 });
+test("a manual drop past the last visible icon keeps its end position", () => {
+  const original = [item(1, "visible"), item(2, "visible"), item(3, "hidden")];
+  expect(moveMenuBarItem(original, item(3, ""), "visible", 0, true).map(i => i.id)).toEqual([1, 2, 3]);
+});
 
 test("unchanged polling retains the rendered state, while visible changes are detected", async () => {
   const { sameMenuBarState } = await import("../src/menu-bar-layout");

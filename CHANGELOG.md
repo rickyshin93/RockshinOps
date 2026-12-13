@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.1
+
+- Improve macOS menu bar overflow responsiveness and restore the panel after a temporary item-list failure.
+- Fix rapid reopening, temporary icon return, drag placement, settings recovery and shortcut recording.
+
+### 中文
+
+- 改善 macOS 菜单栏展开速度，图标列表暂时读取失败后自动恢复。
+- 修复快速重新打开、临时图标归位、拖动位置、设置恢复和快捷键录制问题。
+
 ## 0.4.0
 
 - Use Launcher to convert units, timestamps and numbers. On macOS, paste clipboard history directly or as plain text, switch appearance and control paired Bluetooth devices.
