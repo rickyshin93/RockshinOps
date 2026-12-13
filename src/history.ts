@@ -8,11 +8,47 @@ export function trendTime(point: Trend): number {
   return time;
 }
 
+export function historyRange(history: Trend[], start: number, end: number): [number, number] {
+  const n = history.length;
+  if (n === 0) return [0, 0];
+  if (n <= 16) return [0, n];
+  let lo = 0, hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (trendTime(history[mid]!) < start) lo = mid + 1;
+    else hi = mid;
+  }
+  const first = lo;
+  hi = n;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (trendTime(history[mid]!) <= end) lo = mid + 1;
+    else hi = mid;
+  }
+  return [first, lo];
+}
+
 export function mergeHistory(current: Trend[], incoming: Trend[], end: number, seconds: number): Trend[] {
   const cutoff = end - seconds * 1000;
-  const retained = current.filter(point => trendTime(point) >= cutoff && trendTime(point) <= end);
-  const last = retained.length ? trendTime(retained[retained.length - 1]!) : -Infinity;
-  return retained.concat(incoming.filter(point => trendTime(point) > last && trendTime(point) >= cutoff && trendTime(point) <= end));
+  let result: Trend[];
+  if (current.length > 16) {
+    const [lo, hi] = historyRange(current, cutoff, end);
+    result = current.slice(lo, hi);
+  } else {
+    result = [];
+    for (let i = 0; i < current.length; i++) {
+      const point = current[i]!;
+      const at = trendTime(point);
+      if (at >= cutoff && at <= end) result.push(point);
+    }
+  }
+  const last = result.length ? trendTime(result[result.length - 1]!) : -Infinity;
+  for (let i = 0; i < incoming.length; i++) {
+    const point = incoming[i]!;
+    const at = trendTime(point);
+    if (at > last && at >= cutoff && at <= end) result.push(point);
+  }
+  return result;
 }
 
 // The native monitor starts a new history generation when the clock moves back.

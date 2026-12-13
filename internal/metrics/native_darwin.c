@@ -12,7 +12,9 @@
 #include <sys/sysctl.h>
 #include <sys/time.h>
 #include <net/if.h>
+#include <net/if_dl.h>
 #include <net/route.h>
+#include <sys/socket.h>
 #include <os/lock.h>
 #include <errno.h>
 #include <stdlib.h>
@@ -51,6 +53,23 @@ lo_machine_identity lo_read_machine_identity(void) {
             CFStringGetCString(serial, identity.serial, sizeof(identity.serial), kCFStringEncodingUTF8);
         if (serial) CFRelease(serial);
         IOObjectRelease(platform);
+    }
+    io_iterator_t iterator;
+    if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iterator) == KERN_SUCCESS) {
+        io_object_t service;
+        while ((service = IOIteratorNext(iterator))) {
+            CFTypeRef cores = IORegistryEntryCreateCFProperty(service, CFSTR("gpu-core-count"), kCFAllocatorDefault, 0);
+            if (cores) {
+                int64_t val = 0;
+                if (CFGetTypeID(cores) == CFNumberGetTypeID() && CFNumberGetValue(cores, kCFNumberSInt64Type, &val) && val > 0) {
+                    identity.gpu_cores = (int)val;
+                }
+                CFRelease(cores);
+            }
+            IOObjectRelease(service);
+            if (identity.gpu_cores > 0) break;
+        }
+        IOObjectRelease(iterator);
     }
     return identity;
 }
@@ -208,7 +227,20 @@ int lo_read_network(lo_io **out, int *count) {
         if (header->ifm_type == RTM_IFINFO2) {
             struct if_msghdr2 *info = (struct if_msghdr2 *)cursor;
             if (!(info->ifm_flags & IFF_LOOPBACK)) {
-                if_indextoname(info->ifm_index, items[n].id);
+                int named = 0;
+                if ((info->ifm_addrs & RTA_IFP) && header->ifm_msglen >= sizeof(struct if_msghdr2) + sizeof(struct sockaddr_dl)) {
+                    const struct sockaddr_dl *sdl = (const struct sockaddr_dl *)(info + 1);
+                    const char *end = cursor + header->ifm_msglen;
+                    if (sdl->sdl_family == AF_LINK && sdl->sdl_nlen > 0 && sdl->sdl_nlen < sizeof(items[n].id) &&
+                        sdl->sdl_data + sdl->sdl_nlen <= end) {
+                        memcpy(items[n].id, sdl->sdl_data, sdl->sdl_nlen);
+                        items[n].id[sdl->sdl_nlen] = '\0';
+                        named = 1;
+                    }
+                }
+                if (!named) {
+                    if_indextoname(info->ifm_index, items[n].id);
+                }
                 items[n].read = info->ifm_data.ifi_ibytes;
                 items[n].write = info->ifm_data.ifi_obytes;
                 items[n].up = !!(info->ifm_flags & IFF_UP);
@@ -223,23 +255,39 @@ int lo_read_network(lo_io **out, int *count) {
 
 static os_unfair_lock battery_lock = OS_UNFAIR_LOCK_INIT;
 static io_service_t cached_battery_service = 0;
+static int64_t cached_design_capacity = 0;
+
+static int read_service_int64(io_service_t service, CFStringRef key, int64_t *value) {
+    CFTypeRef prop = IORegistryEntryCreateCFProperty(service, key, kCFAllocatorDefault, 0);
+    if (!prop) return 0;
+    int ok = CFGetTypeID(prop) == CFNumberGetTypeID() && CFNumberGetValue(prop, kCFNumberSInt64Type, value);
+    CFRelease(prop);
+    return ok;
+}
 
 static int read_battery_props(io_service_t service, lo_battery *b) {
-    CFMutableDictionaryRef props = NULL;
-    if (IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) != KERN_SUCCESS) return 0;
-    int64_t maximum, design, value, voltage, current;
-    if (number(props, CFSTR("AppleRawMaxCapacity"), &maximum) && number(props, CFSTR("DesignCapacity"), &design) && design > 0) {
+    int64_t maximum = 0, design = cached_design_capacity, value = 0, voltage = 0, current = 0;
+    int any = 0;
+    if (design <= 0 && read_service_int64(service, CFSTR("DesignCapacity"), &design) && design > 0) {
+        cached_design_capacity = design;
+        any = 1;
+    }
+    if (design > 0 && read_service_int64(service, CFSTR("AppleRawMaxCapacity"), &maximum)) {
         b->health_valid = 1; b->health = (double)maximum / design * 100;
+        any = 1;
     }
-    if (number(props, CFSTR("CycleCount"), &value)) { b->cycles_valid = 1; b->cycles = value; }
-    if (number(props, CFSTR("Voltage"), &voltage) && number(props, CFSTR("InstantAmperage"), &current)) {
+    if (read_service_int64(service, CFSTR("CycleCount"), &value)) { b->cycles_valid = 1; b->cycles = value; any = 1; }
+    if (read_service_int64(service, CFSTR("Voltage"), &voltage) && read_service_int64(service, CFSTR("InstantAmperage"), &current)) {
         b->watts_valid = 1; b->watts = (double)voltage * (int32_t)current / 1000000;
+        any = 1;
     }
-    if (number(props, CFSTR("Temperature"), &value)) { b->temperature_valid = 1; b->temperature = (double)value / 100; }
-    CFDictionaryRef telemetry = CFDictionaryGetValue(props, CFSTR("PowerTelemetryData"));
-    if (number(telemetry, CFSTR("SystemLoad"), &value) && value >= 0) { b->system_watts_valid = 1; b->system_watts = (double)value / 1000; }
-    CFRelease(props);
-    return 1;
+    if (read_service_int64(service, CFSTR("Temperature"), &value)) { b->temperature_valid = 1; b->temperature = (double)value / 100; any = 1; }
+    CFTypeRef telemetry = IORegistryEntryCreateCFProperty(service, CFSTR("PowerTelemetryData"), kCFAllocatorDefault, 0);
+    if (telemetry) {
+        if (number(telemetry, CFSTR("SystemLoad"), &value) && value >= 0) { b->system_watts_valid = 1; b->system_watts = (double)value / 1000; any = 1; }
+        CFRelease(telemetry);
+    }
+    return any;
 }
 
 lo_battery lo_read_battery(void) {
@@ -275,6 +323,7 @@ lo_battery lo_read_battery(void) {
     if (cached_battery_service) {
         IOObjectRelease(cached_battery_service);
         cached_battery_service = 0;
+        cached_design_capacity = 0;
     }
     io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"));
     if (service) {

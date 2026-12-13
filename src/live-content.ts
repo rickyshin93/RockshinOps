@@ -12,46 +12,66 @@ function key(node: Node): string | null {
 }
 
 function patchChildren(current: Node, next: Node): void {
-  if (current.nodeName === "TBODY" && key(next.firstChild!)) {
+  if (current.nodeName === "TBODY" && next.firstChild && key(next.firstChild)) {
     patchRows(current, next);
     return;
   }
-  const keyed = new Map<string, Node>();
-  for (const child of current.childNodes) {
-    const id = key(child);
-    if (id) keyed.set(id, child);
+  let keyed: Map<string, Node> | null = null;
+  for (let existing = current.firstChild; existing; existing = existing.nextSibling) {
+    const id = key(existing);
+    if (id) {
+      if (!keyed) keyed = new Map<string, Node>();
+      keyed.set(id, existing);
+    }
   }
   let cursor = current.firstChild;
-  for (const child of Array.from(next.childNodes)) {
+  let child = next.firstChild;
+  while (child) {
+    const following = child.nextSibling;
     const id = key(child);
-    const existing = id ? keyed.get(id) : cursor;
-    if (!existing || (id !== key(existing))) {
+    const existing = id ? keyed?.get(id) ?? null : cursor;
+    if (!existing || id !== key(existing)) {
       current.insertBefore(child, cursor);
+      child = following;
       continue;
     }
     if (existing !== cursor) current.insertBefore(existing, cursor);
     cursor = existing.nextSibling;
     patchNode(existing, child);
+    child = following;
   }
   while (cursor) { const unused = cursor; cursor = cursor.nextSibling; current.removeChild(unused); }
 }
 
 function patchNode(current: Node, next: Node): void {
-  if (current.isEqualNode(next)) return;
+  if (current === next) return;
   if (current.nodeType !== next.nodeType || current.nodeName !== next.nodeName) {
     current.parentNode!.replaceChild(next, current);
-  } else if (current instanceof Element && next instanceof Element) {
-    for (const attribute of Array.from(current.attributes)) {
+    return;
+  }
+  if (current instanceof Element && next instanceof Element) {
+    const isDetails = current.tagName === "DETAILS";
+    const curAttrs = current.attributes;
+    for (let i = curAttrs.length - 1; i >= 0; i--) {
+      const name = curAttrs[i]!.name;
       // Disclosure state belongs to the reader, not the incoming sample.
-      if (current.tagName === "DETAILS" && attribute.name === "open") continue;
-      if (!next.hasAttribute(attribute.name)) current.removeAttribute(attribute.name);
+      if (isDetails && name === "open") continue;
+      if (!next.hasAttribute(name)) current.removeAttribute(name);
     }
-    for (const attribute of next.attributes) {
-      if (current.tagName === "DETAILS" && attribute.name === "open") continue;
+    const nextAttrs = next.attributes;
+    for (let i = 0; i < nextAttrs.length; i++) {
+      const attribute = nextAttrs[i]!;
+      if (isDetails && attribute.name === "open") continue;
       if (current.getAttribute(attribute.name) !== attribute.value) current.setAttribute(attribute.name, attribute.value);
     }
+    if (current.childNodes.length === 1 && next.childNodes.length === 1 && current.firstChild!.nodeType === 3 && next.firstChild!.nodeType === 3) {
+      if (current.firstChild!.nodeValue !== next.firstChild!.nodeValue) current.firstChild!.nodeValue = next.firstChild!.nodeValue;
+      return;
+    }
     patchChildren(current, next);
-  } else if (current.nodeValue !== next.nodeValue) current.nodeValue = next.nodeValue;
+  } else if (current.nodeValue !== next.nodeValue) {
+    current.nodeValue = next.nodeValue;
+  }
 }
 
 // CPU sorting often rotates groups of rows. Keep the longest ordered sequence
@@ -59,8 +79,17 @@ function patchNode(current: Node, next: Node): void {
 function patchRows(current: Node, next: Node): void {
   const old = Array.from(current.childNodes);
   const rows = Array.from(next.childNodes);
-  const byKey = new Map(old.map((node, index) => [key(node), { node, index }]));
-  const positions = rows.map(node => byKey.get(key(node))?.index ?? -1);
+  const byKey = new Map<string | null, { node: Node; index: number }>();
+  for (let i = 0; i < old.length; i++) byKey.set(key(old[i]!), { node: old[i]!, index: i });
+  const rowKeys = new Array<string | null>(rows.length);
+  const positions = new Array<number>(rows.length);
+  const incoming = new Set<string | null>();
+  for (let i = 0; i < rows.length; i++) {
+    const k = key(rows[i]!);
+    rowKeys[i] = k;
+    incoming.add(k);
+    positions[i] = byKey.get(k)?.index ?? -1;
+  }
   const tails: number[] = [], previous: number[] = [];
   for (let i = 0; i < positions.length; i++) {
     if (positions[i]! < 0) continue;
@@ -74,14 +103,16 @@ function patchRows(current: Node, next: Node): void {
   }
   const retained = new Set<number>();
   for (let i = tails.at(-1) ?? -1; i >= 0; i = previous[i]!) retained.add(i);
-  const incoming = new Set(rows.map(key));
-  for (const node of old) if (!incoming.has(key(node))) current.removeChild(node);
+  for (let i = 0; i < old.length; i++) {
+    const node = old[i]!;
+    if (!incoming.has(key(node))) current.removeChild(node);
+  }
   let anchor: Node | null = null;
   for (let i = rows.length - 1; i >= 0; i--) {
     const nextRow = rows[i]!;
-    const row = byKey.get(key(nextRow))?.node ?? nextRow;
+    const row = byKey.get(rowKeys[i]!)?.node ?? nextRow;
     if (!retained.has(i)) current.insertBefore(row, anchor);
-    patchNode(row, nextRow);
+    if (row !== nextRow) patchNode(row, nextRow);
     anchor = row;
   }
 }

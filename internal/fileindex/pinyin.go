@@ -5,15 +5,11 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/mozillazg/go-pinyin"
 )
 
 // pinyinPenalty ranks a match through pinyin just below the same match on
 // the characters themselves.
 const pinyinPenalty = 20
-
-var plain = pinyin.Args{Style: pinyin.Normal}
 
 // appendSpelled encodes a name containing Chinese characters into dst as a
 // pointer-free sequence of (charLen, charUTF8, pinyinLen, pinyinASCII) records.
@@ -30,9 +26,7 @@ func appendSpelled(dst []byte, name string) ([]byte, uint16, bool) {
 		dst = append(dst, buf[:n]...)
 		py := ""
 		if isHan(r) {
-			if p := pinyin.SinglePinyin(r, plain); len(p) > 0 {
-				py = p[0]
-			}
+			py = lookupPinyin(r)
 		}
 		if len(py) > 255 {
 			py = py[:255]

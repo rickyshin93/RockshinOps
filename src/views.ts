@@ -146,10 +146,11 @@ function overview(state: ViewState): string {
   const capacityOK = !s.disk.capacityError && s.disk.volume.total > 0;
   const diskWaiting = s.disk.error ? t("不可用") : t("采样中");
   const batteryState = b.error ? t("电池不可用") : !b.present ? t("未检测到电池") : b.charging ? t("正在充电") : b.externalPower ? t("已连接电源") : t("使用电池");
+  const gpuStats = trendStats(state, "gpu");
   const cards = [
     card(state, "cpu", "cpu", "CPU", s.cpu.error || t("当前"), cpuValue(s.cpu), [[t("用户"), s.cpu.ready ? percent(s.cpu.user) : "—"], [t("系统"), s.cpu.ready ? percent(s.cpu.system) : "—"], [t("逻辑核心"), String(state.info?.machine.logicalCPUs || "—")]], ["cpu"]),
     card(state, "memory", "memory", t("内存"), memoryOK ? `${t("已使用，共")} ${formatMemory(m.total)}` : m.error, value(memoryOK ? memoryParts(m.used) : null, t("不可用")), isMac(state) ? [[t("App 内存"), memoryOK ? formatMemory(m.app) : "—"], [t("联动内存"), memoryOK ? formatMemory(m.wired) : "—"], [t("已压缩"), memoryOK ? formatMemory(m.compressed) : "—"]] : [[t("可用"), memoryOK ? formatMemory(m.available) : "—"], [t("已使用交换空间"), m.swapError ? "—" : formatMemory(m.swapUsed)], [t("交换空间总量"), m.swapError ? "—" : formatMemory(m.swapTotal)]], ["memory"], 100, memoryOK && m.pressure !== "unavailable" ? badge(t(m.pressure), m.pressure === "elevated" || m.pressure === "critical" ? "warning" : "") : ""),
-    card(state, "gpu", "gpu", "GPU", s.gpu.name || t("GPU 性能"), metricValue(s.gpu.available ? s.gpu.usage : null, "%"), [[t("内存"), s.gpu.available ? formatMemory(s.gpu.memory) : "—"], [t("范围平均"), trendAverage(state, "gpu")], [t("范围峰值"), trendPeak(state, "gpu")]], ["gpu"]),
+    card(state, "gpu", "gpu", "GPU", s.gpu.name || t("GPU 性能"), metricValue(s.gpu.available ? s.gpu.usage : null, "%"), [[t("内存"), s.gpu.available ? formatMemory(s.gpu.memory) : "—"], [t("范围平均"), gpuStats.average], [t("范围峰值"), gpuStats.peak]], ["gpu"]),
     card(state, "disk", "disk", t("磁盘"), capacityOK ? `${t("可用，共")} ${formatCapacity(s.disk.volume.total)}` : s.disk.capacityError || t("不可用"), value(capacityOK ? capacityParts(s.disk.volume.available) : null, t("不可用")), [[t("读取速度"), s.disk.ready ? formatRate(s.disk.readRate) : diskWaiting], [t("写入速度"), s.disk.ready ? formatRate(s.disk.writeRate) : diskWaiting], [t("驱动累计写入"), s.disk.error ? "—" : formatBytes(s.disk.writeBytes)]], ["diskRead", "diskWrite"], 0),
     card(state, "network", "network", t("网络"), t("下载速度 · 物理网络接口"), value(s.network.ready ? rateParts(s.network.download) : null, networkOK ? t("采样中") : t("不可用")), [[t("上传速度"), s.network.ready ? formatRate(s.network.upload) : networkOK ? t("采样中") : t("不可用")], [t("已接收"), networkOK ? formatBytes(s.network.received) : "—"], [t("已发送"), networkOK ? formatBytes(s.network.sent) : "—"]], ["download", "upload"], 0),
     card(state, "energy", "memory", t("电池"), batteryState, metricValue(batteryOK ? b.percent : null, "%"), [[b.charging ? t("充满还需") : t("预计剩余"), batteryTime(state)], [t("系统负载"), b.systemWatts != null ? `${b.systemWatts.toFixed(1)} W` : "—"], [t("健康度"), b.health != null ? percent(b.health) : "—"]], ["battery"]),
@@ -157,12 +158,22 @@ function overview(state: ViewState): string {
   return `<div class="overview-grid">${cards.join("")}${memoryComposition(state)}${appSummary(state, s.topMemory)}${cpuSummary(state, s.topCPU)}</div>`;
 }
 
-function trendNumbers(state: ViewState, key: TrendKey): number[] {
-  const cutoff = new Date(state.snapshot!.updatedAt).getTime() - state.range * 1000;
-  return state.history.filter(p => trendTime(p) >= cutoff && p[key] != null).map(p => p[key]!);
+function trendStats(state: ViewState, key: TrendKey): { average: string; peak: string } {
+  const cutoff = Date.parse(state.snapshot!.updatedAt) - state.range * 1000;
+  let sum = 0, max = -Infinity, count = 0;
+  for (let i = 0; i < state.history.length; i++) {
+    const p = state.history[i]!;
+    if (trendTime(p) < cutoff) continue;
+    const v = p[key];
+    if (v == null) continue;
+    sum += v;
+    if (v > max) max = v;
+    count++;
+  }
+  return count ? { average: percent(sum / count), peak: percent(max) } : { average: "—", peak: "—" };
 }
-function trendAverage(state: ViewState, key: TrendKey): string { const v = trendNumbers(state, key); return v.length ? percent(v.reduce((a, b) => a + b, 0) / v.length) : "—"; }
-function trendPeak(state: ViewState, key: TrendKey): string { const v = trendNumbers(state, key); return v.length ? percent(Math.max(...v)) : "—"; }
+function trendAverage(state: ViewState, key: TrendKey): string { return trendStats(state, key).average; }
+function trendPeak(state: ViewState, key: TrendKey): string { return trendStats(state, key).peak; }
 
 function memoryComposition(state: ViewState): string {
   const m = state.snapshot!.memory;

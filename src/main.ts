@@ -2,7 +2,7 @@ import { t, i18n, ensureLanguage, resolveLanguage, type Language } from "./i18n"
 import { appUninstallStatus, bindAppUninstall, syncAppSelection } from "./app-uninstall";
 import { calculatorInputTransitions } from "./calculator-navigation";
 import { isMyGo, locale, onLocaleChange } from "mygo-runtime";
-import { System, events, type DeviceState, type LauncherSearch, type Preferences, type Snapshot } from "./mygo";
+import { System, events, type DeviceState, type LauncherSearch, type Preferences, type Snapshot, type Trend } from "./mygo";
 import { formatBytes, formatCapacity, formatMemory, formatRate, percent, timeLabel } from "./format";
 import { icon } from "./icons";
 import { bindChartInspection } from "./chart-inspection";
@@ -119,8 +119,13 @@ function renderNow(filters = false) {
     renderedPage = renderedBody ? state.page : null;
   }
   const page = pages.find(p => p.id === state.page)!;
-  const activityScroll = el("page-body").querySelector<HTMLElement>(".activity-scroll");
+  const samePage = state.page === renderedPage;
+  const activityScroll = samePage ? el("page-body").querySelector<HTMLElement>(".activity-scroll") : null;
   const activityPosition = activityScroll ? [activityScroll.scrollLeft, activityScroll.scrollTop] : null;
+  // Read layout geometry before any DOM writes or entrance reflows.
+  if (state.page === "processes" || state.page === "connections") {
+    state.tableWindow = tableWindow(activityScroll?.scrollTop ?? 0, activityScroll?.clientHeight || el("page-body").clientHeight);
+  }
   const focused = document.activeElement as HTMLElement | null;
   const focusArea = focused?.closest("#page-actions, #page-filters, #page-body");
   const focusKey = focusArea ? focused?.dataset.focusKey || focused?.dataset.action || focused?.dataset.range || focused?.dataset.page || focused?.dataset.app || focused?.dataset.appFile || focused?.dataset.appSelectAll || focused?.dataset.process || focused?.dataset.selectProcess || focused?.dataset.metric || focused?.dataset.connectionSort || focused?.dataset.processSort || focused?.dataset.processScope || focused?.dataset.connectionMode || focused?.dataset.favoritePort || focused?.dataset.copyPort || focused?.dataset.portProcess || focused?.dataset.closePort || focused?.dataset.portScope || focused?.dataset.portQuery || focused?.dataset.clipboardId : undefined;
@@ -146,9 +151,6 @@ function renderNow(filters = false) {
     el("content-scroll").dataset.page = state.page;
     el("content-scroll").parentElement!.dataset.page = state.page;
     playEntrance();
-  }
-  if (state.page === "processes" || state.page === "connections") {
-    state.tableWindow = tableWindow(activityScroll?.scrollTop ?? 0, activityScroll?.clientHeight || el("page-body").clientHeight);
   }
   const actions = actionControls(state);
   if (renderedActions !== actions) { el("page-actions").innerHTML = actions; renderedActions = actions; }
@@ -219,22 +221,30 @@ function renderNow(filters = false) {
   }
   renderSidebarMetrics();
 }
+function setElText(id: string, value: string) {
+  const node = el(id);
+  if (node.textContent !== value) node.textContent = value;
+}
+function setElTitle(id: string, value: string) {
+  const node = el(id);
+  if (node.title !== value) node.title = value;
+}
 function renderSidebarMetrics() {
   const s = state.snapshot;
   if (!s) return;
-  el("nav-cpu").textContent = s.cpu.ready ? percent(s.cpu.usage) : "—";
-  el("nav-memory").textContent = !s.memory.error && s.memory.total > 0 ? percent(s.memory.used / s.memory.total * 100) : "—";
-  el("nav-disk").textContent = s.disk.capacityError || !s.disk.volume.total ? "—" : formatCapacity(s.disk.volume.available);
-  el("nav-gpu").textContent = s.gpu.available ? percent(s.gpu.usage) : "—";
-  el("nav-gpu").title = s.gpu.available ? t("GPU 使用率") : s.gpu.error || t("不可用");
+  setElText("nav-cpu", s.cpu.ready ? percent(s.cpu.usage) : "—");
+  setElText("nav-memory", !s.memory.error && s.memory.total > 0 ? percent(s.memory.used / s.memory.total * 100) : "—");
+  setElText("nav-disk", s.disk.capacityError || !s.disk.volume.total ? "—" : formatCapacity(s.disk.volume.available));
+  setElText("nav-gpu", s.gpu.available ? percent(s.gpu.usage) : "—");
+  setElTitle("nav-gpu", s.gpu.available ? t("GPU 使用率") : s.gpu.error || t("不可用"));
   const networkReady = s.network.ready && !s.network.error;
-  el("nav-network").textContent = networkReady ? `↓ ${formatRate(s.network.download)}` : "—";
-  el("nav-network").title = networkReady ? t("下载") : s.network.error || (hasNetworkCounters(s.network) ? t("采样中") : t("不可用"));
-  el("nav-sensors").textContent = s.sensors.dieTemperature == null ? "—" : `${s.sensors.dieTemperature.toFixed(1)}°`;
-  el("nav-sensors").title = t("HID 芯片传感器最高读数，非 CPU 核心温度。");
+  setElText("nav-network", networkReady ? `↓ ${formatRate(s.network.download)}` : "—");
+  setElTitle("nav-network", networkReady ? t("下载") : s.network.error || (hasNetworkCounters(s.network) ? t("采样中") : t("不可用")));
+  setElText("nav-sensors", s.sensors.dieTemperature == null ? "—" : `${s.sensors.dieTemperature.toFixed(1)}°`);
+  setElTitle("nav-sensors", t("HID 芯片传感器最高读数，非 CPU 核心温度。"));
   const batteryAvailable = !s.battery.error && s.battery.present;
-  el("nav-energy").textContent = batteryAvailable ? percent(s.battery.percent) : "—";
-  el("nav-energy").title = batteryAvailable ? t("电池电量") : s.battery.error || t("未检测到内置电池");
+  setElText("nav-energy", batteryAvailable ? percent(s.battery.percent) : "—");
+  setElTitle("nav-energy", batteryAvailable ? t("电池电量") : s.battery.error || t("未检测到内置电池"));
 }
 function renderNavigation(selected: Page) {
   for (const button of el("navigation").querySelectorAll<HTMLButtonElement>("button")) {
@@ -280,11 +290,17 @@ function queueSnapshot(snapshot: Snapshot) {
 }
 async function readHistory(snapshot: Snapshot, live: boolean) {
   const historySeconds = state.info!.historySeconds;
-  const last = state.snapshot?.historyGeneration === snapshot.historyGeneration ? state.history.at(-1) : undefined;
-  const incoming = last ? await System.historySince(last.at) : await System.history();
-  if (live && state.paused) return queueSnapshot(snapshot);
+  const sameGeneration = state.snapshot?.historyGeneration === snapshot.historyGeneration;
+  let incoming: Trend[];
+  if (sameGeneration && state.snapshot && snapshot.sequence === state.snapshot.sequence + 1 && snapshot.latestTrend) {
+    incoming = [snapshot.latestTrend];
+  } else {
+    const last = sameGeneration ? state.history.at(-1) : undefined;
+    incoming = last ? await System.historySince(last.at) : await System.history();
+    if (live && state.paused) return queueSnapshot(snapshot);
+  }
   if (!state.snapshot || snapshot.sequence >= state.snapshot.sequence) {
-    if (state.snapshot?.historyGeneration !== snapshot.historyGeneration) {
+    if (!sameGeneration) {
       state.history = [];
       state.processHistory = [];
     }
@@ -341,6 +357,7 @@ async function receive(snapshot: Snapshot) {
 }
 async function initialize() {
   const result = await System.initialize();
+  void System.setActivePage(state.page);
   state.info = result.info;
   if (!state.snapshot || result.snapshot.sequence >= state.snapshot.sequence) {
     if (state.snapshot?.historyGeneration !== result.snapshot.historyGeneration) state.processHistory = [];
@@ -372,12 +389,9 @@ function preloadInspection() {
   inspectionPreloadScheduled = true;
   const preload = () => {
     if (stopped) return;
-    // Forms load on first navigation; keep inspection data warm for the tables.
+    // Keep cached process inspection warm; connections load on demand when the page opens.
     void loadProcesses(true).then(() => {
       if (!state.paused && ["processes", "apps", "connections"].includes(state.page)) render();
-    });
-    void connections(true).then(() => {
-      if (!state.paused && state.page === "connections") render();
     });
   };
   if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(preload);
@@ -442,6 +456,7 @@ async function navigate(page: Page, target?: ViewState["processTarget"]) {
     state.deviceVolumeTarget = null;
   }
   state.page = page; state.query = query; state.selectedProcess = null;
+  if (isMyGo()) void System.setActivePage(page);
   state.processTarget = target;
   if (target) { state.processScope = "all"; state.onlyMine = false; state.processHistory = []; }
   if (state.paused && !metricPages.includes(page)) {
@@ -821,7 +836,15 @@ let trayPreviewRequest = 0;
 async function refreshTrayPreview() {
   const request = ++trayPreviewRequest;
   const preview = await System.menuBarPreview([...state.menuBarDraft]).catch(() => null);
-  if (request === trayPreviewRequest) { state.trayPreview = preview; if (state.page === "settings") render(); }
+  const same = preview === state.trayPreview || (
+    preview != null && state.trayPreview != null &&
+    preview.text === state.trayPreview.text &&
+    preview.image === state.trayPreview.image
+  );
+  if (request === trayPreviewRequest && !same) {
+    state.trayPreview = preview;
+    if (state.page === "settings") render();
+  }
 }
 function resetSettingsDrafts(saved: Preferences) {
   state.alertDraft = { ...saved.alerts };

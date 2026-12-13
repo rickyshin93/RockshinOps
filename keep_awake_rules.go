@@ -121,11 +121,16 @@ func (a *keepAwake) configure() error {
 		return err
 	}
 	a.rules = rules
+	a.syncWatching()
 	a.resume()
 	if a.automatic && rules.Display != a.displayAwake {
 		return a.replace(0, rules.Display, true)
 	}
 	return nil
+}
+
+func (a *keepAwake) syncWatching() {
+	a.watching.Store(a.rules.enabled() || a.matched != 0 || a.automatic)
 }
 
 func (a *keepAwake) resume() {
@@ -140,10 +145,12 @@ func (a *keepAwake) evaluate(battery metrics.Battery) {
 	a.battery = battery
 	r := a.rules
 	if !r.enabled() && a.matched == 0 && !a.automatic {
+		a.watching.Store(false)
 		return
 	}
 	m := r.match(time.Now(), battery, r.WhileApp && awakeAppRunning(r.BundleID), a.paused)
 	a.applyMatch(m)
+	a.syncWatching()
 }
 
 func (a *keepAwake) applyMatch(m awakeMatch) {

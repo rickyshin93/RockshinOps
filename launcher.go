@@ -197,10 +197,11 @@ type launcher struct {
 	filesDone   chan struct{}
 	weChat      bool // session only: container access must never resume at startup
 	weChatPaths []string
-	shownMu     sync.Mutex
-	actions     map[string]launcherAction
-	bluetooth   atomic.Pointer[devices.BluetoothState]
-	shown       map[string]bool // files the last query returned, which open may act on
+	shownMu          sync.Mutex
+	actions          map[string]launcherAction
+	bluetooth        atomic.Pointer[devices.BluetoothState]
+	prewarmBluetooth func()
+	shown            map[string]bool // files the last query returned, which open may act on
 	fileScope   atomic.Uint64
 }
 
@@ -433,6 +434,9 @@ func (l *launcher) show(clipboard bool) {
 		log.Printf("launcher shown: %v", err)
 	}
 	go l.loadApps()
+	if l.prewarmBluetooth != nil {
+		go l.prewarmBluetooth()
+	}
 }
 
 func (l *launcher) loadApps() {

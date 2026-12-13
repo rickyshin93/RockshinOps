@@ -108,3 +108,15 @@ func TestProcessCPUTimeMatchesGetrusage(t *testing.T) {
 		t.Fatalf("CPU counter unit mismatch: %f vs %f", actual, expected)
 	}
 }
+
+func BenchmarkReadMachine(b *testing.B) {
+	info := ReadMachine(5 * time.Second)
+	if info.Error != "" || info.OS == "" || info.Name == "" || info.GPUCores == nil || *info.GPUCores <= 0 {
+		b.Fatalf("incomplete native machine info: %+v", info)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		ReadMachine(5 * time.Second)
+	}
+}

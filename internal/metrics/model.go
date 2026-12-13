@@ -145,6 +145,7 @@ type Snapshot struct {
 	Sensors         Sensors         `json:"sensors"`
 	Thermal         Thermal         `json:"thermal"`
 	PowerAssertions PowerAssertions `json:"powerAssertions"`
+	LatestTrend     *Trend          `json:"latestTrend,omitempty"`
 }
 
 type Trend struct {

@@ -223,26 +223,53 @@ func (ix *Index) Build(ctx context.Context) error {
 func (ix *Index) compactNames() {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
-	seen := make(map[string]int32, len(ix.entries)/2)
+	tableSize := 16
+	target := len(ix.entries) * 2
+	for tableSize < target {
+		tableSize <<= 1
+	}
+	slots := make([]int32, tableSize)
+	for i := range slots {
+		slots[i] = -1
+	}
+	mask := uint64(tableSize - 1)
 	var size uint32
 	for i := range ix.entries {
 		e := &ix.entries[i]
-		name := ix.nameOf(int32(i))
-		if firstIdx, ok := seen[string(name)]; ok {
-			first := &ix.entries[firstIdx]
+		name := ix.names[e.name : e.name+uint32(e.nameLen)]
+		var h uint64 = 14695981039346656037
+		for _, b := range name {
+			h ^= uint64(b)
+			h *= 1099511628211
+		}
+		pos := h & mask
+		matched := int32(-1)
+		for {
+			idx := slots[pos]
+			if idx < 0 {
+				break
+			}
+			first := &ix.entries[idx]
+			if int(first.nameLen) == len(name) && bytes.Equal(ix.names[first.name:first.name+uint32(first.nameLen)], name) {
+				matched = idx
+				break
+			}
+			pos = (pos + 1) & mask
+		}
+		if matched >= 0 {
+			first := &ix.entries[matched]
 			first.flags |= flagSharedName
 			e.name = first.name
 			e.flags |= flagSharedName
 			continue
 		}
-		key := string(name) // Own the key before packing can overwrite its bytes.
 		end := e.name + uint32(e.nameLen)
 		if e.flags&flagFolded != 0 {
 			end += 2 + uint32(binary.LittleEndian.Uint16(ix.names[end:]))
 		}
 		n := copy(ix.names[size:], ix.names[e.name:end])
 		e.name = size
-		seen[key] = int32(i)
+		slots[pos] = int32(i)
 		size += uint32(n)
 	}
 	ix.names = bytes.Clone(ix.names[:size])

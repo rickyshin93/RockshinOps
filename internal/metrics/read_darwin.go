@@ -30,6 +30,7 @@ func readNative(timeout time.Duration) rawSample {
 	if code := C.lo_read_cpu(&cpus, &count); code != 0 {
 		raw.cpuError = fmt.Sprintf(localization.T("CPU 采集失败（Mach %d）"), code)
 	} else {
+		raw.cpu = make([]cpuTicks, 0, int(count))
 		for _, c := range unsafe.Slice(cpus, int(count)) {
 			raw.cpu = append(raw.cpu, cpuTicks{uint64(c.user), uint64(c.system), uint64(c.idle), uint64(c.nice)})
 		}
@@ -73,8 +74,11 @@ func readNative(timeout time.Duration) rawSample {
 	if code := C.lo_read_disk(&disks, &count); code != 0 {
 		raw.diskError = fmt.Sprintf(localization.T("磁盘 I/O 采集失败（%d）"), code)
 	}
-	for _, d := range unsafe.Slice(disks, int(count)) {
-		raw.disks = append(raw.disks, ioCounter{id: C.GoString(&d.id[0]), read: uint64(d.read), write: uint64(d.write), up: true})
+	if count > 0 {
+		raw.disks = make([]ioCounter, 0, int(count))
+		for _, d := range unsafe.Slice(disks, int(count)) {
+			raw.disks = append(raw.disks, ioCounter{id: C.GoString(&d.id[0]), read: uint64(d.read), write: uint64(d.write), up: true})
+		}
 	}
 	C.lo_free(unsafe.Pointer(disks))
 	var nets *C.lo_io
@@ -82,8 +86,12 @@ func readNative(timeout time.Duration) rawSample {
 	if code := C.lo_read_network(&nets, &count); code != 0 {
 		raw.networkError = fmt.Sprintf(localization.T("网络接口采集失败（%d）"), code)
 	}
-	for _, n := range unsafe.Slice(nets, int(count)) {
-		raw.networks = append(raw.networks, ioCounter{id: C.GoString(&n.id[0]), read: uint64(n.read), write: uint64(n.write), up: n.up != 0, included: strings.HasPrefix(C.GoString(&n.id[0]), "en")})
+	if count > 0 {
+		raw.networks = make([]ioCounter, 0, int(count))
+		for _, n := range unsafe.Slice(nets, int(count)) {
+			id := C.GoString(&n.id[0])
+			raw.networks = append(raw.networks, ioCounter{id: id, read: uint64(n.read), write: uint64(n.write), up: n.up != 0, included: strings.HasPrefix(id, "en")})
+		}
 	}
 	C.lo_free(unsafe.Pointer(nets))
 	b := C.lo_read_battery()
@@ -191,7 +199,9 @@ func ReadMachine(timeout time.Duration) Machine {
 	if info.Chip, err = syscall.Sysctl("machdep.cpu.brand_string"); err != nil {
 		failures = append(failures, err.Error())
 	}
-	if out, err := exec.Command("/usr/bin/sw_vers", "-productVersion").Output(); err == nil {
+	if version, err := syscall.Sysctl("kern.osproductversion"); err == nil && strings.TrimSpace(version) != "" {
+		info.OS = "macOS " + strings.TrimSpace(version)
+	} else if out, err := exec.Command("/usr/bin/sw_vers", "-productVersion").Output(); err == nil {
 		info.OS = "macOS " + strings.TrimSpace(string(out))
 	} else {
 		failures = append(failures, err.Error())
@@ -228,19 +238,28 @@ func ReadMachine(timeout time.Duration) Machine {
 			info.EfficiencyCores = &count
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
 	identity := C.lo_read_machine_identity()
 	info.Name, info.SerialNumber = C.GoString(&identity.name[0]), C.GoString(&identity.serial[0])
-	args := []string{"-json", "SPDisplaysDataType"}
+	if identity.gpu_cores > 0 {
+		cores := int(identity.gpu_cores)
+		info.GPUCores = &cores
+	}
+	var args []string
+	if info.GPUCores == nil {
+		args = append(args, "SPDisplaysDataType")
+	}
 	if info.Name == "" || info.SerialNumber == "" {
 		args = append(args, "SPHardwareDataType")
 	}
-	output, err := exec.CommandContext(ctx, "/usr/sbin/system_profiler", args...).Output()
-	if err != nil {
-		failures = append(failures, "system_profiler: "+err.Error())
-	} else if err := decodeMachineProfile(output, &info); err != nil {
-		failures = append(failures, err.Error())
+	if len(args) > 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		output, err := exec.CommandContext(ctx, "/usr/sbin/system_profiler", append([]string{"-json"}, args...)...).Output()
+		if err != nil {
+			failures = append(failures, "system_profiler: "+err.Error())
+		} else if err := decodeMachineProfile(output, &info); err != nil {
+			failures = append(failures, err.Error())
+		}
 	}
 	info.Error = strings.Join(failures, "; ")
 	return info

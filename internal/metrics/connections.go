@@ -1,9 +1,9 @@
 package metrics
 
 import (
-	"bytes"
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"rockshinops/internal/localization"
@@ -78,7 +78,16 @@ func parseConnections(data []byte) ([]Connection, error) {
 		}
 		hasFile = false
 	}
-	for field := range bytes.SplitSeq(data, []byte{0}) {
+	rest := string(data)
+	for len(rest) > 0 {
+		var field string
+		if sep := strings.IndexByte(rest, 0); sep >= 0 {
+			field = rest[:sep]
+			rest = rest[sep+1:]
+		} else {
+			field = rest
+			rest = ""
+		}
 		for len(field) > 0 && field[0] == '\n' {
 			field = field[1:]
 		}
@@ -91,11 +100,11 @@ func parseConnections(data []byte) ([]Connection, error) {
 			flush()
 			pid, ok := parseASCIIInt(raw)
 			if !ok {
-				return nil, fmt.Errorf(localization.T("lsof 返回了无效 PID：%q"), string(raw))
+				return nil, fmt.Errorf(localization.T("lsof 返回了无效 PID：%q"), raw)
 			}
 			process = Connection{PID: pid}
 		case 'c':
-			process.Process = string(raw)
+			process.Process = raw
 		case 'u':
 			process.UserID = internCommonUserID(raw)
 		case 'f':
@@ -107,11 +116,11 @@ func parseConnections(data []byte) ([]Connection, error) {
 		case 'P':
 			file.Protocol = internProtocol(raw)
 		case 'n':
-			if sep := bytes.Index(raw, arrowBytes); sep >= 0 {
-				file.Local = string(raw[:sep])
-				file.Remote = string(raw[sep+2:])
+			if local, remote, ok := strings.Cut(raw, "->"); ok {
+				file.Local = local
+				file.Remote = remote
 			} else {
-				file.Local = string(raw)
+				file.Local = raw
 				file.Remote = ""
 			}
 		case 'T':
@@ -124,22 +133,21 @@ func parseConnections(data []byte) ([]Connection, error) {
 	return items, nil
 }
 
-var arrowBytes = []byte("->")
-
-func parseASCIIInt(b []byte) (int, bool) {
-	if len(b) == 0 {
+func parseASCIIInt(s string) (int, bool) {
+	if len(s) == 0 {
 		return 0, false
 	}
 	neg := false
-	if b[0] == '-' {
+	if s[0] == '-' {
 		neg = true
-		b = b[1:]
-		if len(b) == 0 {
+		s = s[1:]
+		if len(s) == 0 {
 			return 0, false
 		}
 	}
 	n := 0
-	for _, c := range b {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
 		if c < '0' || c > '9' {
 			return 0, false
 		}
@@ -151,30 +159,30 @@ func parseASCIIInt(b []byte) (int, bool) {
 	return n, true
 }
 
-func internProtocol(b []byte) string {
-	switch string(b) {
+func internProtocol(s string) string {
+	switch s {
 	case "TCP":
 		return "TCP"
 	case "UDP":
 		return "UDP"
 	default:
-		return string(b)
+		return s
 	}
 }
 
-func internFamily(b []byte) string {
-	switch string(b) {
+func internFamily(s string) string {
+	switch s {
 	case "IPv4":
 		return "IPv4"
 	case "IPv6":
 		return "IPv6"
 	default:
-		return string(b)
+		return s
 	}
 }
 
-func internState(b []byte) string {
-	switch string(b) {
+func internState(s string) string {
+	switch s {
 	case "ESTABLISHED":
 		return "ESTABLISHED"
 	case "LISTEN":
@@ -198,12 +206,12 @@ func internState(b []byte) string {
 	case "LAST_ACK":
 		return "LAST_ACK"
 	default:
-		return string(b)
+		return s
 	}
 }
 
-func internCommonUserID(b []byte) string {
-	switch string(b) {
+func internCommonUserID(s string) string {
+	switch s {
 	case "0":
 		return "0"
 	case "501":
@@ -211,6 +219,6 @@ func internCommonUserID(b []byte) string {
 	case "502":
 		return "502"
 	default:
-		return string(b)
+		return s
 	}
 }

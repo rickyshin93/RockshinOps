@@ -192,6 +192,17 @@ func TestBackgroundModeSkipsProcessesAndAssertions(t *testing.T) {
 	}
 
 	m.SetActive(true)
+	m.SetSensorsDetailed(false)
+	var activeSummaryCalls int
+	m.readSensorsActiveSummary = func() Sensors {
+		activeSummaryCalls++
+		return Sensors{TemperatureSummary: TemperatureSummary{CPU: ptr(53)}, DieTemperature: ptr(41)}
+	}
+	summarySnap := m.refreshAt(now.Add(13*time.Second), false)
+	if activeSummaryCalls != 1 || fullSensorsCalls != 0 || summarySnap.LatestTrend == nil || !summarySnap.LatestTrend.At.Equal(summarySnap.UpdatedAt) {
+		t.Fatalf("non-sensor active page should use summary sensors and emit LatestTrend: activeSummary=%d full=%d latest=%+v", activeSummaryCalls, fullSensorsCalls, summarySnap.LatestTrend)
+	}
+	m.SetSensorsDetailed(true)
 	m.refreshAt(now.Add(14*time.Second), false)
 	if processCalls != 1 || assertionCalls != 1 || fullSensorsCalls != 1 {
 		t.Fatalf("active mode did not resume collectors: proc=%d assert=%d full=%d", processCalls, assertionCalls, fullSensorsCalls)

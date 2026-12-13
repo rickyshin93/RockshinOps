@@ -20,7 +20,6 @@
   "dependencies": {
     "i18next": "27.2.12",
     "lucide": "1.91.0",
-    "motion": "15.0.2",
     "mygo-runtime": "0.11.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",

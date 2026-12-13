@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -65,11 +66,57 @@ func hidTemperatures() ([]hidReading, bool) {
 	return result, true
 }
 
+const (
+	dieDetailedRefreshInterval = 4 * time.Second
+	dieSummaryRefreshInterval  = 8 * time.Second
+	dieReadingMaxAge           = 60 * time.Second
+)
+
 var (
 	sensorMu   sync.Mutex
 	hidMu      sync.Mutex
 	sensorInfo = map[string]smcEntry{}
+	dieCache   struct {
+		mu         sync.Mutex
+		value      float64
+		valid      bool
+		updatedAt  time.Time
+		refreshing bool
+	}
 )
+
+func readCachedHottestDie(refreshInterval time.Duration) (float64, bool) {
+	now := time.Now()
+	dieCache.mu.Lock()
+	val, valid, updatedAt := dieCache.value, dieCache.valid, dieCache.updatedAt
+	needRefresh := !dieCache.refreshing && (updatedAt.IsZero() || now.Sub(updatedAt) >= refreshInterval)
+	if needRefresh {
+		dieCache.refreshing = true
+	}
+	dieCache.mu.Unlock()
+	if needRefresh {
+		go func() {
+			hidMu.Lock()
+			var die C.double
+			ok := C.lo_hid_hottest_die(&die) == 0
+			hidMu.Unlock()
+			dieCache.mu.Lock()
+			if ok {
+				dieCache.value = float64(die)
+				dieCache.valid = true
+			} else {
+				dieCache.valid = false
+			}
+			dieCache.updatedAt = time.Now()
+			dieCache.refreshing = false
+			dieCache.mu.Unlock()
+		}()
+	}
+	if valid && !updatedAt.IsZero() && now.Sub(updatedAt) <= dieReadingMaxAge {
+		return val, true
+	}
+	return 0, false
+}
 
 var sensorChip = sync.OnceValue(func() string {
 	chip, err := syscall.Sysctl("machdep.cpu.brand_string")
@@ -106,26 +153,17 @@ func lookupSMC(name string) smcEntry {
 	return entry
 }
 
-type resolvedElectrical struct {
-	key, kind string
-	entry     smcEntry
-}
-
 type resolvedFan struct {
-	index        int
-	source       string
+	index          int
+	source         string
 	ac, tg, mn, mx int // index into fullSMCPlan.entries, or -1 if absent
 }
 
 type fullSMCPlan struct {
-	entries    []smcEntry
-	temps      []resolvedTempChannel
-	tempIdx    []int
-	powerKeys  []string
-	powerIdx   []int
-	electrical []resolvedElectrical
-	elecIdx    []int
-	fans       []resolvedFan
+	entries []smcEntry
+	temps   []resolvedTempChannel
+	tempIdx []int
+	fans    []resolvedFan
 }
 
 var (
@@ -155,22 +193,6 @@ func getFullPlan() *fullSMCPlan {
 				fullPlan.tempIdx = append(fullPlan.tempIdx, idx)
 			}
 		}
-		for _, key := range powerRailKeys {
-			if _, idx := addEntry(key); idx >= 0 {
-				fullPlan.powerKeys = append(fullPlan.powerKeys, key)
-				fullPlan.powerIdx = append(fullPlan.powerIdx, idx)
-			}
-		}
-		for _, key := range electricalKeys {
-			if entry, idx := addEntry(key); idx >= 0 {
-				kind := "current"
-				if key[0] == 'V' {
-					kind = "voltage"
-				}
-				fullPlan.electrical = append(fullPlan.electrical, resolvedElectrical{key: key, kind: kind, entry: entry})
-				fullPlan.elecIdx = append(fullPlan.elecIdx, idx)
-			}
-		}
 		if fnum := lookupSMC("FNum"); fnum.present {
 			if count, ok := smcValue(fnum); ok && count >= 0 && count <= 16 && count == float64(int(count)) {
 				for i := 0; i < int(count); i++ {
@@ -191,25 +213,10 @@ func getFullPlan() *fullSMCPlan {
 	return &fullPlan
 }
 
-// CollectSensors reads the SMC and HID clients concurrently; each client is
-// serialized internally for process-lifetime safety.
+// CollectSensors reads the SMC batch synchronously and attaches the latest
+// asynchronously refreshed HID die reading without blocking the sampling loop.
 func CollectSensors() Sensors {
-	var (
-		dieVal float64
-		dieOK  bool
-		wg     sync.WaitGroup
-	)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		hidMu.Lock()
-		defer hidMu.Unlock()
-		var die C.double
-		if C.lo_hid_hottest_die(&die) == 0 {
-			dieVal = float64(die)
-			dieOK = true
-		}
-	}()
+	dieVal, dieOK := readCachedHottestDie(dieDetailedRefreshInterval)
 
 	result := emptySensors()
 	sensorMu.Lock()
@@ -242,27 +249,6 @@ func CollectSensors() Sensors {
 			}
 			result.TemperatureSummary = summarizeTemperatures(result.Temperatures)
 		}
-		if len(plan.powerKeys) > 0 {
-			result.PowerRails = make([]SensorReading, 0, len(plan.powerKeys))
-			for i, key := range plan.powerKeys {
-				if v, ok := decodeAt(plan.powerIdx[i]); ok && v >= 0 {
-					result.PowerRails = append(result.PowerRails, SensorReading{key, v, "AppleSMC"})
-				}
-			}
-		}
-		if len(plan.electrical) > 0 {
-			result.Electrical = make([]ElectricalReading, 0, len(plan.electrical))
-			for i, el := range plan.electrical {
-				var value *float64
-				if v, ok := decodeAt(plan.elecIdx[i]); ok {
-					if el.kind != "voltage" || v >= 0 {
-						val := v
-						value = &val
-					}
-				}
-				result.Electrical = append(result.Electrical, ElectricalReading{el.key, el.kind, value, "AppleSMC"})
-			}
-		}
 		if len(plan.fans) > 0 {
 			result.Fans = make([]FanReading, 0, len(plan.fans))
 			fanVal := func(idx int) *float64 {
@@ -282,7 +268,18 @@ func CollectSensors() Sensors {
 	}
 	sensorMu.Unlock()
 
-	wg.Wait()
+	if dieOK {
+		result.DieTemperature = &dieVal
+		result.TemperatureSource = "IOHIDEventSystem: PMU tdie (max)"
+	}
+	return result
+}
+
+// CollectSensorsActiveSummary reads only SMC summary channels plus the cached
+// async HID die temperature for the sidebar badge when viewing non-sensor pages.
+func CollectSensorsActiveSummary() Sensors {
+	dieVal, dieOK := readCachedHottestDie(dieSummaryRefreshInterval)
+	result := CollectSensorsSummary()
 	if dieOK {
 		result.DieTemperature = &dieVal
 		result.TemperatureSource = "IOHIDEventSystem: PMU tdie (max)"

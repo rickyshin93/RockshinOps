@@ -25,3 +25,10 @@ test("inspection respects the displayed window, null samples, sleep gaps and exa
   expect(nearestTrend(samples, 1000, 600, 1200, 2)).toBeUndefined();
   expect(nearestTrend([], 0, 0, 1000, 2)).toBeUndefined();
 });
+
+test("mergeHistory binary-search path preserves exact retention window on large histories", () => {
+  const large = Array.from({ length: 40 }, (_, i) => point(i * 2000));
+  const merged = mergeHistory(large, [point(78000), point(80000), point(90000)], 80000, 10);
+  expect(merged.map(trendTime)).toEqual([70000, 72000, 74000, 76000, 78000, 80000]);
+  expect(merged[0]).toBe(large[35]);
+});
