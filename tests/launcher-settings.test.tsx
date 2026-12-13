@@ -1,10 +1,12 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LauncherSettingsView } from "../src/launcher-settings-view";
 import { defaultLauncherAppearance } from "../src/launcher-appearance";
 import { i18n } from "../src/i18n";
 import type { LauncherAppearance } from "../src/mygo";
 import type { SettingsState } from "../src/settings";
+
+afterEach(async () => { await i18n.changeLanguage("en"); });
 
 function render(files: boolean, weChat = false, isMacOS = true, busy = false, appearance: LauncherAppearance = defaultLauncherAppearance) {
   const state: SettingsState = {
