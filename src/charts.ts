@@ -1,4 +1,4 @@
-import { trendTime } from "./history";
+import { historyRange, trendTime } from "./history";
 import { t } from "./i18n";
 import type { Trend } from "./mygo";
 import { escapeHTML as e, formatRate, percent, temperatureLevel, timeLabel } from "./format";
@@ -12,43 +12,145 @@ export interface LineChartOptions {
 
 export function bucketHistory(history: Trend[], keys: TrendKey[], end: number, seconds: number, count: number): (number[] | null)[] {
   const start = end - seconds * 1000;
-  const buckets: { sums: number[]; count: number }[] = Array.from({ length: count }, () => ({ sums: keys.map(() => 0), count: 0 }));
-  for (const point of history) {
-    const at = trendTime(point);
-    if (at < start || at > end) continue;
-    const values = keys.map(key => point[key]);
-    if (values.some(value => value == null)) continue;
-    const bin = Math.min(count - 1, Math.floor((at - start) / (seconds * 1000) * count));
-    for (let i = 0; i < keys.length; i++) buckets[bin]!.sums[i] = buckets[bin]!.sums[i]! + values[i]!;
-    buckets[bin]!.count++;
+  const span = seconds * 1000;
+  const keyCount = keys.length;
+  const sums = new Float64Array(count * keyCount);
+  const counts = new Int32Array(count);
+  const [lo, hi] = historyRange(history, start, end);
+  if (keyCount === 1) {
+    const k0 = keys[0]!;
+    for (let i = lo; i < hi; i++) {
+      const point = history[i]!;
+      const at = trendTime(point);
+      if (at < start || at > end) continue;
+      const v0 = point[k0];
+      if (v0 == null) continue;
+      const bin = Math.min(count - 1, Math.floor((at - start) / span * count));
+      sums[bin] = sums[bin]! + v0;
+      counts[bin] = counts[bin]! + 1;
+    }
+  } else if (keyCount === 2) {
+    const k0 = keys[0]!, k1 = keys[1]!;
+    for (let i = lo; i < hi; i++) {
+      const point = history[i]!;
+      const at = trendTime(point);
+      if (at < start || at > end) continue;
+      const v0 = point[k0], v1 = point[k1];
+      if (v0 == null || v1 == null) continue;
+      const bin = Math.min(count - 1, Math.floor((at - start) / span * count));
+      const base = bin * 2;
+      sums[base] = sums[base]! + v0;
+      sums[base + 1] = sums[base + 1]! + v1;
+      counts[bin] = counts[bin]! + 1;
+    }
+  } else {
+    for (let i = lo; i < hi; i++) {
+      const point = history[i]!;
+      const at = trendTime(point);
+      if (at < start || at > end) continue;
+      let missing = false;
+      for (let k = 0; k < keyCount; k++) {
+        if (point[keys[k]!] == null) { missing = true; break; }
+      }
+      if (missing) continue;
+      const bin = Math.min(count - 1, Math.floor((at - start) / span * count));
+      const base = bin * keyCount;
+      for (let k = 0; k < keyCount; k++) sums[base + k] = sums[base + k]! + point[keys[k]!]!;
+      counts[bin] = counts[bin]! + 1;
+    }
   }
-  return buckets.map(bucket => bucket.count ? bucket.sums.map(sum => sum / bucket.count) : null);
+  const result: (number[] | null)[] = new Array(count);
+  for (let b = 0; b < count; b++) {
+    const c = counts[b]!;
+    if (!c) { result[b] = null; continue; }
+    const base = b * keyCount;
+    const avg = new Array<number>(keyCount);
+    for (let k = 0; k < keyCount; k++) avg[k] = sums[base + k]! / c;
+    result[b] = avg;
+  }
+  return result;
+}
+
+interface DotGridCache {
+  viewBox: string;
+  cells: string[];
+  levels: number[];
+}
+
+const dotGridCache = new Map<string, DotGridCache>();
+
+function getDotGrid(columns: number, rows: number, radius: number): DotGridCache {
+  const cacheKey = `${columns}:${rows}:${radius}`;
+  let grid = dotGridCache.get(cacheKey);
+  if (!grid) {
+    // One square cell per dot: the grid scales with its card instead of squeezing columns together.
+    const pitch = radius * 3;
+    const cells = new Array<string>(columns * rows);
+    const levels = new Array<number>(rows);
+    for (let y = 0; y < rows; y++) levels[y] = (rows - y) / rows;
+    for (let x = 0; x < columns; x++) {
+      const cx = +((x + .5) * pitch).toFixed(2);
+      for (let y = 0; y < rows; y++) {
+        cells[x * rows + y] = `M${cx} ${+((y + .5) * pitch).toFixed(2)}h0`;
+      }
+    }
+    grid = { viewBox: `0 0 ${+(columns * pitch).toFixed(2)} ${+(rows * pitch).toFixed(2)}`, cells, levels };
+    dotGridCache.set(cacheKey, grid);
+  }
+  return grid;
 }
 
 export function dots(history: Trend[], keys: TrendKey[], end: number, seconds: number, label: string, max = 100, geometry = { columns: 36, rows: 5, radius: 2.75 }): string {
   const { columns, rows, radius } = geometry;
   const data = bucketHistory(history, keys, end, seconds, columns);
-  const totals = data.map(values => values?.reduce((a, b) => a + b, 0) ?? 0);
+  const totals = new Float64Array(columns);
   // A process can use more than one full CPU core.
-  const ceiling = Math.max(1, max, ...totals);
-  // One square cell per dot: the grid scales with its card instead of squeezing columns together.
-  const pitch = radius * 3;
+  let ceiling = Math.max(1, max);
+  for (let x = 0; x < columns; x++) {
+    const values = data[x];
+    if (!values) continue;
+    let total = 0;
+    for (let k = 0; k < values.length; k++) total += values[k]!;
+    totals[x] = total;
+    if (total > ceiling) ceiling = total;
+  }
+  const { viewBox, cells, levels } = getDotGrid(columns, rows, radius);
+  const minLevel = 1 / rows;
   // Round caps turn zero-length segments into circles. Group by tone to patch
   // at most four paths per chart without rebuilding hundreds of SVG nodes.
-  const paths = { active: "", secondary: "", idle: "", empty: "" };
+  let active = "", secondary = "", idle = "", empty = "";
   for (let x = 0; x < columns; x++) {
     const values = data[x];
     const total = totals[x]!;
+    const base = x * rows;
+    if (!values) {
+      for (let y = 0; y < rows; y++) empty += cells[base + y]!;
+      continue;
+    }
+    if (total <= 0) {
+      for (let y = 0; y < rows; y++) idle += cells[base + y]!;
+      continue;
+    }
+    const threshold = Math.max(minLevel, total / ceiling);
+    const hasSecondary = values.length > 1;
+    const primaryZero = hasSecondary && values[0] === 0;
+    const secondaryThreshold = hasSecondary ? values[1]! / ceiling : -1;
     for (let y = 0; y < rows; y++) {
-      const level = (rows - y) / rows;
-      const filled = values != null && total > 0 && level <= Math.max(1 / rows, total / ceiling);
-      const secondary = filled && values!.length > 1 && (values![0] === 0 || level <= values![1]! / ceiling);
-      const tone = filled ? secondary ? "secondary" : "active" : values ? "idle" : "empty";
-      paths[tone] += `M${+((x + .5) * pitch).toFixed(2)} ${+((y + .5) * pitch).toFixed(2)}h0`;
+      const level = levels[y]!;
+      if (level <= threshold) {
+        if (hasSecondary && (primaryZero || level <= secondaryThreshold)) secondary += cells[base + y]!;
+        else active += cells[base + y]!;
+      } else {
+        idle += cells[base + y]!;
+      }
     }
   }
-  const segments = Object.entries(paths).map(([tone, path]) => path ? `<path class="dot-${tone}" d="${path}"/>` : "").join("");
-  return `<div class="dot-chart"><svg stroke-linecap="round" stroke-width="${2 * radius}" fill="none" viewBox="0 0 ${+(columns * pitch).toFixed(2)} ${+(rows * pitch).toFixed(2)}" role="img" aria-label="${e(label)}${t("。淡色空白列表示该时段尚无样本。")}">${segments}</svg></div>`;
+  let segments = "";
+  if (active) segments += `<path class="dot-active" d="${active}"/>`;
+  if (secondary) segments += `<path class="dot-secondary" d="${secondary}"/>`;
+  if (idle) segments += `<path class="dot-idle" d="${idle}"/>`;
+  if (empty) segments += `<path class="dot-empty" d="${empty}"/>`;
+  return `<div class="dot-chart"><svg stroke-linecap="round" stroke-width="${2 * radius}" fill="none" viewBox="${viewBox}" role="img" aria-label="${e(label)}${t("。淡色空白列表示该时段尚无样本。")}">${segments}</svg></div>`;
 }
 
 export function chartValue(key: TrendKey, value: number): string {
@@ -85,51 +187,111 @@ function peakButton(key: TrendKey, peak: Trend, compact: boolean): string {
 export function lineChart(history: Trend[], key: TrendKey, end: number, seconds: number, label: string, max = 100, secondary?: TrendKey, interval = 2, options?: LineChartOptions): string {
   const keys = secondary ? [key, secondary] : [key];
   const start = end - seconds * 1000;
-  const data = history.filter(p => trendTime(p) >= start && trendTime(p) <= end);
+  const [lo, hi] = historyRange(history, start, end);
   let ceiling = max || 1;
-  if (!max) for (const point of data) {
-    for (const k of keys) ceiling = Math.max(ceiling, point[k] ?? 0);
+  let lastDataPoint: Trend | undefined;
+  let validCount = 0;
+  for (let p = lo; p < hi; p++) {
+    const point = history[p]!;
+    const at = trendTime(point);
+    if (at < start || at > end) continue;
+    validCount++;
+    lastDataPoint = point;
+    if (!max) {
+      for (let k = 0; k < keys.length; k++) {
+        const v = point[keys[k]!];
+        if (v != null && v > ceiling) ceiling = v;
+      }
+    }
   }
   const formatVal = (value: number) => chartValue(key, value);
   const compact = !!options?.compact;
+  const span = seconds * 1000;
+  const decimateThreshold = compact ? 160 : 360;
+  const binWidth = compact ? 7.5 : 3;
+  const shouldDecimate = validCount > decimateThreshold;
   let areaPath = "";
   let lastX = -1, lastY = -1;
   const peaks: string[] = [];
 
   const series = keys.map((seriesKey, i) => {
-    let path = "", drawing = false, previous = 0;
+    const pathParts: string[] = [];
+    const areaParts: string[] = [];
     let peak: Trend | undefined, count = 0;
-    let segStartX = 0, segLastX = 0, segBody = "", segCount = 0;
-    const flushArea = () => {
-      if (i === 0 && segCount > 1) areaPath += `${segBody}L${segLastX.toFixed(1)},160 L${segStartX.toFixed(1)},160 Z `;
-      segBody = ""; segCount = 0;
+    let previous = 0;
+    // Reusable scratch buffer for one contiguous valid segment.
+    const segX: number[] = [];
+    const segY: number[] = [];
+
+    const flushSegment = () => {
+      const len = segX.length;
+      if (len === 0) return;
+      let body = "";
+      if (!shouldDecimate || len <= 2) {
+        body = `M${segX[0]!.toFixed(1)},${segY[0]!.toFixed(1)} `;
+        for (let k = 1; k < len; k++) body += `L${segX[k]!.toFixed(1)},${segY[k]!.toFixed(1)} `;
+      } else {
+        // Lossless pixel-column min/max envelope: preserves exact start, end, and every peak/trough.
+        const out: string[] = [`M${segX[0]!.toFixed(1)},${segY[0]!.toFixed(1)} `];
+        let bucket = Math.floor(segX[0]! / binWidth);
+        let minIdx = -1, maxIdx = -1;
+        const emitBucket = () => {
+          if (minIdx < 0) return;
+          if (minIdx === maxIdx) {
+            out.push(`L${segX[minIdx]!.toFixed(1)},${segY[minIdx]!.toFixed(1)} `);
+          } else if (minIdx < maxIdx) {
+            out.push(`L${segX[minIdx]!.toFixed(1)},${segY[minIdx]!.toFixed(1)} L${segX[maxIdx]!.toFixed(1)},${segY[maxIdx]!.toFixed(1)} `);
+          } else {
+            out.push(`L${segX[maxIdx]!.toFixed(1)},${segY[maxIdx]!.toFixed(1)} L${segX[minIdx]!.toFixed(1)},${segY[minIdx]!.toFixed(1)} `);
+          }
+          minIdx = -1;
+          maxIdx = -1;
+        };
+        for (let k = 1; k < len - 1; k++) {
+          const b = Math.floor(segX[k]! / binWidth);
+          if (b !== bucket) {
+            emitBucket();
+            bucket = b;
+          }
+          const y = segY[k]!;
+          if (minIdx < 0 || y < segY[minIdx]!) minIdx = k;
+          if (maxIdx < 0 || y > segY[maxIdx]!) maxIdx = k;
+        }
+        emitBucket();
+        out.push(`L${segX[len - 1]!.toFixed(1)},${segY[len - 1]!.toFixed(1)} `);
+        body = out.join("");
+      }
+      pathParts.push(body);
+      if (i === 0 && len > 1) {
+        areaParts.push(`${body}L${segX[len - 1]!.toFixed(1)},160 L${segX[0]!.toFixed(1)},160 Z `);
+      }
+      segX.length = 0;
+      segY.length = 0;
     };
-    for (const point of data) {
-      const value = point[seriesKey], at = trendTime(point);
-      if (value == null) { flushArea(); drawing = false; continue; }
-      if (at - previous > interval * 3000) { flushArea(); drawing = false; }
-      const x = (at - start) / (seconds * 1000) * 900;
+
+    for (let p = lo; p < hi; p++) {
+      const point = history[p]!;
+      const at = trendTime(point);
+      if (at < start || at > end) continue;
+      const value = point[seriesKey];
+      if (value == null) { flushSegment(); continue; }
+      if (segX.length > 0 && at - previous > interval * 3000) flushSegment();
+      const x = (at - start) / span * 900;
       const y = chartY(value, ceiling);
       count++;
       if (!peak || value >= peak[seriesKey]!) peak = point;
-      const cmd = `${drawing ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)} `;
-      path += cmd;
-      if (i === 0) {
-        if (!drawing) segStartX = x;
-        segBody += cmd;
-        segLastX = x;
-        segCount++;
-        if (point === data.at(-1) && end - at <= interval * 1000) {
-          lastX = x;
-          lastY = y;
-        }
+      segX.push(x);
+      segY.push(y);
+      if (i === 0 && point === lastDataPoint && end - at <= interval * 1000) {
+        lastX = x;
+        lastY = y;
       }
-      drawing = true;
       previous = at;
     }
-    flushArea();
+    flushSegment();
+    if (i === 0 && areaParts.length) areaPath = areaParts.join("");
     if (peak && count > 1) peaks.push(peakButton(seriesKey, peak, compact));
-    return `<path d="${path}" class="${i ? "series-secondary" : "series-primary"}"/>`;
+    return `<path d="${pathParts.join("")}" class="${i ? "series-secondary" : "series-primary"}"/>`;
   }).join("");
 
   const hasData = peaks.length > 0;

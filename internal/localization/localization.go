@@ -1,28 +1,39 @@
 // Package localization shares the app's English and Chinese catalogs with the frontend.
 package localization
 
+//go:generate go run gen_catalogs.go
+
 import (
-	"embed"
+	"bytes"
+	"compress/gzip"
+	_ "embed"
 	"encoding/json"
 	"strings"
 	"sync/atomic"
 )
 
-//go:embed en.json zh.json
-var catalogs embed.FS
+//go:embed catalogs.json.gz
+var catalogsGZ []byte
 var english, chinese map[string]string
 var language atomic.Pointer[string]
 
 func init() {
-	for name, target := range map[string]*map[string]string{"en": &english, "zh": &chinese} {
-		data, err := catalogs.ReadFile(name + ".json")
-		if err != nil {
-			panic(err)
-		}
-		if err = json.Unmarshal(data, target); err != nil {
-			panic(err)
-		}
+	gr, err := gzip.NewReader(bytes.NewReader(catalogsGZ))
+	if err != nil {
+		panic(err)
 	}
+	var bundle struct {
+		En map[string]string `json:"en"`
+		Zh map[string]string `json:"zh"`
+	}
+	if err = json.NewDecoder(gr).Decode(&bundle); err != nil {
+		_ = gr.Close()
+		panic(err)
+	}
+	if err = gr.Close(); err != nil {
+		panic(err)
+	}
+	english, chinese = bundle.En, bundle.Zh
 	SetLanguage("en")
 }
 

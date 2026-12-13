@@ -61,6 +61,7 @@ func (s clipboardStore) setPinned(id string, pinned bool) error {
 		} else {
 			delete(pins, name)
 		}
+		defer invalidateClipboardDirCache(s.dir)
 		return writeLocalJSON(filepath.Join(s.dir, "pins.json"), pins)
 	})
 }

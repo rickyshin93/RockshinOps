@@ -121,3 +121,21 @@ test("a missing current reading cannot leave a live marker on a historical point
   expect(lineChart(history, "cpu", end, 60, "CPU")).not.toContain('class="chart-end-dot"');
   expect(lineChart([point(0, 0)], "cpu", end, 60, "CPU")).toContain('class="chart-end-dot"');
 });
+
+test("dense 1-hour line charts decimate vertices while preserving peaks, troughs and breaks", () => {
+  const samples = Array.from({ length: 1800 }, (_, i) => {
+    const ago = (1799 - i) * 2;
+    if (i === 900) return point(ago, null);
+    if (i === 400) return point(ago, 98);
+    if (i === 1200) return point(ago, 2);
+    return point(ago, 40 + (i % 15));
+  });
+  const html = lineChart(samples, "cpu", end, 3600, "CPU");
+  const path = html.match(/<path d="([^"]*)" class="series-primary"/)![1]!;
+  expect(path.match(/M/g)?.length).toBe(2);
+  const vertices = path.match(/[ML]/g)?.length ?? 0;
+  expect(vertices).toBeLessThan(700);
+  expect(html).toContain("98%");
+  expect(path).toContain(`,${(160 - 0.98 * 148).toFixed(1)}`);
+  expect(path).toContain(`,${(160 - 0.02 * 148).toFixed(1)}`);
+});

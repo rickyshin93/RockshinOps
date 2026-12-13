@@ -193,3 +193,44 @@ func TestConnectionMetricsIndependentRatesAndClockChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectionEndpointAndTimeFastPaths(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"127.0.0.1:443", "127.0.0.1:443"},
+		{"0.0.0.0:0", "0.0.0.0:0"},
+		{"255.255.255.255:65535", "255.255.255.255:65535"},
+		{"*:5353", "*:5353"},
+		{"[*]:5353", "*:5353"},
+		{"*:*", ""},
+		{"", ""},
+		{"[::1]:443", "[::1]:443"},
+		{"[fe80:e::1]:5010", "[fe80::1]:5010"},
+	} {
+		if got := connectionEndpoint(tc.in); got != tc.want {
+			t.Errorf("connectionEndpoint(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	for _, in := range []string{
+		"00:00:00",
+		"12:34:56",
+		"23:59:59.5",
+		"12:00:00.123456",
+		"12:00:00.1234567",
+		"24:00:00",
+		"12:60:00",
+		"12:00:00.",
+		"12:00:00.12x",
+		"bad",
+	} {
+		got, err := parseNettopTime(in)
+		ref, refErr := time.Parse("15:04:05.999999", in)
+		if (err == nil) != (refErr == nil) {
+			t.Errorf("parseNettopTime(%q) err=%v, time.Parse err=%v", in, err, refErr)
+		} else if err == nil {
+			want := time.Duration(ref.Hour())*time.Hour + time.Duration(ref.Minute())*time.Minute + time.Duration(ref.Second())*time.Second + time.Duration(ref.Nanosecond())
+			if got != want {
+				t.Errorf("parseNettopTime(%q) = %v, want %v", in, got, want)
+			}
+		}
+	}
+}

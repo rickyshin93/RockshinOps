@@ -10,8 +10,90 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
+
+type clipboardDirStamp struct {
+	dirMod       int64
+	dirSize      int64
+	pinsMod      int64
+	pinsSize     int64
+	recencyMod   int64
+	recencySize  int64
+	maxEntries   int
+	maxBytes     int64
+}
+
+type clipboardDirSnapshot struct {
+	stamp clipboardDirStamp
+	files []clipboardFile
+	total int64
+}
+
+var clipboardDirCache = struct {
+	mu    sync.RWMutex
+	byDir map[string]clipboardDirSnapshot
+}{
+	byDir: map[string]clipboardDirSnapshot{},
+}
+
+func statFileStamp(path string) (int64, int64) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return -1, -1
+	}
+	return info.ModTime().UnixNano(), info.Size()
+}
+
+func (s clipboardStore) dirStamp() (clipboardDirStamp, bool) {
+	info, err := os.Stat(s.dir)
+	if err != nil {
+		return clipboardDirStamp{}, false
+	}
+	pinsMod, pinsSize := statFileStamp(filepath.Join(s.dir, "pins.json"))
+	recencyMod, recencySize := statFileStamp(filepath.Join(s.dir, ".recency.json"))
+	return clipboardDirStamp{
+		dirMod:      info.ModTime().UnixNano(),
+		dirSize:     info.Size(),
+		pinsMod:     pinsMod,
+		pinsSize:    pinsSize,
+		recencyMod:  recencyMod,
+		recencySize: recencySize,
+		maxEntries:  s.config.MaxEntries,
+		maxBytes:    s.config.MaxHistoryBytes,
+	}, true
+}
+
+func (s clipboardStore) cachedFiles() ([]clipboardFile, int64, bool) {
+	stamp, ok := s.dirStamp()
+	if !ok {
+		return nil, 0, false
+	}
+	clipboardDirCache.mu.RLock()
+	snap, hit := clipboardDirCache.byDir[s.dir]
+	clipboardDirCache.mu.RUnlock()
+	if !hit || snap.stamp != stamp {
+		return nil, 0, false
+	}
+	return snap.files, snap.total, true
+}
+
+func (s clipboardStore) storeCachedFiles(files []clipboardFile, total int64) {
+	stamp, ok := s.dirStamp()
+	if !ok {
+		return
+	}
+	clipboardDirCache.mu.Lock()
+	clipboardDirCache.byDir[s.dir] = clipboardDirSnapshot{stamp: stamp, files: files, total: total}
+	clipboardDirCache.mu.Unlock()
+}
+
+func invalidateClipboardDirCache(dir string) {
+	clipboardDirCache.mu.Lock()
+	delete(clipboardDirCache.byDir, dir)
+	clipboardDirCache.mu.Unlock()
+}
 
 type clipboardContent struct {
 	format string
@@ -35,13 +117,19 @@ type clipboardStore struct {
 	config clipboardHistoryConfig
 }
 
+func isHexDigit(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
 func clipboardFileFormat(name string) string {
 	hash, format, ok := strings.Cut(name, ".")
 	if !ok || len(hash) != sha256.Size*2 {
 		return ""
 	}
-	if _, err := hex.DecodeString(hash); err != nil {
-		return ""
+	for i := 0; i < len(hash); i++ {
+		if !isHexDigit(hash[i]) {
+			return ""
+		}
 	}
 	switch format {
 	case "txt", "html", "rtf", "png", "tiff", "jpeg", "png+txt", "jpeg+txt", "tiff+txt":
@@ -166,6 +254,9 @@ func clipboardRetention(files []clipboardFile, total int64, maxEntries int, maxB
 }
 
 func (s clipboardStore) remove(files []clipboardFile) error {
+	if len(files) > 0 {
+		invalidateClipboardDirCache(s.dir)
+	}
 	for _, file := range files {
 		path := filepath.Join(s.dir, file.name)
 		evictClipboardCache(path)
@@ -213,6 +304,7 @@ func (s clipboardStore) record(content clipboardContent, at time.Time, generatio
 	}
 	var recorded bool
 	err := s.locked(func() error {
+		defer invalidateClipboardDirCache(s.dir)
 		current, err := s.clearGeneration()
 		if err != nil {
 			return err
@@ -278,6 +370,7 @@ func (s clipboardStore) record(content clipboardContent, at time.Time, generatio
 
 func (s clipboardStore) clear() error {
 	return s.locked(func() error {
+		defer invalidateClipboardDirCache(s.dir)
 		files, _, err := s.files()
 		if err != nil {
 			return err

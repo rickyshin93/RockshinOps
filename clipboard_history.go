@@ -167,7 +167,9 @@ type clipboardChange struct {
 // performs file IO on RPC and capture workers, independently of the UI.
 type clipboardHistory struct {
 	store          clipboardStore
+	captureMu      sync.Mutex
 	stop           chan struct{}
+	wake           chan struct{}
 	change         int64
 	accessRequired bool
 	warning        string
@@ -181,26 +183,68 @@ func (h *clipboardHistory) setRecording(enabled bool) {
 	if !enabled {
 		close(h.stop)
 		h.stop = nil
+		h.wake = nil
 		return
 	}
 	h.change = clipboardChangeCount()
 	stop := make(chan struct{})
+	wake := make(chan struct{}, 1)
 	h.stop = stop
+	h.wake = wake
 	go func() {
-		ticker := time.NewTicker(time.Duration(h.store.config.PollMilliseconds) * time.Millisecond)
-		defer ticker.Stop()
+		base := time.Duration(h.store.config.PollMilliseconds) * time.Millisecond
+		idle := max(base, time.Second)
+		const idleAfter = 10 * time.Second
+		lastActivity := time.Now()
+		timer := time.NewTimer(base)
+		defer timer.Stop()
 		for {
 			select {
 			case <-stop:
 				return
-			case <-ticker.C:
-				h.capture(stop)
+			case <-wake:
+				lastActivity = time.Now()
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				timer.Reset(base)
+			case <-timer.C:
+				if h.capture(stop) {
+					lastActivity = time.Now()
+				}
+				next := base
+				if time.Since(lastActivity) >= idleAfter {
+					next = idle
+				}
+				timer.Reset(next)
 			}
 		}
 	}()
 }
 
-func (h *clipboardHistory) capture(stop chan struct{}) {
+func (h *clipboardHistory) syncNow() {
+	var stop chan struct{}
+	var wake chan struct{}
+	mygo.RunOnMain(func() {
+		stop = h.stop
+		wake = h.wake
+	})
+	if stop == nil {
+		return
+	}
+	h.capture(stop)
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+}
+
+func (h *clipboardHistory) capture(stop chan struct{}) bool {
+	h.captureMu.Lock()
+	defer h.captureMu.Unlock()
 	var changed bool
 	mygo.RunOnMain(func() {
 		if h.stop != stop {
@@ -214,7 +258,7 @@ func (h *clipboardHistory) capture(stop chan struct{}) {
 		}
 	})
 	if !changed {
-		return
+		return false
 	}
 	generation, err := h.store.clearGeneration()
 	var sample clipboardChange
@@ -237,14 +281,14 @@ func (h *clipboardHistory) capture(stop chan struct{}) {
 		}
 	})
 	if len(sample.content.data) == 0 {
-		return
+		return true
 	}
 	var recorded bool
 	if err == nil {
 		recorded, err = h.store.record(sample.content, sampledAt, generation)
 	}
 	if !recorded && err == nil {
-		return
+		return true
 	}
 	warning := ""
 	if errors.Is(err, errClipboardHistoryFull) {
@@ -259,6 +303,7 @@ func (h *clipboardHistory) capture(stop chan struct{}) {
 		}
 		notifyClipboardHistoryChanged()
 	})
+	return true
 }
 
 func notifyClipboardHistoryChanged() {
@@ -269,31 +314,21 @@ func notifyClipboardHistoryChanged() {
 
 func (s clipboardStore) search(query string, limit int, includeSnippets bool, result *LauncherSearch) error {
 	query = strings.ToLower(strings.TrimSpace(query))
-	return s.locked(func() error {
-		files, total, err := s.files()
-		if err != nil {
-			return err
-		}
-		keep, total := clipboardRetention(files, total, s.config.MaxEntries, s.config.MaxHistoryBytes)
-		if err := s.remove(files[keep:]); err != nil {
-			return err
-		}
-		result.ClipboardCount, result.ClipboardBytes = keep, total
-		result.ClipboardPinnedCount = clipboardPinnedCount(files[:keep])
-		for _, file := range files[:keep] {
+	searchFiles := func(files []clipboardFile, total int64) error {
+		result.ClipboardCount, result.ClipboardBytes = len(files), total
+		result.ClipboardPinnedCount = clipboardPinnedCount(files)
+		for _, file := range files {
 			if limit > 0 && len(result.Items) == limit {
 				break
 			}
-			item := LauncherResult{ID: "clipboard:" + file.name, Kind: "clipboard", Subtitle: file.at.Local().Format("01-02 15:04"), ClipboardPinned: file.pinned}
 			format, paired := strings.CutSuffix(file.format, "+txt")
-			item.ClipboardImage = !clipboardTextFormat(file.format)
-			if item.ClipboardImage {
-				item.ClipboardImageText = paired
-				item.Title = localization.T("图片")
-				item.Subtitle = strings.ToUpper(format) + " · " + item.Subtitle
+			isImage := !clipboardTextFormat(file.format)
+			var title string
+			if isImage {
+				title = localization.T("图片")
 			}
-			if !item.ClipboardImage || (query != "" && !strings.Contains("image screenshot 图片 截图 "+format, query)) {
-				if item.ClipboardImage && !paired {
+			if !isImage || (query != "" && !strings.Contains("image screenshot 图片 截图 "+format, query)) {
+				if isImage && !paired {
 					continue
 				}
 				entry, err := loadClipboardText(filepath.Join(s.dir, file.name), file)
@@ -303,14 +338,47 @@ func (s clipboardStore) search(query string, limit int, includeSnippets bool, re
 				if query != "" && !strings.Contains(entry.lower, query) {
 					continue
 				}
-				item.Title = entry.preview
+				title = entry.preview
 			}
-			result.Items = append(result.Items, item)
+			subtitle := file.at.Local().Format("01-02 15:04")
+			if isImage {
+				subtitle = strings.ToUpper(format) + " · " + subtitle
+			}
+			result.Items = append(result.Items, LauncherResult{
+				ID:                 "clipboard:" + file.name,
+				Kind:               "clipboard",
+				Title:              title,
+				Subtitle:           subtitle,
+				ClipboardPinned:    file.pinned,
+				ClipboardImage:     isImage,
+				ClipboardImageText: isImage && paired,
+			})
 		}
 		if includeSnippets {
 			return s.searchSnippets(query, result)
 		}
 		return nil
+	}
+	if files, total, ok := s.cachedFiles(); ok {
+		if err := searchFiles(files, total); err == nil {
+			return nil
+		}
+		invalidateClipboardDirCache(s.dir)
+		result.Items = result.Items[:0]
+		result.ClipboardSnippets = nil
+	}
+	return s.locked(func() error {
+		files, total, err := s.files()
+		if err != nil {
+			return err
+		}
+		keep, total := clipboardRetention(files, total, s.config.MaxEntries, s.config.MaxHistoryBytes)
+		if err := s.remove(files[keep:]); err != nil {
+			return err
+		}
+		kept := slices.Clone(files[:keep])
+		s.storeCachedFiles(kept, total)
+		return searchFiles(kept, total)
 	})
 }
 
@@ -360,6 +428,9 @@ func (s *System) clipboardQuery(query string, limit int, includeSnippets bool) (
 	result := LauncherSearch{Items: []LauncherResult{}, ClipboardStatus: "on"}
 	if s.clipboard == nil {
 		return result, errors.ErrUnsupported
+	}
+	if strings.TrimSpace(query) == "" {
+		s.clipboard.syncNow()
 	}
 	mygo.RunOnMain(func() {
 		if s.clipboard.accessRequired {

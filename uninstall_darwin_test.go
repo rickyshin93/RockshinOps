@@ -470,3 +470,53 @@ func TestRemovalRechecksRunningAppsAfterReview(t *testing.T) {
 		})
 	}
 }
+
+func TestNFCString(t *testing.T) {
+	cases := [][2]string{
+		{"", ""},
+		{"rockshinops", "rockshinops"},
+		{"rea cafe\u0301", "rea caf\u00e9"},
+		{"微信", "微信"},
+		{"a\u0308o\u0308u\u0308", "\u00e4\u00f6\u00fc"},
+	}
+	for _, tc := range cases {
+		if got := nfcString(tc[0]); got != tc[1] {
+			t.Errorf("nfcString(%q) = %q, want %q", tc[0], got, tc[1])
+		}
+	}
+}
+
+func TestReadAppInfoPlistNative(t *testing.T) {
+	dir := t.TempDir()
+	xmlPath := filepath.Join(dir, "xml.plist")
+	xmlData := `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.example.fixture</string>
+<key>CFBundleName</key><string>Fixture App</string>
+</dict></plist>`
+	if err := os.WriteFile(xmlPath, []byte(xmlData), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id, name, err := readAppInfoPlist(xmlPath)
+	if err != nil || id != "com.example.fixture" || name != "Fixture App" {
+		t.Fatalf("xml plist = (%q, %q, %v)", id, name, err)
+	}
+
+	binPath := filepath.Join(dir, "binary.plist")
+	if out, err := exec.Command("/usr/bin/plutil", "-convert", "binary1", "-o", binPath, xmlPath).CombinedOutput(); err != nil {
+		t.Fatalf("plutil binary1: %v: %s", err, out)
+	}
+	id, name, err = readAppInfoPlist(binPath)
+	if err != nil || id != "com.example.fixture" || name != "Fixture App" {
+		t.Fatalf("binary plist = (%q, %q, %v)", id, name, err)
+	}
+
+	badPath := filepath.Join(dir, "bad.plist")
+	if err := os.WriteFile(badPath, []byte("not a plist"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := readAppInfoPlist(badPath); err == nil {
+		t.Fatal("expected error for malformed plist")
+	}
+}

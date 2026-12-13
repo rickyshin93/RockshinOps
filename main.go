@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -124,6 +125,7 @@ type System struct {
 	info              AppInfo
 	machineReady      chan struct{}
 	mainVisible       atomic.Bool
+	activePage        string
 	mainInitialized   bool // Main-thread state, together with the pending navigation below.
 	pendingPage       string
 	pendingCalculator string
@@ -141,11 +143,31 @@ type System struct {
 
 func (s *System) setMainVisible(visible bool) {
 	s.mainVisible.Store(visible)
+	s.mu.Lock()
+	page := s.activePage
+	s.mu.Unlock()
 	if s.monitor != nil {
 		s.monitor.SetActive(visible)
 	}
 	if s.devices != nil {
-		s.devices.SetActive(visible)
+		s.devices.SetActive(visible && page == "devices")
+	}
+}
+
+func (s *System) SetActivePage(page string) {
+	s.mu.Lock()
+	prev := s.activePage
+	s.activePage = page
+	s.mu.Unlock()
+	visible := s.mainVisible.Load()
+	if s.monitor != nil {
+		s.monitor.SetSensorsDetailed(page == "sensors")
+		if page == "sensors" && prev != "sensors" && visible {
+			go s.refresh(false)
+		}
+	}
+	if s.devices != nil {
+		s.devices.SetActive(visible && page == "devices")
 	}
 }
 
@@ -300,6 +322,8 @@ func main() {
 		DiskRefreshSeconds: cfg.SampleIntervalSeconds, ProcessRefreshSeconds: cfg.ProcessIntervalSeconds,
 		HistorySeconds: cfg.HistorySeconds, ScanTargets: targets, PowerAssertionRefreshSeconds: cfg.PowerAssertionIntervalSeconds}}
 	service.monitor.SetBackgroundProcesses(preferences.Alerts.CPU)
+	service.monitor.SetSensorsDetailed(false)
+	service.devices.SetActive(false)
 	go func() {
 		machine := metrics.ReadMachine(time.Duration(cfg.MachineInfoTimeoutSeconds) * time.Second)
 		service.mu.Lock()
@@ -317,6 +341,18 @@ func main() {
 		log.Fatal(err)
 	}
 	service.launcher.usage = loadLauncherUsage(configDir, cfg.Launcher)
+	var btWarming atomic.Bool
+	service.launcher.prewarmBluetooth = func() {
+		if service.devices == nil || !btWarming.CompareAndSwap(false, true) {
+			return
+		}
+		defer btWarming.Store(false)
+		bt, err := service.devices.PairedBluetooth()
+		if err != nil {
+			return
+		}
+		service.launcher.bluetooth.Store(&bt)
+	}
 	if runtime.GOOS == "darwin" {
 		store := clipboardStore{dir: filepath.Join(configDir, "clipboard"), config: cfg.ClipboardHistory}
 		service.clipboard = &clipboardHistory{store: store}
@@ -505,6 +541,7 @@ func main() {
 				awake.rules = cfg.DefaultAwakeRules
 				awakeMenuError("无法读取自动唤醒设置", err)
 			}
+			awake.syncWatching()
 			trayItems = append(trayItems, awake.menu, awake.stopItem, &mygo.MenuItem{Label: "剪贴板历史", Click: func(*mygo.MenuItem, *mygo.Window) {
 				service.launcher.show(true)
 			}}, mygo.Separator())
@@ -576,7 +613,7 @@ func main() {
 				}
 			}
 		}
-		publish := newTrayPublisher(mygo.RunOnMain, func(frame trayFrame) {
+		publishMain := newTrayPublisher(mygo.RunOnMain, func(frame trayFrame) {
 			if language != frame.preferences.Language {
 				language = frame.preferences.Language
 				applyLanguage(language)
@@ -617,6 +654,44 @@ func main() {
 				lastUpdatedLabel = updatedLabel
 			}
 		})
+		var dispatchMu sync.Mutex
+		var lastDispatchedTitle, lastDispatchedLang, lastDispatchedCapErr, lastDispatchedBatErr string
+		var lastDispatchedMenuBar []string
+		var lastDispatchedExternal, lastDispatchedPresent bool
+		var lastDispatchedAt time.Time
+		publish := func(frame trayFrame) {
+			title := menuBarTitle(frame.preferences, frame.snapshot)
+			now := time.Now()
+			awakeWatching := awake != nil && awake.watching.Load()
+			dispatchMu.Lock()
+			skip := !service.mainVisible.Load() &&
+				!awakeWatching &&
+				!lastDispatchedAt.IsZero() &&
+				now.Sub(lastDispatchedAt) < 10*time.Second &&
+				!frame.snapshot.Disk.CapacityFresh &&
+				title == lastDispatchedTitle &&
+				slices.Equal(frame.preferences.MenuBarItems, lastDispatchedMenuBar) &&
+				frame.preferences.Language == lastDispatchedLang &&
+				frame.snapshot.Disk.CapacityError == lastDispatchedCapErr &&
+				frame.snapshot.Battery.ExternalPower == lastDispatchedExternal &&
+				frame.snapshot.Battery.Present == lastDispatchedPresent &&
+				frame.snapshot.Battery.Error == lastDispatchedBatErr
+			if !skip {
+				lastDispatchedTitle = title
+				lastDispatchedMenuBar = slices.Clone(frame.preferences.MenuBarItems)
+				lastDispatchedLang = frame.preferences.Language
+				lastDispatchedCapErr = frame.snapshot.Disk.CapacityError
+				lastDispatchedExternal = frame.snapshot.Battery.ExternalPower
+				lastDispatchedPresent = frame.snapshot.Battery.Present
+				lastDispatchedBatErr = frame.snapshot.Battery.Error
+				lastDispatchedAt = now
+			}
+			dispatchMu.Unlock()
+			if skip {
+				return
+			}
+			publishMain(frame)
+		}
 		service.mu.Lock()
 		service.publishTray = publish
 		service.mu.Unlock()

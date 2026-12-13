@@ -11,7 +11,11 @@ export function nextConnectionSort(current: ConnectionSort | null, key: Connecti
 export function splitEndpoint(endpoint: string): { host: string; port: string } {
   const separator = endpoint.lastIndexOf(":");
   if (separator < 0) return { host: endpoint, port: "" };
-  return { host: endpoint.slice(0, separator).replace(/^\[(.*)\]$/, "$1"), port: endpoint.slice(separator + 1) };
+  const rawHost = endpoint.slice(0, separator);
+  const host = rawHost.length >= 2 && rawHost.charCodeAt(0) === 91 && rawHost.charCodeAt(rawHost.length - 1) === 93
+    ? rawHost.slice(1, -1)
+    : rawHost;
+  return { host, port: endpoint.slice(separator + 1) };
 }
 
 const connectionCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
@@ -36,30 +40,52 @@ export function connectionStatus(status: string): string {
 }
 
 export function connectionRows(items: Connection[], processes: Process[], query: string, sort: ConnectionSort | null = null) {
-  const byPID = new Map(processes.map(process => [process.pid, process]));
+  const byPID = new Map<number, Process>();
+  for (let i = 0; i < processes.length; i++) {
+    const process = processes[i]!;
+    byPID.set(process.pid, process);
+  }
   const search = query.trim().toLowerCase();
-  const labels = new Map<string, string>();
-  const rows = items.map(connection => {
+  const labels = search ? new Map<string, string>() : null;
+  type Row = Connection & { stale: boolean; path: string };
+  const rows: Row[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const connection = items[i]!;
     const process = connectionOwner(connection, byPID);
-    return { ...connection, stale: !process, process: process?.name || connection.process, path: process?.app || "" };
-  }).filter(row => {
-    if (!search) return true;
-    if (!labels.has(row.state)) labels.set(row.state, connectionStatus(row.state));
-    return `${row.process} ${row.pid} ${row.path} ${row.protocol} ${row.family} ${row.local} ${row.remote} ${row.state} ${labels.get(row.state)}`.toLowerCase().includes(search);
-  });
-  if (sort) {
-    const value = (row: typeof rows[number]) => sort.key === "host" || sort.key === "port"
-      ? splitEndpoint(row.remote || row.local)[sort.key]
-      : sort.key === "process" ? row.process || String(row.pid)
-      : sort.key === "state" ? (row.state === "NONE" ? "" : row.state)
-      : sort.key === "protocol" ? row.protocol : row.metrics?.[sort.key];
-    rows.sort((a, b) => {
-      const left = value(a), right = value(b);
-      const missingLeft = left == null || left === "", missingRight = right == null || right === "";
-      if (missingLeft || missingRight) return Number(missingLeft) - Number(missingRight);
+    const name = process?.name || connection.process;
+    const path = process?.app || "";
+    if (search) {
+      let label = labels!.get(connection.state);
+      if (label === undefined) {
+        label = connectionStatus(connection.state);
+        labels!.set(connection.state, label);
+      }
+      if (!`${name} ${connection.pid} ${path} ${connection.protocol} ${connection.family} ${connection.local} ${connection.remote} ${connection.state} ${label}`.toLowerCase().includes(search)) {
+        continue;
+      }
+    }
+    rows.push({ ...connection, stale: !process, process: name, path });
+  }
+  if (sort && rows.length > 1) {
+    const dir = sort.direction === "ascending" ? 1 : -1;
+    const sortKey = sort.key;
+    const keyed = new Array<{ row: Row; value: string | number | null | undefined; missing: boolean }>(rows.length);
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!;
+      const value = sortKey === "host" || sortKey === "port"
+        ? splitEndpoint(row.remote || row.local)[sortKey]
+        : sortKey === "process" ? row.process || String(row.pid)
+        : sortKey === "state" ? (row.state === "NONE" ? "" : row.state)
+        : sortKey === "protocol" ? row.protocol : row.metrics?.[sortKey];
+      keyed[i] = { row, value, missing: value == null || value === "" };
+    }
+    keyed.sort((a, b) => {
+      if (a.missing || b.missing) return Number(a.missing) - Number(b.missing);
+      const left = a.value, right = b.value;
       const order = typeof left === "number" && typeof right === "number" ? left - right : connectionCollator.compare(String(left), String(right));
-      return order * (sort.direction === "ascending" ? 1 : -1);
+      return order * dir;
     });
+    for (let i = 0; i < keyed.length; i++) rows[i] = keyed[i]!.row;
   }
   return rows;
 }

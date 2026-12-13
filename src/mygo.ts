@@ -561,6 +561,7 @@ export interface Snapshot {
   sensors: Sensors;
   thermal: Thermal;
   powerAssertions: PowerAssertions;
+  latestTrend?: Trend;
 }
 
 export interface SpaceEntry {
@@ -806,6 +807,7 @@ export const System = {
    */
   scanSpace: bind<[], SpaceSummary>("System.ScanSpace", () => []),
   scanWiFi: bind<[], WiFiNetwork[]>("System.ScanWiFi", () => []),
+  setActivePage: bind<[string], void>("System.SetActivePage", (page: string) => [page]),
   setCalculatorInputActive: bind<[boolean], void>("System.SetCalculatorInputActive", (active: boolean) => [active]),
   setClipboardPinned: bind<[string, boolean], void>("System.SetClipboardPinned", (id: string, pinned: boolean) => [id, pinned]),
   setDisplayLevel: bind<[string, string, number], DisplayControls>("System.SetDisplayLevel", (id: string, control: string, percent: number) => [id, control, percent]),

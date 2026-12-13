@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -33,6 +34,7 @@ type keepAwake struct {
 	matched      awakeMatch
 	paused       awakeMatch
 	automatic    bool
+	watching     atomic.Bool
 	onChange     func()
 	deadline     time.Duration
 	displayAwake bool

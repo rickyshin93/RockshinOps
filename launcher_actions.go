@@ -146,12 +146,12 @@ func (s *System) quickActions(input string) ([]launcherAction, bool, string) {
 	}
 	state := s.launcher.bluetooth.Load()
 	if state == nil {
+		if !bluetooth {
+			return nil, false, ""
+		}
 		bt, err := s.devices.PairedBluetooth()
 		if err != nil {
-			if bluetooth {
-				return nil, true, t("无法读取蓝牙设备。")
-			}
-			return nil, false, ""
+			return nil, true, t("无法读取蓝牙设备。")
 		}
 		state = &bt
 		s.launcher.bluetooth.Store(state)

@@ -70,7 +70,7 @@
       "radius": "medium",
       "separation": "clear"
     },
-    "fileRebuildMinutes": 60,
+    "fileRebuildMinutes": 360,
     "usageLimit": 128,
     "usageHalfLifeDays": 7,
     "weChatPaths": ["Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files/*/msg/file"],
