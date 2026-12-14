@@ -444,26 +444,22 @@ func TestRemovalRechecksRunningAppsAfterReview(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(bin), 0700); err != nil {
 				t.Fatal(err)
 			}
-			data, err := os.ReadFile("/bin/cat")
-			if err != nil {
+			source := filepath.Join(root, "fixture.c")
+			if err := os.WriteFile(source, []byte("#include <unistd.h>\nint main(void) { pause(); return 0; }\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(bin, data, 0700); err != nil {
-				t.Fatal(err)
+			if out, err := exec.Command("/usr/bin/cc", source, "-o", bin).CombinedOutput(); err != nil {
+				t.Fatalf("compile fixture: %v: %s", err, out)
 			}
 			// The missing test path can never be moved, even with a stale check.
 			missing := filepath.Join(root, "missing")
 			s := &System{monitor: metrics.NewMonitor(metrics.Options{})}
 			s.files.app = appRemoval{app: app, id: 1, files: map[string]os.FileInfo{missing: nil}}
 			cmd := exec.Command(bin)
-			in, err := cmd.StdinPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
-			defer func() { in.Close(); cmd.Wait() }()
+			defer func() { cmd.Process.Kill(); cmd.Wait() }()
 			if result, err := s.RemoveAppFiles(context.Background(), 1, []string{missing}); err == nil || !strings.Contains(err.Error(), "quit the app") {
 				t.Fatalf("missed newly started app, proceeded to file checks: %+v, %v", result, err)
 			}
