@@ -117,6 +117,26 @@ func TestKeepAwakeExpiresByElapsedTimeAcrossClockChanges(t *testing.T) {
 	}
 }
 
+func TestKeepAwakeExpiresEvenWhileMenuOpen(t *testing.T) {
+	a := newKeepAwake([]int{30}, 15)
+	a.menuOpen = func() bool { return true }
+	t.Cleanup(func() { requireAwakeOK(t, a.stop()) })
+	requireAwakeOK(t, a.start(30*time.Minute))
+	initial := a.menu.Subtitle
+	if initial == "" {
+		t.Fatal("start must populate the initial countdown subtitle")
+	}
+	wall := time.Date(2026, 11, 25, 12, 0, 0, 0, time.Local)
+	a.refreshWith(wall, a.deadline-time.Minute, true)
+	if a.menu.Subtitle != initial {
+		t.Fatalf("deferred tick mutated subtitle while menu open: got %q, want %q", a.menu.Subtitle, initial)
+	}
+	a.refreshWith(wall.Add(time.Minute), a.deadline, true)
+	if a.assertion != 0 || a.menu.Subtitle != "" {
+		t.Fatal("expired timed session must still stop while menu tracking is active")
+	}
+}
+
 func awakeAssertions(t *testing.T) []string {
 	t.Helper()
 	output, err := exec.Command("/usr/bin/pmset", "-g", "assertions").Output()

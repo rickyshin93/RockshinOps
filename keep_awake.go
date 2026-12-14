@@ -40,6 +40,7 @@ type keepAwake struct {
 	displayAwake bool
 	lastStatus   string
 	dispatch     func(func())
+	menuOpen     func() bool
 	stopTick     chan struct{}
 }
 
@@ -251,7 +252,7 @@ func (a *keepAwake) syncTicker() {
 				case <-stop:
 					return
 				case <-ticker.C:
-					dispatch(a.refresh)
+					dispatch(a.tick)
 				}
 			}
 		}()
@@ -306,7 +307,15 @@ func (a *keepAwake) refresh() {
 	a.refreshAt(time.Now(), awakeClock())
 }
 
+func (a *keepAwake) tick() {
+	a.refreshWith(time.Now(), awakeClock(), a.menuOpen != nil && a.menuOpen())
+}
+
 func (a *keepAwake) refreshAt(now time.Time, elapsed time.Duration) {
+	a.refreshWith(now, elapsed, false)
+}
+
+func (a *keepAwake) refreshWith(now time.Time, elapsed time.Duration, deferStatus bool) {
 	if a.assertion == 0 {
 		return
 	}
@@ -327,6 +336,9 @@ func (a *keepAwake) refreshAt(now time.Time, elapsed time.Duration) {
 				a.clearSession()
 			}
 		}
+		return
+	}
+	if deferStatus {
 		return
 	}
 	a.setStatus(awakeCountdownLabel(now, now.Add(remaining)))

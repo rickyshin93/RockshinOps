@@ -1,0 +1,624 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+const (
+	updateFirstCheckDelay = 10 * time.Second
+	updateCheckInterval   = 24 * time.Hour
+	updateRetryInterval   = time.Hour
+)
+
+const (
+	updateButtonInstall = iota
+	updateButtonLater
+	updateButtonSkip
+)
+
+type updateState struct {
+	AutomaticChecks    *bool     `json:"automaticChecks,omitempty"`
+	AutomaticDownloads bool      `json:"automaticDownloads,omitzero"`
+	SkippedVersion     string    `json:"skippedVersion,omitzero"`
+	LastCheck          time.Time `json:"lastCheck,omitzero"`
+}
+
+type availableUpdate struct {
+	Version string
+	Notes   string
+	install func(ctx context.Context, progress func(downloaded, total int64)) error
+}
+
+func checkAvailableUpdate(ctx context.Context) (*availableUpdate, error) {
+	up, err := mygo.Updater.Check(ctx)
+	if err != nil || up == nil {
+		return nil, err
+	}
+	return &availableUpdate{Version: up.Version, Notes: up.Notes, install: up.Install}, nil
+}
+
+type updateProgressUI interface {
+	Set(title, message string, progress float64)
+	Close()
+}
+
+type updateManager struct {
+	parent   func() *mygo.Window
+	relaunch func()
+	file     string
+
+	loadOnce  sync.Once
+	mu        sync.Mutex
+	state     updateState
+	checking  bool
+	asked     bool
+	installed *availableUpdate
+	timer     *time.Timer
+
+	enabled     func() bool
+	check       func(context.Context) (*availableUpdate, error)
+	version     func() string
+	dialog      func(mygo.MessageOptions) (mygo.MessageResult, error)
+	newProgress func(title string, cancel context.CancelFunc) updateProgressUI
+	isActive    func() bool
+	onActive    func(func()) func()
+	now         func() time.Time
+	checkEvery  time.Duration
+}
+
+func newUpdateManager(file string, parent func() *mygo.Window, relaunch func()) *updateManager {
+	return &updateManager{
+		parent:      parent,
+		relaunch:    relaunch,
+		file:        file,
+		enabled:     mygo.Updater.Enabled,
+		check:       checkAvailableUpdate,
+		version:     mygo.App.Version,
+		dialog:      mygo.Dialog.Message,
+		newProgress: newUpdateProgressWindow,
+		isActive:    mygo.App.IsActive,
+		onActive:    mygo.App.OnDidBecomeActive,
+		now:         time.Now,
+		checkEvery:  updateCheckInterval,
+	}
+}
+
+func (u *updateManager) start() {
+	u.load()
+	if !u.enabled() {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.automaticChecksLocked() {
+		u.scheduleLocked(initialUpdateDelay(u.state.LastCheck, u.now(), u.checkInterval()))
+	}
+}
+
+func (u *updateManager) checkInterval() time.Duration {
+	if u.checkEvery > 0 {
+		return u.checkEvery
+	}
+	return updateCheckInterval
+}
+
+func initialUpdateDelay(last, now time.Time, interval time.Duration) time.Duration {
+	if last.After(now) {
+		last = now
+	}
+	return max(updateFirstCheckDelay, last.Add(interval).Sub(now))
+}
+
+// setCheckInterval keeps an app-configured automatic check interval. It is
+// set before start while the manager is still single-threaded.
+func (u *updateManager) setCheckInterval(interval time.Duration) {
+	if interval > 0 {
+		u.checkEvery = interval
+	}
+}
+
+func (u *updateManager) stop() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.timer != nil {
+		u.timer.Stop()
+		u.timer = nil
+	}
+}
+
+func (u *updateManager) automaticChecksLocked() bool {
+	return u.state.AutomaticChecks == nil || *u.state.AutomaticChecks
+}
+
+func (u *updateManager) scheduleLocked(delay time.Duration) {
+	if u.timer != nil {
+		u.timer.Stop()
+	}
+	u.timer = time.AfterFunc(delay, func() { u.begin(false) })
+}
+
+func (u *updateManager) load() {
+	u.loadOnce.Do(func() {
+		data, err := os.ReadFile(u.file)
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				log.Printf("Load updater state: %v", err)
+			}
+			return
+		}
+		var state updateState
+		if err := json.Unmarshal(data, &state); err != nil {
+			log.Printf("Parse updater state: %v", err)
+			return
+		}
+		u.mu.Lock()
+		u.state = state
+		u.mu.Unlock()
+	})
+}
+
+func (u *updateManager) updateState(fn func(*updateState)) {
+	u.mu.Lock()
+	fn(&u.state)
+	state := u.state
+	u.mu.Unlock()
+	data, err := json.Marshal(state)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(u.file), 0o700); err != nil {
+		log.Printf("Create updater state directory: %v", err)
+		return
+	}
+	if err := os.WriteFile(u.file+".tmp", data, 0o600); err == nil {
+		if err := os.Rename(u.file+".tmp", u.file); err != nil {
+			log.Printf("Save updater state: %v", err)
+		}
+	} else {
+		log.Printf("Save updater state: %v", err)
+	}
+}
+
+func (u *updateManager) begin(user bool) {
+	u.load()
+	u.mu.Lock()
+	if u.checking {
+		if user {
+			u.asked = true
+		}
+		u.mu.Unlock()
+		return
+	}
+	u.checking = true
+	u.mu.Unlock()
+	go u.run(user)
+}
+
+func (u *updateManager) takeAsked() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	asked := u.asked
+	u.asked = false
+	return asked
+}
+
+func (u *updateManager) finish(failed bool) {
+	u.mu.Lock()
+	u.checking = false
+	asked := u.asked
+	u.asked = false
+	installed := u.installed != nil
+	automatic := u.automaticChecksLocked()
+	u.mu.Unlock()
+	if installed {
+		return
+	}
+	if asked {
+		u.begin(true)
+		return
+	}
+	if !automatic || !u.enabled() {
+		return
+	}
+	delay := u.checkInterval()
+	if failed {
+		delay = updateRetryInterval
+	}
+	u.mu.Lock()
+	u.scheduleLocked(delay)
+	u.mu.Unlock()
+}
+
+func (u *updateManager) run(user bool) {
+	failed := false
+	defer func() { u.finish(failed) }()
+	if !u.enabled() {
+		if user {
+			u.show(updateUnavailableOptions(u.parentWindow()))
+		}
+		return
+	}
+	if up := u.installedUpdate(); up != nil {
+		u.present(user, func() { u.offerRelaunch(up) })
+		return
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var progress updateProgressUI
+	if user {
+		progress = u.newProgress(updateText().Checking, cancel)
+	}
+	up, err := u.check(ctx)
+	canceled := errors.Is(ctx.Err(), context.Canceled)
+	if progress != nil {
+		progress.Close()
+	}
+	cancel()
+	if canceled {
+		return
+	}
+	if u.takeAsked() {
+		user = true
+	}
+	if err != nil {
+		failed = true
+		if user && !errors.Is(err, context.Canceled) {
+			u.show(updateErrorOptions(u.parentWindow(), true, err))
+		}
+		return
+	}
+	u.updateState(func(s *updateState) { s.LastCheck = u.now() })
+	if up == nil {
+		if user {
+			u.show(updateUpToDateOptions(u.parentWindow(), u.version()))
+		}
+		return
+	}
+
+	u.mu.Lock()
+	skipped := u.state.SkippedVersion == up.Version
+	automatic := u.state.AutomaticDownloads
+	u.mu.Unlock()
+	if !user {
+		if skipped {
+			return
+		}
+		if automatic {
+			u.install(up, false)
+			return
+		}
+	}
+
+	var result mygo.MessageResult
+	var dialogErr error
+	u.present(user, func() {
+		result, dialogErr = u.dialog(u.availableOptions(up))
+	})
+	if dialogErr != nil {
+		log.Printf("Update available dialog: %v", dialogErr)
+		return
+	}
+	u.updateState(func(s *updateState) { s.AutomaticDownloads = result.CheckboxChecked })
+	switch result.Button {
+	case updateButtonSkip:
+		u.updateState(func(s *updateState) { s.SkippedVersion = up.Version })
+	case updateButtonInstall:
+		u.install(up, true)
+	}
+}
+
+func (u *updateManager) parentWindow() *mygo.Window {
+	if u.parent == nil {
+		return nil
+	}
+	return u.parent()
+}
+
+func (u *updateManager) requestRelaunch() {
+	if u.relaunch != nil {
+		u.relaunch()
+		return
+	}
+	mygo.App.Relaunch()
+}
+
+func (u *updateManager) installedUpdate() *availableUpdate {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.installed
+}
+
+func (u *updateManager) install(up *availableUpdate, user bool) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var progress updateProgressUI
+	if user {
+		progress = u.newProgress(updateText().Downloading, cancel)
+	}
+	err := up.install(ctx, func(downloaded, total int64) {
+		if progress == nil {
+			return
+		}
+		if downloaded < total || total <= 0 {
+			progress.Set(updateText().Downloading, updateProgressMessage(downloaded, total), updateProgressValue(downloaded, total))
+		} else {
+			progress.Set(updateText().Installing, "", -1)
+		}
+	})
+	canceled := errors.Is(ctx.Err(), context.Canceled)
+	if progress != nil {
+		progress.Close()
+	}
+	cancel()
+	if canceled {
+		return
+	}
+	if err != nil {
+		u.present(user, func() { u.show(updateErrorOptions(u.parentWindow(), false, err)) })
+		return
+	}
+	u.mu.Lock()
+	u.installed = up
+	u.mu.Unlock()
+	u.present(user, func() { u.offerRelaunch(up) })
+}
+
+func (u *updateManager) offerRelaunch(up *availableUpdate) {
+	result, err := u.dialog(updateReadyOptions(u.parentWindow(), up.Version))
+	if err != nil {
+		log.Printf("Update relaunch dialog: %v", err)
+		return
+	}
+	if result.Button == 0 {
+		u.requestRelaunch()
+	}
+}
+
+func (u *updateManager) show(opts mygo.MessageOptions) {
+	if _, err := u.dialog(opts); err != nil {
+		log.Printf("Update dialog: %v", err)
+	}
+}
+
+func (u *updateManager) present(user bool, fn func()) {
+	if user || u.isActive() {
+		fn()
+		return
+	}
+	done := make(chan struct{})
+	var mu sync.Mutex
+	var off func()
+	fired := false
+	fire := func() {
+		mu.Lock()
+		if fired {
+			mu.Unlock()
+			return
+		}
+		fired = true
+		remove := off
+		mu.Unlock()
+		if remove != nil {
+			remove()
+		}
+		fn()
+		close(done)
+	}
+	registered := u.onActive(fire)
+	mu.Lock()
+	off = registered
+	alreadyFired := fired
+	mu.Unlock()
+	if alreadyFired {
+		registered()
+	}
+	if u.isActive() {
+		fire()
+	}
+	<-done
+}
+
+func (u *updateManager) availableOptions(up *availableUpdate) mygo.MessageOptions {
+	u.mu.Lock()
+	automatic := u.state.AutomaticDownloads
+	u.mu.Unlock()
+	detail := updateText().availableDetail(mygo.App.Name(), up.Version, u.version())
+	if notes := updateNotesSummary(up.Notes); notes != "" {
+		detail += "\n\n" + updateText().ReleaseNotes + "\n" + notes
+	}
+	return mygo.MessageOptions{
+		Parent:          u.parentWindow(),
+		Type:            mygo.MessageInfo,
+		Title:           updateText().availableTitle(mygo.App.Name()),
+		Message:         updateText().availableTitle(mygo.App.Name()),
+		Detail:          detail,
+		Buttons:         []string{updateText().Install, updateText().RemindLater, updateText().Skip},
+		DefaultButton:   updateButtonInstall,
+		CancelButton:    updateButtonLater,
+		CheckboxLabel:   updateText().AutomaticDownloads,
+		CheckboxChecked: automatic,
+	}
+}
+
+func updateReadyOptions(parent *mygo.Window, version string) mygo.MessageOptions {
+	return mygo.MessageOptions{
+		Parent:        parent,
+		Type:          mygo.MessageWarning,
+		Title:         updateText().Ready,
+		Message:       updateText().Ready,
+		Detail:        updateText().readyDetail(mygo.App.Name(), version),
+		Buttons:       []string{updateText().Relaunch, updateText().Later},
+		DefaultButton: 0,
+		CancelButton:  1,
+	}
+}
+
+func updateUpToDateOptions(parent *mygo.Window, version string) mygo.MessageOptions {
+	return mygo.MessageOptions{
+		Parent:        parent,
+		Type:          mygo.MessageInfo,
+		Title:         updateText().UpToDate,
+		Message:       updateText().UpToDate,
+		Detail:        updateText().upToDateDetail(mygo.App.Name(), version),
+		Buttons:       []string{updateText().OK},
+		DefaultButton: 0,
+		CancelButton:  0,
+	}
+}
+
+func updateUnavailableOptions(parent *mygo.Window) mygo.MessageOptions {
+	return mygo.MessageOptions{
+		Parent:        parent,
+		Type:          mygo.MessageInfo,
+		Title:         updateText().Unavailable,
+		Message:       updateText().Unavailable,
+		Detail:        updateText().unavailableDetail(mygo.App.Name()),
+		Buttons:       []string{updateText().OK},
+		DefaultButton: 0,
+		CancelButton:  0,
+	}
+}
+
+func updateErrorOptions(parent *mygo.Window, checking bool, err error) mygo.MessageOptions {
+	detail := updateText().installErrorDetail(err)
+	if checking {
+		detail = updateText().checkErrorDetail(err)
+	}
+	return mygo.MessageOptions{
+		Parent:        parent,
+		Type:          mygo.MessageError,
+		Title:         updateText().Error,
+		Message:       updateText().Error,
+		Detail:        detail,
+		Buttons:       []string{updateText().OK},
+		DefaultButton: 0,
+		CancelButton:  0,
+	}
+}
+
+func updateProgressValue(downloaded, total int64) float64 {
+	if total <= 0 {
+		return -1
+	}
+	return float64(downloaded) / float64(total)
+}
+
+func updateProgressMessage(downloaded, total int64) string {
+	if total <= 0 {
+		return ""
+	}
+	return updateText().progress(updateMegabytes(downloaded), updateMegabytes(total))
+}
+
+func updateMegabytes(bytes int64) string {
+	return fmt.Sprintf("%.1f MB", float64(bytes)/1e6)
+}
+
+func updateNotesSummary(notes string) string {
+	notes = strings.TrimSpace(notes)
+	if notes == "" {
+		return ""
+	}
+	const maxLines, maxRunes = 8, 900
+	lines := strings.Split(notes, "\n")
+	truncated := false
+	if len(lines) > maxLines {
+		lines = lines[:maxLines]
+		truncated = true
+	}
+	notes = strings.TrimSpace(strings.Join(lines, "\n"))
+	if utf8.RuneCountInString(notes) > maxRunes {
+		runes := []rune(notes)
+		notes = strings.TrimSpace(string(runes[:maxRunes]))
+		truncated = true
+	}
+	if truncated {
+		notes += "\n…"
+	}
+	return notes
+}
+
+type updateProgressWindow struct {
+	mu       sync.Mutex
+	title    string
+	message  string
+	progress float64
+	cancel   context.CancelFunc
+	win      *mygo.Window
+	finished bool
+}
+
+func newUpdateProgressWindow(title string, cancel context.CancelFunc) updateProgressUI {
+	p := &updateProgressWindow{title: title, progress: -1, cancel: cancel}
+	p.win = mygo.NewWindow(mygo.WindowOptions{
+		Title:             title,
+		Width:             420,
+		Height:            148,
+		UseContentSize:    true,
+		DisableResize:     true,
+		DisableMaximize:   true,
+		DisableFullScreen: true,
+		Content:           ui.View(p.view),
+	})
+	p.win.OnClosed(func() {
+		p.mu.Lock()
+		finished := p.finished
+		p.mu.Unlock()
+		if !finished {
+			cancel()
+		}
+	})
+	p.win.Focus()
+	return p
+}
+
+func (p *updateProgressWindow) Set(title, message string, progress float64) {
+	p.mu.Lock()
+	p.title, p.message, p.progress = title, message, progress
+	p.mu.Unlock()
+	if p.win != nil {
+		p.win.Invalidate()
+	}
+}
+
+func (p *updateProgressWindow) Close() {
+	p.mu.Lock()
+	p.finished = true
+	p.mu.Unlock()
+	if p.win != nil {
+		p.win.Close()
+	}
+}
+
+func (p *updateProgressWindow) view(c *ui.Context) {
+	p.mu.Lock()
+	title, message, progress := p.title, p.message, p.progress
+	p.mu.Unlock()
+	theme := c.Theme()
+	ui.Column(c).Fill().Background(theme.Background).Padding(18, 20, 20).Gap(12).Children(func() {
+		ui.Text(c, title).Bold()
+		if message != "" {
+			ui.Text(c, message).FontSize(12).TextColor(theme.TextMuted)
+		}
+		ui.Progress(c, progress).FillWidth()
+		ui.Row(c).FillWidth().Children(func() {
+			ui.Spacer(c)
+			if ui.Button(c, updateText().Cancel).Clicked() {
+				p.win.Close()
+			}
+		})
+	})
+}

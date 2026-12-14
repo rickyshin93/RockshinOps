@@ -17,7 +17,6 @@ import (
 
 	"github.com/egoist/mygo"
 	_ "github.com/egoist/mygo/locales/zh-Hans"
-	"github.com/egoist/mygo/plugins/updater"
 	"rockshinops/internal/appicon"
 	"rockshinops/internal/devices"
 	"rockshinops/internal/displays"
@@ -50,7 +49,9 @@ func usesLocalUpdates() bool {
 
 func (s *System) CheckForUpdates() {
 	if !s.info.LocalUpdates {
-		updater.CheckForUpdates()
+		if s.updates != nil {
+			s.updates.begin(true)
+		}
 		return
 	}
 	if s.checkingUpdates.CompareAndSwap(false, true) {
@@ -130,6 +131,7 @@ type System struct {
 	pendingPage       string
 	pendingCalculator string
 	checkingUpdates   atomic.Bool
+	updates           *updateManager
 	publishTray       func(trayFrame)
 	traySequence      uint64
 	files             fileOperations
@@ -321,6 +323,10 @@ func main() {
 	}), info: AppInfo{Version: mygo.App.Version(), LocalUpdates: usesLocalUpdates(), RefreshSeconds: cfg.MetricsIntervalSeconds,
 		DiskRefreshSeconds: cfg.SampleIntervalSeconds, ProcessRefreshSeconds: cfg.ProcessIntervalSeconds,
 		HistorySeconds: cfg.HistorySeconds, ScanTargets: targets, PowerAssertionRefreshSeconds: cfg.PowerAssertionIntervalSeconds}}
+	if !service.info.LocalUpdates {
+		service.updates = newUpdateManager(filepath.Join(configDir, "updater.json"), nil, func() { mygo.App.Relaunch() })
+		service.updates.setCheckInterval(time.Duration(cfg.UpdateIntervalSeconds) * time.Second)
+	}
 	service.monitor.SetBackgroundProcesses(preferences.Alerts.CPU)
 	service.monitor.SetSensorsDetailed(false)
 	service.devices.SetActive(false)
@@ -367,12 +373,12 @@ func main() {
 
 	mygo.App.SetLanguages("en", "zh")
 	mygo.App.OnWindowAllClosed(func() {})
-	if !service.info.LocalUpdates {
-		mygo.Use(updater.New(updater.Options{Interval: time.Duration(cfg.UpdateIntervalSeconds) * time.Second}))
-	}
 	// Start as a menu bar app until the launch event tells us to show a window.
 	mygo.App.Dock.Hide()
 	mygo.App.WhenReady(func() {
+		if service.updates != nil {
+			service.updates.start()
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		service.alertContext = ctx
 		observePasteTargets()
@@ -535,6 +541,7 @@ func main() {
 			awake = newKeepAwake(cfg.KeepAwakeMinutes, cfg.KeepAwakeExtendMinutes)
 			service.awake = awake
 			awake.dispatch = mygo.RunOnMain
+			awake.menuOpen = menuTracking
 			awake.path = filepath.Join(configDir, "keep-awake.json")
 			awake.rules, err = readAwakeRules(awake.path, cfg.DefaultAwakeRules)
 			if err != nil {
@@ -613,20 +620,10 @@ func main() {
 				}
 			}
 		}
-		publishMain := newTrayPublisher(mygo.RunOnMain, func(frame trayFrame) {
-			if language != frame.preferences.Language {
-				language = frame.preferences.Language
-				applyLanguage(language)
-			}
-			s := frame.snapshot
-			if quitting {
+		paintMenuLabels := func(s metrics.Snapshot) {
+			if quitting || menuTracking() {
 				return
 			}
-			latest = frame
-			if awake != nil {
-				awake.evaluate(s.Battery)
-			}
-			paintIcon(frame)
 			var capacityLabel string
 			if s.Disk.CapacityError == "" {
 				title := storage.FormatCapacity(s.Disk.Volume.Available)
@@ -653,6 +650,33 @@ func main() {
 				updatedItem.SetLabel(updatedLabel)
 				lastUpdatedLabel = updatedLabel
 			}
+		}
+		observeMenuTracking(func() {
+			if quitting {
+				return
+			}
+			if awake != nil {
+				awake.refresh()
+			}
+			if latest.sequence != 0 {
+				paintMenuLabels(latest.snapshot)
+			}
+		})
+		publishMain := newTrayPublisher(mygo.RunOnMain, func(frame trayFrame) {
+			if language != frame.preferences.Language {
+				language = frame.preferences.Language
+				applyLanguage(language)
+			}
+			s := frame.snapshot
+			if quitting {
+				return
+			}
+			latest = frame
+			if awake != nil {
+				awake.evaluate(s.Battery)
+			}
+			paintIcon(frame)
+			paintMenuLabels(s)
 		})
 		var dispatchMu sync.Mutex
 		var lastDispatchedTitle, lastDispatchedLang, lastDispatchedCapErr, lastDispatchedBatErr string

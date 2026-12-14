@@ -81,3 +81,34 @@ func TestKeepAwakeTickerRunsOnlyForTimedSessions(t *testing.T) {
 		t.Fatal("clearSession did not stop the ticker")
 	}
 }
+
+func TestKeepAwakeTickDefersSubtitleWhileMenuOpen(t *testing.T) {
+	t.Cleanup(func() { localization.SetLanguage("en") })
+	localization.SetLanguage("zh")
+	awake := newKeepAwake([]int{30}, 15)
+	open := false
+	awake.menuOpen = func() bool { return open }
+	awake.assertion = 1
+	awake.deadline = 10 * time.Minute
+
+	now := time.Date(2026, 11, 24, 21, 30, 0, 0, time.Local)
+	awake.refreshWith(now, 0, false)
+	initial := awakeCountdownLabel(now, now.Add(10*time.Minute))
+	if awake.menu.Subtitle != initial || awake.lastStatus != initial {
+		t.Fatalf("initial subtitle = %q, want %q", awake.menu.Subtitle, initial)
+	}
+
+	open = true
+	awake.refreshWith(now.Add(5*time.Second), 5*time.Second, awake.menuOpen())
+	if awake.menu.Subtitle != initial || awake.lastStatus != initial {
+		t.Fatalf("subtitle mutated while menu open: got %q, want %q", awake.menu.Subtitle, initial)
+	}
+
+	open = false
+	later := now.Add(10 * time.Second)
+	awake.refreshWith(later, 10*time.Second, awake.menuOpen())
+	want := awakeCountdownLabel(later, later.Add(10*time.Minute-10*time.Second))
+	if awake.menu.Subtitle != want || awake.lastStatus != want {
+		t.Fatalf("subtitle after menu close = %q, want %q", awake.menu.Subtitle, want)
+	}
+}

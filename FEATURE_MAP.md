@@ -17,6 +17,7 @@ The main WebView uses `#navigation [data-page]` to select a page. `src/main.ts` 
 | Clipboard and calculator | `clipboard`, Launcher ⌘4, `[data-clipboard-paste]`, `[data-clipboard-plain]`, `calculator` | `src/clipboard-view.ts`, `src/main.ts`, `src/calculator-view.tsx`, `clipboard_history.go`, `clipboard_paste*.go`, `clipboard_paste_darwin.m`, `calculator.go` |
 | Machine and preferences | `about`, `settings` | `src/views.ts`, `src/settings-view.tsx`, `preferences.go` |
 | Silent alerts | `settings` → `#alerts-title`, `[data-action^="toggle-alert-"]` | `src/settings-view.tsx`, `alerts.go`, `internal/metrics/monitor.go`, `rockshinops.json` |
+| Updates and relaunch | RockshinOps menu → Check for Updates… | `main.go`, `update_manager.go`, `update_text.go` |
 
 Run the desktop with `bun run dev`. Check chart and sensor behavior with `bun test tests/charts.test.ts tests/history.test.ts tests/sensors.test.ts`. Full local verification on Apple Silicon uses `bun run test:go`, `bun run test:web`, `bun run typecheck`, `bun run build:web` and `sh scripts/mygo.sh build -platform darwin/arm64`. Inspect the packaged app's live tray and close/reopen separately.
 
