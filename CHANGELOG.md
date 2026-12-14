@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.5
+
+- Replace the framework update window with app-owned native update alerts, a cancellable progress window, release notes, skip/remind choices and optional automatic downloads.
+- Offer to relaunch immediately after an automatic or manual update is installed.
+- Fix macOS menu bar hover during timed Keep Awake sessions: tray and countdown text updates are deferred while a native menu is open, avoiding repeated menu rebuilds and high CPU use.
+
+### 中文
+
+- 更新提示改用应用自持的原生对话框，提供可取消的进度窗口、更新说明、跳过/稍后提醒和可选自动下载。
+- 手动或自动安装更新后，可直接选择立即重新启动。
+- 修复 macOS 定时保持唤醒期间悬停菜单栏的问题：原生菜单打开时暂缓托盘和倒计时文本刷新，避免反复重建菜单导致 CPU 占用升高。
+
 ## 0.4.4
 
 - Reduce background CPU and memory usage across system sampling, connection parsing, Launcher indexing and live dashboard updates.

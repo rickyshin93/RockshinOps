@@ -1,16 +1,16 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.4.4
+### Changes in v0.4.5
 
-- Reduce background CPU and memory usage across system sampling, connection parsing, Launcher indexing and live dashboard updates.
-- Speed up Launcher file search with a precomputed pinyin table and lower-overhead clipboard history and app-uninstall scans.
-- Trim startup work and package size by removing unused dependencies and assets.
+- Replace the framework update window with app-owned native update alerts, a cancellable progress window, release notes, skip/remind choices and optional automatic downloads.
+- Offer to relaunch immediately after an automatic or manual update is installed.
+- Fix macOS menu bar hover during timed Keep Awake sessions: tray and countdown text updates are deferred while a native menu is open, avoiding repeated menu rebuilds and high CPU use.
 
 ### 中文
 
-- 降低系统采样、连接解析、启动器索引和实时面板更新的后台 CPU 与内存占用。
-- 启动器文件搜索改用预生成拼音表，剪贴板历史与应用卸载扫描开销更低。
-- 移除未使用的依赖与资源，减少启动开销与包体积。
+- 更新提示改用应用自持的原生对话框，提供可取消的进度窗口、更新说明、跳过/稍后提醒和可选自动下载。
+- 手动或自动安装更新后，可直接选择立即重新启动。
+- 修复 macOS 定时保持唤醒期间悬停菜单栏的问题：原生菜单打开时暂缓托盘和倒计时文本刷新，避免反复重建菜单导致 CPU 占用升高。
 
 ### Upgrade notice / 升级说明
 
@@ -26,7 +26,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.4.4-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.4.5-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 
