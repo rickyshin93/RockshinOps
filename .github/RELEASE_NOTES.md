@@ -1,14 +1,16 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.4.6
+### Changes in v0.4.7
 
-- Improve macOS menu bar hover responsiveness: remove the implicit fade transition on the overflow panel backdrop, pause background tray, clipboard and Keep Awake updates while menus are tracking, and limit motion monitoring to active hover or panel states.
-- Reduce background CPU and memory use across macOS sampling, connection parsing, Launcher indexing, space and uninstall scans, clipboard search, and live dashboard and chart updates.
+- Support macOS 15–27 in a single package: pin the minimum macOS deployment target to 15.0 and dispatch the menu bar manager backend by OS version at runtime.
+- Add an Accessibility (`AXExtrasMenuBar`) owner-attribution fallback for macOS 26 when Control Center reports placeholder names for third-party menu bar items.
+- Add a macOS 27 `MenuBarAgent` menu bar backend using Accessibility discovery, dynamically loaded `MenuBarClientCore` allowlist hiding with explicit rejection errors, layer-24 icon cropping, and app icon / SF Symbol fallbacks.
 
 ### 中文
 
-- 改进 macOS 菜单栏悬停响应：移除展开面板背景的隐式淡入过渡，菜单跟踪期间暂停后台托盘、剪贴板和保持唤醒刷新，并将鼠标与滚轮监听限制在悬停或面板打开状态。
-- 降低 macOS 采样、连接解析、启动器索引、磁盘与卸载扫描、剪贴板搜索以及实时面板和图表更新的后台 CPU 与内存占用。
+- 单安装包兼容 macOS 15–27：显式固定最低部署版本为 macOS 15.0，并在运行时按系统版本分流菜单栏管理后端。
+- 为 macOS 26 增加辅助功能（`AXExtrasMenuBar`）归属回退，恢复被控制中心报告为占位名的第三方菜单栏图标归属。
+- 为 macOS 27 新增 `MenuBarAgent` 菜单栏后端，支持通过辅助功能发现图标、按需动态加载 `MenuBarClientCore` 执行隐藏并在被拒时显式报错、layer-24 图标裁剪以及应用图标／SF Symbol 回退。
 
 ### Upgrade notice / 升级说明
 
@@ -24,7 +26,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.4.6-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.4.7-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

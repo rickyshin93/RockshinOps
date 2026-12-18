@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.7
+
+- Support macOS 15–27 in a single package: pin the minimum macOS deployment target to 15.0 and dispatch the menu bar manager backend by OS version at runtime.
+- Add an Accessibility (`AXExtrasMenuBar`) owner-attribution fallback for macOS 26 when Control Center reports placeholder names for third-party menu bar items.
+- Add a macOS 27 `MenuBarAgent` menu bar backend using Accessibility discovery, dynamically loaded `MenuBarClientCore` allowlist hiding with explicit rejection errors, layer-24 icon cropping, and app icon / SF Symbol fallbacks.
+
+### 中文
+
+- 单安装包兼容 macOS 15–27：显式固定最低部署版本为 macOS 15.0，并在运行时按系统版本分流菜单栏管理后端。
+- 为 macOS 26 增加辅助功能（`AXExtrasMenuBar`）归属回退，恢复被控制中心报告为占位名的第三方菜单栏图标归属。
+- 为 macOS 27 新增 `MenuBarAgent` 菜单栏后端，支持通过辅助功能发现图标、按需动态加载 `MenuBarClientCore` 执行隐藏并在被拒时显式报错、layer-24 图标裁剪以及应用图标／SF Symbol 回退。
+
 ## 0.4.6
 
 - Improve macOS menu bar hover responsiveness: remove the implicit fade transition on the overflow panel backdrop, pause background tray, clipboard and Keep Awake updates while menus are tracking, and limit motion monitoring to active hover or panel states.
