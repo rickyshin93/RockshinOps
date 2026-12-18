@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.6
+
+- Improve macOS menu bar hover responsiveness: remove the implicit fade transition on the overflow panel backdrop, pause background tray, clipboard and Keep Awake updates while menus are tracking, and limit motion monitoring to active hover or panel states.
+- Reduce background CPU and memory use across macOS sampling, connection parsing, Launcher indexing, space and uninstall scans, clipboard search, and live dashboard and chart updates.
+
+### 中文
+
+- 改进 macOS 菜单栏悬停响应：移除展开面板背景的隐式淡入过渡，菜单跟踪期间暂停后台托盘、剪贴板和保持唤醒刷新，并将鼠标与滚轮监听限制在悬停或面板打开状态。
+- 降低 macOS 采样、连接解析、启动器索引、磁盘与卸载扫描、剪贴板搜索以及实时面板和图表更新的后台 CPU 与内存占用。
+
 ## 0.4.5
 
 - Replace the framework update window with app-owned native update alerts, a cancellable progress window, release notes, skip/remind choices and optional automatic downloads.

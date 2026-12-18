@@ -1,16 +1,14 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.4.5
+### Changes in v0.4.6
 
-- Replace the framework update window with app-owned native update alerts, a cancellable progress window, release notes, skip/remind choices and optional automatic downloads.
-- Offer to relaunch immediately after an automatic or manual update is installed.
-- Fix macOS menu bar hover during timed Keep Awake sessions: tray and countdown text updates are deferred while a native menu is open, avoiding repeated menu rebuilds and high CPU use.
+- Improve macOS menu bar hover responsiveness: remove the implicit fade transition on the overflow panel backdrop, pause background tray, clipboard and Keep Awake updates while menus are tracking, and limit motion monitoring to active hover or panel states.
+- Reduce background CPU and memory use across macOS sampling, connection parsing, Launcher indexing, space and uninstall scans, clipboard search, and live dashboard and chart updates.
 
 ### 中文
 
-- 更新提示改用应用自持的原生对话框，提供可取消的进度窗口、更新说明、跳过/稍后提醒和可选自动下载。
-- 手动或自动安装更新后，可直接选择立即重新启动。
-- 修复 macOS 定时保持唤醒期间悬停菜单栏的问题：原生菜单打开时暂缓托盘和倒计时文本刷新，避免反复重建菜单导致 CPU 占用升高。
+- 改进 macOS 菜单栏悬停响应：移除展开面板背景的隐式淡入过渡，菜单跟踪期间暂停后台托盘、剪贴板和保持唤醒刷新，并将鼠标与滚轮监听限制在悬停或面板打开状态。
+- 降低 macOS 采样、连接解析、启动器索引、磁盘与卸载扫描、剪贴板搜索以及实时面板和图表更新的后台 CPU 与内存占用。
 
 ### Upgrade notice / 升级说明
 
@@ -26,7 +24,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.4.5-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.4.6-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 
