@@ -54,16 +54,70 @@ static CGRect MBAXFrame(AXUIElementRef el) {
 static NSInteger MBSystemItemID(NSString *bundle, NSString *identifier) {
     if ([bundle isEqualToString:@"com.apple.TextInputMenuAgent"]) return 4;
     if (!identifier.length) return -1;
-    if ([identifier isEqualToString:@"BentoBox"] || [identifier hasPrefix:@"BentoBox-"] || [identifier hasSuffix:@".controlcenter"]) return 8;
-    if ([identifier hasSuffix:@".battery"]) return 0;
-    if ([identifier hasSuffix:@".bluetooth"]) return 1;
-    if ([identifier hasSuffix:@".clock"]) return 2;
-    if ([identifier hasSuffix:@".display"] || [identifier hasSuffix:@".displays"]) return 3;
-    if ([identifier hasSuffix:@".textinput"] || [identifier hasSuffix:@".keyboard"]) return 4;
-    if ([identifier hasSuffix:@".sound"] || [identifier hasSuffix:@".volume"]) return 5;
-    if ([identifier hasSuffix:@".wifi"]) return 6;
-    if ([identifier hasSuffix:@".screen-mirroring"] || [identifier hasSuffix:@".screenmirroring"]) return 7;
+    NSString *low = identifier.lowercaseString;
+    if ([low isEqualToString:@"bentobox"] || [low hasPrefix:@"bentobox-"] || [low isEqualToString:@"primarybentobox"] || [low hasSuffix:@".primarybentobox"] || [low hasSuffix:@".bentobox"] || [low hasSuffix:@".controlcenter"]) return 8;
+    if ([low isEqualToString:@"battery"] || [low hasSuffix:@".battery"]) return 0;
+    if ([low isEqualToString:@"bluetooth"] || [low hasSuffix:@".bluetooth"]) return 1;
+    if ([low isEqualToString:@"clock"] || [low hasSuffix:@".clock"]) return 2;
+    if ([low isEqualToString:@"display"] || [low isEqualToString:@"displays"] || [low hasSuffix:@".display"] || [low hasSuffix:@".displays"]) return 3;
+    if ([low isEqualToString:@"textinput"] || [low isEqualToString:@"keyboard"] || [low hasSuffix:@".textinput"] || [low hasSuffix:@".keyboard"]) return 4;
+    if ([low isEqualToString:@"sound"] || [low isEqualToString:@"volume"] || [low hasSuffix:@".sound"] || [low hasSuffix:@".volume"]) return 5;
+    if ([low isEqualToString:@"wifi"] || [low hasSuffix:@".wifi"]) return 6;
+    if ([low isEqualToString:@"screenmirroring"] || [low isEqualToString:@"screen-mirroring"] || [low hasSuffix:@".screen-mirroring"] || [low hasSuffix:@".screenmirroring"]) return 7;
     return -1;
+}
+static BOOL MBIsOverflowIndicatorSlot(NSString *bundle, NSString *ident, NSString *title, NSString *desc) {
+    NSString *lowID = ident.lowercaseString;
+    if ([lowID containsString:@"overflow-indicator"] || [lowID containsString:@"overflowindicator"]) return YES;
+    if (![bundle isEqualToString:@"com.apple.MenuBarAgent"] && ![bundle isEqualToString:@"com.apple.controlcenter"]) return NO;
+    if ([title isEqualToString:@"«"] || [title isEqualToString:@"»"]) return YES;
+    NSString *lowDesc = desc.lowercaseString;
+    if ([lowDesc containsString:@"hidden menu bar items"] || [lowDesc containsString:@"overflow"] || [desc containsString:@"隐藏的菜单栏项目"]) return YES;
+    return NO;
+}
+static NSArray<NSDictionary *> *MBFilterAndTagAgentSlots(NSArray<NSDictionary *> *raw) {
+    if (!raw.count) return raw;
+    CGRect overflowFrame = CGRectNull;
+    NSMutableArray<NSDictionary *> *kept = [NSMutableArray arrayWithCapacity:raw.count];
+    for (NSDictionary *slot in raw) {
+        NSString *bundle = slot[@"bundle"] ?: @"";
+        NSString *ident = slot[@"identifier"] ?: @"";
+        NSString *title = slot[@"title"] ?: @"";
+        NSString *desc = slot[@"desc"] ?: @"";
+        CGRect f = CGRectMake([slot[@"x"] doubleValue], [slot[@"y"] doubleValue], [slot[@"width"] doubleValue], [slot[@"height"] doubleValue]);
+        if (MBIsOverflowIndicatorSlot(bundle, ident, title, desc)) {
+            overflowFrame = CGRectIsNull(overflowFrame) ? f : CGRectUnion(overflowFrame, f);
+            continue;
+        }
+        [kept addObject:slot];
+    }
+    NSMutableArray<NSDictionary *> *tagged = [NSMutableArray arrayWithCapacity:kept.count];
+    for (NSUInteger i = 0; i < kept.count; i++) {
+        NSDictionary *slot = kept[i];
+        CGRect f = CGRectMake([slot[@"x"] doubleValue], [slot[@"y"] doubleValue], [slot[@"width"] doubleValue], [slot[@"height"] doubleValue]);
+        BOOL overflowed = NO;
+        if (!CGRectIsNull(overflowFrame) && (CGRectIntersectsRect(f, overflowFrame) || CGRectGetMinX(f) < CGRectGetMaxX(overflowFrame) + 2.0)) {
+            overflowed = YES;
+        }
+        if (!overflowed && f.size.width > 0) {
+            for (NSUInteger j = 0; j < kept.count; j++) {
+                if (i == j) continue;
+                NSDictionary *other = kept[j];
+                CGRect o = CGRectMake([other[@"x"] doubleValue], [other[@"y"] doubleValue], [other[@"width"] doubleValue], [other[@"height"] doubleValue]);
+                if (fabs(f.origin.y - o.origin.y) > 12.0 || o.size.width <= 0) continue;
+                CGFloat overlap = MIN(CGRectGetMaxX(f), CGRectGetMaxX(o)) - MAX(CGRectGetMinX(f), CGRectGetMinX(o));
+                if (overlap > MIN(f.size.width, o.size.width) * 0.4) { overflowed = YES; break; }
+            }
+        }
+        if (overflowed) {
+            NSMutableDictionary *m = slot.mutableCopy;
+            m[@"overflowed"] = @YES;
+            [tagged addObject:m];
+        } else {
+            [tagged addObject:slot];
+        }
+    }
+    return tagged;
 }
 static NSString *MBSystemItemSymbol(NSInteger sysID) {
     switch (sysID) {
@@ -93,25 +147,221 @@ static NSString *MBSystemItemDefaultName(NSInteger sysID) {
         default: return @"System";
     }
 }
-static NSImage *MBFallbackIconForEntry(NSRunningApplication *app, NSInteger sysID, NSString *name) {
+static NSImage *MBFallbackIconForEntry(NSRunningApplication *app, NSInteger sysID, NSString *name, BOOL dark) {
+    NSImage *source = nil;
+    BOOL isTemplate = NO;
     if (sysID >= 0) {
-        NSImage *sym = [NSImage imageWithSystemSymbolName:MBSystemItemSymbol(sysID) accessibilityDescription:name];
-        if (sym) {
-            NSImage *sized = [NSImage imageWithSize:NSMakeSize(22, 22) flipped:NO drawingHandler:^BOOL(NSRect rect) {
-                [sym drawInRect:NSInsetRect(rect, 2, 2) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-                return YES;
-            }];
-            sized.template = YES;
-            return sized;
+        source = [NSImage imageWithSystemSymbolName:MBSystemItemSymbol(sysID) accessibilityDescription:name];
+        isTemplate = source != nil;
+    }
+    if (!source) {
+        source = app.icon;
+        if (!source && app.bundleURL.path.length) source = [NSWorkspace.sharedWorkspace iconForFile:app.bundleURL.path];
+    }
+    if (!source) return nil;
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
+        initWithBitmapDataPlanes:NULL pixelsWide:56 pixelsHigh:68 bitsPerSample:8 samplesPerPixel:4
+        hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    if (!rep) return nil;
+    rep.size = NSMakeSize(28, 34);
+    [NSGraphicsContext saveGraphicsState];
+    NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
+    [NSGraphicsContext setCurrentContext:ctx];
+    ctx.imageInterpolation = NSImageInterpolationHigh;
+    NSImage *drawImg = source;
+    if (isTemplate) {
+        NSColor *ink = dark ? [NSColor colorWithWhite:1.0 alpha:0.92] : [NSColor colorWithWhite:0.08 alpha:0.90];
+        NSImageSymbolConfiguration *cfg = [[NSImageSymbolConfiguration configurationWithPointSize:15 weight:NSFontWeightMedium]
+            configurationByApplyingConfiguration:[NSImageSymbolConfiguration configurationWithHierarchicalColor:ink]];
+        drawImg = [source imageWithSymbolConfiguration:cfg] ?: source;
+    }
+    NSSize s = drawImg.size;
+    CGFloat box = isTemplate ? 20.0 : 22.0;
+    CGFloat scale = (s.width > 0 && s.height > 0) ? MIN(box / s.width, box / s.height) : 1.0;
+    NSSize drawn = NSMakeSize(s.width * scale, s.height * scale);
+    [drawImg drawInRect:NSMakeRect((28.0 - drawn.width) / 2.0, (34.0 - drawn.height) / 2.0, drawn.width, drawn.height)
+               fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0 respectFlipped:YES hints:nil];
+    [NSGraphicsContext restoreGraphicsState];
+    NSImage *out = [[NSImage alloc] initWithSize:NSMakeSize(28, 34)];
+    [out addRepresentation:rep];
+    out.template = isTemplate;
+    return out;
+}
+// Remove the opaque frosted menu bar backdrop from macOS 27 layer-24 MenuBarAgent captures.
+// Interpolates per-column top-to-bottom background RGB so translucent gradients strip cleanly,
+// preserving anti-aliased glyph edges for monochrome icons and opaque white interiors for colorful icons.
+static CGImageRef MBStripMenuBarBackground(CGImageRef src) {
+    if (!src) return NULL;
+    size_t w = CGImageGetWidth(src), h = CGImageGetHeight(src);
+    if (w < 4 || h < 4 || w > 4096 || h > 512) return CGImageRetain(src);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    uint8_t *buf = (uint8_t *)calloc(w * h, 4);
+    if (!buf) { CGColorSpaceRelease(cs); return CGImageRetain(src); }
+    CGContextRef ctx = CGBitmapContextCreate(buf, w, h, 8, w * 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if (!ctx) { free(buf); return CGImageRetain(src); }
+    CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), src);
+
+    size_t transparentBorder = 0, totalBorder = 0;
+    for (size_t x = 0; x < w; x++) {
+        if (buf[(0 * w + x) * 4 + 3] < 16) transparentBorder++;
+        if (buf[((h - 1) * w + x) * 4 + 3] < 16) transparentBorder++;
+        totalBorder += 2;
+    }
+    for (size_t y = 1; y + 1 < h; y++) {
+        if (buf[(y * w + 0) * 4 + 3] < 16) transparentBorder++;
+        if (buf[(y * w + (w - 1)) * 4 + 3] < 16) transparentBorder++;
+        totalBorder += 2;
+    }
+    if (transparentBorder * 10 >= totalBorder * 7) {
+        CGContextRelease(ctx); free(buf); return CGImageRetain(src);
+    }
+
+    // Estimate per-column top & bottom border RGB so vertical translucent gradients interpolate accurately.
+    double *topR = (double *)calloc(w, sizeof(double)), *topG = (double *)calloc(w, sizeof(double)), *topB = (double *)calloc(w, sizeof(double));
+    double *botR = (double *)calloc(w, sizeof(double)), *botG = (double *)calloc(w, sizeof(double)), *botB = (double *)calloc(w, sizeof(double));
+    double avgBgLum = 0;
+    size_t t1 = MIN((size_t)1, h - 1), b0 = h >= 2 ? h - 2 : 0, b1 = h - 1;
+    for (size_t x = 0; x < w; x++) {
+        const uint8_t *pt0 = &buf[(0 * w + x) * 4], *pt1 = &buf[(t1 * w + x) * 4];
+        const uint8_t *pb0 = &buf[(b0 * w + x) * 4], *pb1 = &buf[(b1 * w + x) * 4];
+        topR[x] = 0.5 * (pt0[0] + pt1[0]); topG[x] = 0.5 * (pt0[1] + pt1[1]); topB[x] = 0.5 * (pt0[2] + pt1[2]);
+        botR[x] = 0.5 * (pb0[0] + pb1[0]); botG[x] = 0.5 * (pb0[1] + pb1[1]); botB[x] = 0.5 * (pb0[2] + pb1[2]);
+        double mr = 0.5 * (topR[x] + botR[x]), mg = 0.5 * (topG[x] + botG[x]), mb = 0.5 * (topB[x] + botB[x]);
+        avgBgLum += (0.299 * mr + 0.587 * mg + 0.114 * mb) / 255.0;
+    }
+    avgBgLum /= (double)w;
+    double invH = h > 1 ? 1.0 / (double)(h - 1) : 0.0;
+
+    size_t colorfulCount = 0;
+    for (size_t y = 0; y < h; y++) {
+        double ty = (double)y * invH, wy = 1.0 - ty;
+        for (size_t x = 0; x < w; x++) {
+            const uint8_t *p = &buf[(y * w + x) * 4];
+            double er = topR[x] * wy + botR[x] * ty, eg = topG[x] * wy + botG[x] * ty, eb = topB[x] * wy + botB[x] * ty;
+            double dr = fabs((double)p[0] - er), dg = fabs((double)p[1] - eg), db = fabs((double)p[2] - eb);
+            if (MAX(dr, MAX(dg, db)) <= 22.0) continue;
+            double chroma = (double)(MAX(p[0], MAX(p[1], p[2])) - MIN(p[0], MIN(p[1], p[2])));
+            double bgChroma = MAX(er, MAX(eg, eb)) - MIN(er, MIN(eg, eb));
+            if (chroma - bgChroma > 36.0) colorfulCount++;
         }
     }
-    NSImage *raw = app.icon;
-    if (!raw && app.bundleURL.path.length) raw = [NSWorkspace.sharedWorkspace iconForFile:app.bundleURL.path];
-    if (!raw) return nil;
-    return [NSImage imageWithSize:NSMakeSize(22, 22) flipped:NO drawingHandler:^BOOL(NSRect rect) {
-        [raw drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-        return YES;
-    }];
+    BOOL isColorful = colorfulCount >= MAX((size_t)6, (w * h) / 400);
+
+    if (!isColorful) {
+        BOOL lightBar = avgBgLum > 0.5;
+        for (size_t y = 0; y < h; y++) {
+            double ty = (double)y * invH, wy = 1.0 - ty;
+            for (size_t x = 0; x < w; x++) {
+                uint8_t *p = &buf[(y * w + x) * 4];
+                double r = p[0], g = p[1], b = p[2];
+                double er = topR[x] * wy + botR[x] * ty, eg = topG[x] * wy + botG[x] * ty, eb = topB[x] * wy + botB[x] * ty;
+                double bLum = (0.299 * er + 0.587 * eg + 0.114 * eb) / 255.0;
+                double cLum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+                double a = 0;
+                if (lightBar) {
+                    double dDark = bLum - cLum, dBright = cLum - bLum;
+                    if (dDark >= dBright) a = (dDark - 0.035) / MAX(bLum - 0.035, 0.25);
+                    else a = (dBright - 0.055) / MAX(1.0 - bLum - 0.055, 0.15);
+                } else {
+                    double dLight = cLum - bLum, dDark = bLum - cLum;
+                    if (dLight >= dDark) a = (dLight - 0.035) / MAX(1.0 - bLum - 0.035, 0.25);
+                    else a = (dDark - 0.055) / MAX(bLum - 0.055, 0.15);
+                }
+                if (a <= 0.004) { p[0] = p[1] = p[2] = p[3] = 0; continue; }
+                if (a > 1.0) a = 1.0;
+                double invA = 1.0 / a;
+                double fgR = MIN(255.0, MAX(0.0, (r - (1.0 - a) * er) * invA));
+                double fgG = MIN(255.0, MAX(0.0, (g - (1.0 - a) * eg) * invA));
+                double fgB = MIN(255.0, MAX(0.0, (b - (1.0 - a) * eb) * invA));
+                p[0] = (uint8_t)lrint(fgR * a);
+                p[1] = (uint8_t)lrint(fgG * a);
+                p[2] = (uint8_t)lrint(fgB * a);
+                p[3] = (uint8_t)lrint(a * 255.0);
+            }
+        }
+    } else {
+        uint8_t *bgMask = (uint8_t *)calloc(w * h, 1);
+        size_t *queue = (size_t *)malloc(w * h * sizeof(size_t));
+        size_t qHead = 0, qTail = 0;
+        const double bgThresh = 26.0;
+        if (bgMask && queue) {
+            for (size_t x = 0; x < w; x++) {
+                size_t topIdx = x, botIdx = (h - 1) * w + x;
+                const uint8_t *pt = &buf[topIdx * 4], *pb = &buf[botIdx * 4];
+                if (!bgMask[topIdx] && MAX(fabs(pt[0]-topR[x]), MAX(fabs(pt[1]-topG[x]), fabs(pt[2]-topB[x]))) <= bgThresh) { bgMask[topIdx] = 1; queue[qTail++] = topIdx; }
+                if (!bgMask[botIdx] && MAX(fabs(pb[0]-botR[x]), MAX(fabs(pb[1]-botG[x]), fabs(pb[2]-botB[x]))) <= bgThresh) { bgMask[botIdx] = 1; queue[qTail++] = botIdx; }
+            }
+            for (size_t y = 1; y + 1 < h; y++) {
+                double ty = (double)y * invH, wy = 1.0 - ty;
+                size_t lIdx = y * w, rIdx = y * w + (w - 1);
+                const uint8_t *pl = &buf[lIdx * 4], *pr = &buf[rIdx * 4];
+                double lr = topR[0]*wy+botR[0]*ty, lg = topG[0]*wy+botG[0]*ty, lb = topB[0]*wy+botB[0]*ty;
+                double rr = topR[w-1]*wy+botR[w-1]*ty, rg = topG[w-1]*wy+botG[w-1]*ty, rb = topB[w-1]*wy+botB[w-1]*ty;
+                if (!bgMask[lIdx] && MAX(fabs(pl[0]-lr), MAX(fabs(pl[1]-lg), fabs(pl[2]-lb))) <= bgThresh) { bgMask[lIdx] = 1; queue[qTail++] = lIdx; }
+                if (!bgMask[rIdx] && MAX(fabs(pr[0]-rr), MAX(fabs(pr[1]-rg), fabs(pr[2]-rb))) <= bgThresh) { bgMask[rIdx] = 1; queue[qTail++] = rIdx; }
+            }
+            while (qHead < qTail) {
+                size_t idx = queue[qHead++];
+                size_t cx = idx % w, cy = idx / w;
+                size_t nbrs[4]; int nCount = 0;
+                if (cx > 0) nbrs[nCount++] = idx - 1;
+                if (cx + 1 < w) nbrs[nCount++] = idx + 1;
+                if (cy > 0) nbrs[nCount++] = idx - w;
+                if (cy + 1 < h) nbrs[nCount++] = idx + w;
+                for (int k = 0; k < nCount; k++) {
+                    size_t ni = nbrs[k];
+                    if (bgMask[ni]) continue;
+                    size_t nx = ni % w, ny = ni / w;
+                    double ty = (double)ny * invH, wy = 1.0 - ty;
+                    double er = topR[nx]*wy+botR[nx]*ty, eg = topG[nx]*wy+botG[nx]*ty, eb = topB[nx]*wy+botB[nx]*ty;
+                    const uint8_t *pn = &buf[ni * 4];
+                    if (MAX(fabs(pn[0]-er), MAX(fabs(pn[1]-eg), fabs(pn[2]-eb))) <= bgThresh) {
+                        bgMask[ni] = 1; queue[qTail++] = ni;
+                    }
+                }
+            }
+            for (size_t y = 0; y < h; y++) {
+                double ty = (double)y * invH, wy = 1.0 - ty;
+                for (size_t x = 0; x < w; x++) {
+                    size_t idx = y * w + x;
+                    uint8_t *p = &buf[idx * 4];
+                    if (bgMask[idx]) { p[0] = p[1] = p[2] = p[3] = 0; continue; }
+                    BOOL nearBg = NO;
+                    for (int dy = -2; dy <= 2 && !nearBg; dy++) {
+                        int ny = (int)y + dy;
+                        if (ny < 0 || ny >= (int)h) continue;
+                        for (int dx = -2; dx <= 2; dx++) {
+                            int nx = (int)x + dx;
+                            if (nx < 0 || nx >= (int)w || abs(dx) + abs(dy) > 2) continue;
+                            if (bgMask[(size_t)ny * w + (size_t)nx]) { nearBg = YES; break; }
+                        }
+                    }
+                    if (!nearBg) continue;
+                    double er = topR[x]*wy+botR[x]*ty, eg = topG[x]*wy+botG[x]*ty, eb = topB[x]*wy+botB[x]*ty;
+                    double d = MAX(fabs(p[0]-er), MAX(fabs(p[1]-eg), fabs(p[2]-eb))) / 255.0;
+                    double a = (d - 0.04) / 0.22;
+                    if (a >= 1.0) continue;
+                    if (a <= 0.004) { p[0] = p[1] = p[2] = p[3] = 0; continue; }
+                    double invA = 1.0 / a;
+                    double fgR = MIN(255.0, MAX(0.0, (p[0] - (1.0 - a) * er) * invA));
+                    double fgG = MIN(255.0, MAX(0.0, (p[1] - (1.0 - a) * eg) * invA));
+                    double fgB = MIN(255.0, MAX(0.0, (p[2] - (1.0 - a) * eb) * invA));
+                    p[0] = (uint8_t)lrint(fgR * a);
+                    p[1] = (uint8_t)lrint(fgG * a);
+                    p[2] = (uint8_t)lrint(fgB * a);
+                    p[3] = (uint8_t)lrint(a * 255.0);
+                }
+            }
+        }
+        free(bgMask);
+        free(queue);
+    }
+
+    CGImageRef out = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    free(buf); free(topR); free(topG); free(topB); free(botR); free(botG); free(botB);
+    return out ?: CGImageRetain(src);
 }
 #ifndef MB_CUSTOM_AX_EXTRAS
 // On macOS 26 (Tahoe), WindowServer reports Control Center as the owner of third-party status windows.
@@ -329,7 +579,11 @@ static id MBMain(id (^work)(void)) {
 }
 static NSString *MBPNG(NSImage *image) {
     if (!image) return @"";
-    NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:image.TIFFRepresentation];
+    NSBitmapImageRep *rep = nil;
+    for (NSImageRep *r in image.representations) {
+        if ([r isKindOfClass:NSBitmapImageRep.class]) { rep = (NSBitmapImageRep *)r; break; }
+    }
+    if (!rep) rep = [NSBitmapImageRep imageRepWithData:image.TIFFRepresentation];
     NSData *data = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     return data ? [@"data:image/png;base64," stringByAppendingString:[data base64EncodedStringWithOptions:0]] : @"";
 }
@@ -366,23 +620,34 @@ static NSDictionary *MBMove(NSDictionary *payload);
 static NSString *MBVerifyMove(NSArray *items, NSDictionary *payload, BOOL append, NSDictionary *strings);
 static CGRect MBWindowFrame(CGWindowID wid, pid_t owner);
 static BOOL MBWaitForFrameChange(CGWindowID wid, CGRect initial);
-static NSImage *MBControlImage(void) {
-    static NSImage *image;
+static NSImage *MBControlImage(BOOL expanded) {
+    static NSImage *collapsedImg, *expandedImg;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        image=[NSImage imageWithSize:NSMakeSize(20,18) flipped:NO drawingHandler:^BOOL(NSRect rect){
-            [NSColor.blackColor setFill];[NSColor.blackColor setStroke];
-            NSBezierPath *path=[NSBezierPath bezierPath];
-            path.lineWidth=1;path.lineJoinStyle=NSLineJoinStyleRound;
-            [path moveToPoint:NSMakePoint(2.5,9)];[path lineToPoint:NSMakePoint(9.5,3)];
-            [path lineToPoint:NSMakePoint(9.5,6)];[path lineToPoint:NSMakePoint(17.5,6)];
-            [path lineToPoint:NSMakePoint(17.5,12)];[path lineToPoint:NSMakePoint(9.5,12)];
-            [path lineToPoint:NSMakePoint(9.5,15)];[path closePath];[path fill];[path stroke];
-            return YES;
-        }];
-        image.template=YES;
+        NSImage *(^makeChevron)(BOOL right) = ^NSImage *(BOOL right) {
+            NSImage *sym = [NSImage imageWithSystemSymbolName:right ? @"chevron.right" : @"chevron.left" accessibilityDescription:nil];
+            if (sym) {
+                NSImageSymbolConfiguration *cfg = [NSImageSymbolConfiguration configurationWithPointSize:12.5 weight:NSFontWeightSemibold];
+                NSImage *configured = [sym imageWithSymbolConfiguration:cfg] ?: sym;
+                configured.template = YES;
+                return configured;
+            }
+            NSImage *fallback = [NSImage imageWithSize:NSMakeSize(14, 16) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+                [NSColor.blackColor setStroke];
+                NSBezierPath *path = [NSBezierPath bezierPath];
+                path.lineWidth = 1.75; path.lineCapStyle = NSLineCapStyleRound; path.lineJoinStyle = NSLineJoinStyleRound;
+                if (right) { [path moveToPoint:NSMakePoint(4.5, 3.5)]; [path lineToPoint:NSMakePoint(9.5, 8)]; [path lineToPoint:NSMakePoint(4.5, 12.5)]; }
+                else { [path moveToPoint:NSMakePoint(9.5, 3.5)]; [path lineToPoint:NSMakePoint(4.5, 8)]; [path lineToPoint:NSMakePoint(9.5, 12.5)]; }
+                [path stroke];
+                return YES;
+            }];
+            fallback.template = YES;
+            return fallback;
+        };
+        collapsedImg = makeChevron(NO);
+        expandedImg = makeChevron(YES);
     });
-    return image;
+    return expanded ? expandedImg : collapsedImg;
 }
 static NSSet *MBVisibleWindowIDs(pid_t pid) {
     NSMutableSet *ids=[NSMutableSet new];
@@ -552,9 +817,14 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     }
     if(self.hovered){[(self.darkTheme?[NSColor colorWithWhite:1 alpha:0.14]:[NSColor colorWithWhite:0 alpha:0.08]) setFill];[[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill];}
     if(self.image && self.imagePosition==NSImageOnly) {
+        NSImage *img=self.image;
+        if(img.isTemplate) {
+            NSColor *tint=self.darkTheme?[NSColor colorWithWhite:1 alpha:0.9]:[NSColor colorWithWhite:0.08 alpha:0.88];
+            img=[img imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithHierarchicalColor:tint]] ?: img;
+        }
         // A capture already has the status item's point size. NSButton's image cell shrinks it.
-        NSSize size=self.image.size;
-        [self.image drawInRect:NSMakeRect((self.bounds.size.width-size.width)/2,(self.bounds.size.height-size.height)/2,size.width,size.height) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+        NSSize size=img.size;
+        [img drawInRect:NSMakeRect((self.bounds.size.width-size.width)/2,(self.bounds.size.height-size.height)/2,size.width,size.height) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
     } else [super drawRect:dirty];
 }
 @end
@@ -598,6 +868,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 @property NSSearchField *search;
 @property NSMutableDictionary<NSArray *,NSImage *> *images;
 @property NSMutableDictionary<NSArray *,NSString *> *imageURLs;
+@property BOOL fallbackDark;
 @property BOOL moving;
 @property BOOL activating;
 @property NSDictionary *temporaryItem;
@@ -723,6 +994,8 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     }
     NSMutableSet<NSString *> *allowedBundles=[NSMutableSet new];
     if(ownBundle.length)[allowedBundles addObject:ownBundle];
+    [allowedBundles addObject:@"com.apple.campo"];
+    [allowedBundles addObject:@"com.apple.Spotlight"];
     for(NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications){
         NSString *bundle=app.bundleIdentifier;
         if(bundle.length && ![concealedBundles containsObject:bundle])[allowedBundles addObject:bundle];
@@ -779,8 +1052,10 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     return width*2;
 }
 - (void)updateLengths {
+    BOOL open=self.expanded || self.panel.presented;
     if(MBUsesMenuBarAgent()){
-        self.control.button.image=MBControlImage();
+        self.control.button.image=MBControlImage(open);
+        self.control.button.accessibilityIdentifier=@"RockshinOps.MenuBar.Toggle";
         self.control.button.accessibilityLabel=MBText(self.strings,@"展开或收起隐藏图标");
         self.control.button.toolTip=MBText(self.strings,@"展开或收起隐藏图标");
         [self syncAssessmentAssertion];
@@ -789,7 +1064,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     CGFloat hidden=self.expanded?20:[self hiddenLength],always=self.showingAll?20:[self hiddenLength];
     if(self.divider.length!=hidden)self.divider.length=hidden;
     if(self.always.length!=always)self.always.length=always;
-    self.control.button.image=MBControlImage();
+    self.control.button.image=MBControlImage(open);
     self.control.button.accessibilityLabel=MBText(self.strings,@"展开或收起隐藏图标");
     self.control.button.toolTip=MBText(self.strings,@"展开或收起隐藏图标");
     NSString *style=self.settings[@"divider"];
@@ -842,6 +1117,12 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     self.expanded=YES; [self updateLengths];
     if ([self.settings[@"hideAppMenus"] boolValue]) [self setMenusHidden:YES];
     [self armRehide];
+    if (MBUsesMenuBarAgent()) {
+        __weak MBManager *weak=self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.45*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            if(weak.control && weak.expanded)[weak captureImages:YES];
+        });
+    }
 }
 - (void)clicked:(id)sender {
     if (sender && NSApp.currentEvent.type==NSEventTypeRightMouseUp) { [self contextMenu]; return; }
@@ -1027,8 +1308,10 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 - (NSArray *)items { return MBUsesMenuBarAgent() ? [self agentItems] : [self itemsFromWindows:[self statusWindows]]; }
 - (void)ensureFallbackIconForEntry:(NSDictionary *)entry app:(NSRunningApplication *)app {
     NSArray *identity=@[entry[@"id"],entry[@"pid"]];
-    if([self.imageURLs[identity] length])return;
-    NSImage *icon=MBFallbackIconForEntry(app,[entry[@"sysID"] integerValue],entry[@"name"]);
+    BOOL dark=[self panelIsDark];
+    BOOL liveCaptured=[self.liveCapturedKeys containsObject:entry[@"itemKey"]];
+    if([self.imageURLs[identity] length] && (liveCaptured || self.fallbackDark==dark))return;
+    NSImage *icon=MBFallbackIconForEntry(app,[entry[@"sysID"] integerValue],entry[@"name"],dark);
     if(!icon)return;
     NSString *url=MBPNG(icon);
     if(!url.length)return;
@@ -1037,10 +1320,14 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 }
 - (NSArray *)agentItems {
     if(!AXIsProcessTrusted()){self.itemListUnavailable=NO;return @[];}
-    NSArray<NSDictionary *> *slots=MBScanAgentSlots();
-    if(!slots){self.itemListUnavailable=YES;return @[];}
+    NSArray<NSDictionary *> *rawSlots=MBScanAgentSlots();
+    if(!rawSlots){self.itemListUnavailable=YES;return @[];}
+    NSArray<NSDictionary *> *slots=MBFilterAndTagAgentSlots(rawSlots);
     self.itemListUnavailable=NO;
     NSString *ownBundle=NSBundle.mainBundle.bundleIdentifier ?: @"";
+    NSString *toggleLabel=MBText(self.strings,@"展开或收起隐藏图标");
+    NSWindow *controlWin=self.control.button.window;
+    CGFloat controlX=controlWin ? controlWin.frame.origin.x : -10000.0;
     NSRunningApplication *ccApp=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.controlcenter"].firstObject;
     NSString *controlCenterOwner=ccApp.localizedName ?: @"Control Center";
     NSMutableDictionary<NSString *,NSRunningApplication *> *runningByBundle=[NSMutableDictionary new];
@@ -1056,6 +1343,11 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         NSString *ident=slot[@"identifier"] ?: @"";
         NSString *desc=slot[@"desc"] ?: @"";
         NSString *title=slot[@"title"] ?: @"";
+        BOOL isOwn=ownBundle.length && [bundle isEqualToString:ownBundle];
+        BOOL isOwnToggle=isOwn && ([ident isEqualToString:@"RockshinOps.MenuBar.Toggle"]
+            || (toggleLabel.length && ([desc containsString:toggleLabel] || [title containsString:toggleLabel]))
+            || (controlWin && fabs([slot[@"x"] doubleValue]-controlX)<=2.0));
+        if(isOwnToggle)continue;
         NSInteger sysID=MBSystemItemID(bundle,ident);
         NSString *groupKey=sysID>=0 ? [NSString stringWithFormat:@"sys:%ld",(long)sysID]
             : (bundle.length ? [@"app:" stringByAppendingString:bundle] : [NSString stringWithFormat:@"pid:%d",pid]);
@@ -1065,14 +1357,11 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
             : ((ident.length && ![ident hasPrefix:@"Item-"]) ? [NSString stringWithFormat:@"%@::%@",groupKey,ident]
                 : [NSString stringWithFormat:@"%@::%lu",groupKey,(unsigned long)idx]);
         [seenKeys addObject:itemKey];
-        BOOL isOwn=ownBundle.length && [bundle isEqualToString:ownBundle];
         BOOL isAppleHost=[bundle isEqualToString:@"com.apple.MenuBarAgent"] || [bundle isEqualToString:@"com.apple.controlcenter"]
             || [bundle isEqualToString:@"com.apple.systemuiserver"] || [bundle isEqualToString:@"com.apple.campo"];
         BOOL movable=!isOwn && sysID!=2 && sysID!=8 && !(isAppleHost && sysID<0);
         NSString *name=@"";
-        if(isOwn && ([ident isEqualToString:@"RockshinOps.MenuBar.Toggle"] || [desc containsString:MBText(self.strings,@"展开或收起隐藏图标")]))
-            name=MBText(self.strings,@"展开或收起隐藏图标");
-        else if(sysID==8) name=controlCenterOwner;
+        if(sysID==8) name=controlCenterOwner;
         else if(desc.length && ![desc hasPrefix:@"Item-"]) name=desc;
         else if(title.length && ![title hasPrefix:@"Item-"]) name=title;
         else if(sysID>=0) name=MBSystemItemDefaultName(sysID);
@@ -1093,6 +1382,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         entry[@"height"]=slot[@"height"] ?: @24;
         entry[@"movable"]=@(movable);
         entry[@"live"]=@YES;
+        entry[@"overflowed"]=@([slot[@"overflowed"] boolValue]);
         if(slot[@"element"])entry[@"element"]=slot[@"element"];
         else [entry removeObjectForKey:@"element"];
         self.agentCache[itemKey]=entry;
@@ -1178,6 +1468,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
             @"x":entry[@"x"],@"width":entry[@"width"],@"movable":MBJSONBool(movable)
         }];
     }
+    self.fallbackDark=[self panelIsDark];
     return items;
 }
 - (NSArray *)itemsFromWindows:(NSArray *)windows {
@@ -1294,7 +1585,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         NSNumber *wid=item[@"id"], *pid=item[@"pid"];
         for(NSDictionary *entry in self.agentCache.allValues){
             if(![entry[@"id"] isEqual:wid] || ![entry[@"pid"] isEqual:pid])continue;
-            if(![entry[@"live"] boolValue])break;
+            if(![entry[@"live"] boolValue] || [entry[@"overflowed"] boolValue])break;
             CGFloat w=[entry[@"width"] doubleValue], h=[entry[@"height"] doubleValue], y=[entry[@"y"] doubleValue];
             if(w<=0 || h<=0 || y>100)break;
             if(missingOnly && [self.liveCapturedKeys containsObject:entry[@"itemKey"]])break;
@@ -1326,8 +1617,17 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
             CFRelease(ids);
             NSImage *result=nil;
             if(img){
-                if(CGImageGetWidth(img)>0 && CGImageGetHeight(img)>0)
-                    result=[[NSImage alloc] initWithCGImage:img size:NSMakeSize(rect.size.width,rect.size.height)];
+                if(CGImageGetWidth(img)>0 && CGImageGetHeight(img)>0){
+                    CGImageRef cleaned=MBStripMenuBarBackground(img);
+                    CGImageRef useImg=cleaned ?: img;
+                    NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithCGImage:useImg];
+                    if(rep){
+                        rep.size=NSMakeSize(rect.size.width,rect.size.height);
+                        result=[[NSImage alloc] initWithSize:NSMakeSize(rect.size.width,rect.size.height)];
+                        [result addRepresentation:rep];
+                    }
+                    if(cleaned)CGImageRelease(cleaned);
+                }
                 CGImageRelease(img);
             }
             NSString *url=MBPNG(result);
@@ -1415,7 +1715,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     [self captureItems:items missingOnly:NO];
 }
 - (BOOL)panelIsDark {
-    NSAppearance *effective=self.control.button.effectiveAppearance ?: NSApp.effectiveAppearance;
+    NSAppearance *effective=([self.control.button respondsToSelector:@selector(effectiveAppearance)] ? self.control.button.effectiveAppearance : nil) ?: NSApp.effectiveAppearance;
     return [[effective bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
 }
 - (void)updateHoveredButton:(MBItemButton *)button {
@@ -1455,7 +1755,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         self.panel.backgroundColor=NSColor.clearColor;self.panel.opaque=NO;self.panel.hasShadow=YES;
         self.panel.hidesOnDeactivate=NO;
         __weak MBManager *weakPanel=self;
-        self.panel.onDismiss=^{ [weakPanel syncLocalMotionMonitor]; };
+        self.panel.onDismiss=^{ [weakPanel syncLocalMotionMonitor]; weakPanel.control.button.image=MBControlImage(weakPanel.expanded); };
     }
     if(!reuse && !self.panelNotice){
         NSArray *items=[self items];
@@ -1468,6 +1768,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     if(reuse){[self updateHoveredButton:nil];[self positionPanel:self.panel.frame.size];if(search)[self selectPanelRow:0];}
     else [self renderPanel];
     [self.panel present];
+    self.control.button.image=MBControlImage(YES);
     [self syncLocalMotionMonitor];
     if(search) [self.panel makeFirstResponder:self.search];
     [self armRehide];
@@ -1939,7 +2240,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     [self reconcilePanel:items];
     for(NSDictionary *item in items)if(![item[@"image"] length] || (MBUsesMenuBarAgent() && CGPreflightScreenCaptureAccess())){[self captureItems:items missingOnly:YES];break;}
     NSString *errorText=self.itemListUnavailable?MBText(self.strings,@"无法读取系统菜单栏图标列表，请稍后刷新。"):(self.lastError.length ? self.lastError : (self.assertionError ?: @""));
-    return @{@"capturing":MBJSONBool(self.capturing),@"supported":@YES,@"accessibility":MBJSONBool(AXIsProcessTrusted()),@"screenRecording":MBJSONBool(CGPreflightScreenCaptureAccess()),@"expanded":MBJSONBool(self.expanded),@"panelVisible":MBJSONBool(self.panel.presented),@"iceRunning":MBJSONBool(MBIceRunning()),@"items":items,@"error":errorText};
+    return @{@"capturing":MBJSONBool(self.capturing),@"supported":@YES,@"accessibility":MBJSONBool(AXIsProcessTrusted()),@"screenRecording":MBJSONBool(CGPreflightScreenCaptureAccess()),@"expanded":MBJSONBool(self.expanded),@"panelVisible":MBJSONBool(self.panel.presented),@"iceRunning":MBJSONBool(MBIceRunning()),@"barDark":MBJSONBool([self panelIsDark]),@"items":items,@"error":errorText};
 }
 @end
 
@@ -2109,6 +2410,9 @@ static NSDictionary *MBMove27(NSDictionary *payload) {
         [manager saveAgentLayout];
         manager.lastError=@"";
         [manager syncAssessmentAssertion];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.45*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            if(manager.control)[manager captureImages:YES];
+        });
         return [manager state];
     });
 }

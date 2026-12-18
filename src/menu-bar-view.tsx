@@ -271,6 +271,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
       const rect = source.getBoundingClientRect();
       p.ghost = source.cloneNode(true) as HTMLElement;
       p.ghost.className = "menu-item menu-drag-preview";
+      p.ghost.dataset.barTheme = state.barDark ? "dark" : "light";
       p.ghost.removeAttribute("data-menu-id");
       p.ghost.removeAttribute("title");
       p.ghost.setAttribute("aria-hidden", "true");
@@ -364,7 +365,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
         {itemGroups.filter(({ id }) => id !== "alwaysHidden" || settings?.alwaysHidden).map(({ id, title, items }) => {
           const fixedStart = trailingFixedIndex(items);
           return <section className="menu-section" key={id} aria-labelledby={`section-${id}`}><div className="menu-section-heading"><h2 id={`section-${id}`}>{t(title)}<span>{items.length}</span></h2>{selected && selected.movable && <ActionButton blocked={blocked} className="secondary-button" disabled={!editable || selected.section === id} onClick={() => move(selected, id)}>{t("移到此分区")}</ActionButton>}</div>
-            <div className="menu-strip" data-section={id}>
+            <div className="menu-strip" data-section={id} data-bar-theme={state?.barDark ? "dark" : "light"}>
               {items.length ? items.map((item, index) => {
                 const label = item.owner === item.name ? item.name : `${item.owner} · ${item.name}`;
                 return <Fragment key={item.id}>{fixedStart > 0 && index === fixedStart && <span className="menu-fixed-divider" aria-hidden="true" />}<button type="button" data-menu-id={item.id} data-section={id} data-movable={editable && item.movable || undefined} data-fixed={!item.movable || undefined} className={`menu-item${!item.movable ? " fixed" : ""}${selected?.id === item.id ? " selected" : ""}${drag?.id === item.id ? " dragging" : ""}${moving === item.id ? " moving" : ""}`} aria-pressed={selected?.id === item.id} aria-label={item.name} title={item.movable ? label : `${label} · ${t("系统固定位置")}`} onKeyDown={e => { delete e.currentTarget.dataset.pointerSelected; }} onBlur={e => { delete e.currentTarget.dataset.pointerSelected; }} onPointerDown={e => { if (e.button === 0) { e.currentTarget.dataset.pointerSelected = "true"; e.currentTarget.focus({ preventScroll: true }); setSelected(selected?.id === item.id ? null : item); startPointer(e, item); } }} onClick={e => { if (e.detail === 0) setSelected(selected?.id === item.id ? null : item); }}>{!state?.screenRecording && !item.image ? <span>{item.name}</span> : <MenuBarIcon image={item.image} name={item.name} />}</button></Fragment>;

@@ -633,6 +633,7 @@ export interface State {
   expanded: boolean;
   panelVisible: boolean;
   iceRunning: boolean;
+  barDark: boolean;
   items: Item[];
   error: string;
 }

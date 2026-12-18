@@ -104,6 +104,7 @@ static MockWorkspace27 *sharedMockWorkspace;
 @property SEL action;
 @property NSFocusRingType focusRingType;
 @property NSImage *image;
+@property NSString *accessibilityIdentifier;
 @property NSString *accessibilityLabel;
 @property NSString *toolTip;
 @property(readonly) id cell;
@@ -214,13 +215,17 @@ int main(void) {
             @{@"pid": @302, @"bundle": @"com.apphousekitchen.aldente-pro", @"owner": @"AlDente", @"identifier": @"", @"title": @"AlDente", @"desc": @"", @"x": @940, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
             // ZeroTier-like non-AX app with empty title/desc/identifier
             @{@"pid": @303, @"bundle": @"com.zerotier.ZeroTier-One", @"owner": @"ZeroTier", @"identifier": @"", @"title": @"", @"desc": @"", @"x": @980, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
-            // RockshinOps own toggle arrow
+            // macOS 27 built-in overflow chevron « (must be filtered out, and overlapping items marked overflowed)
+            @{@"pid": @200, @"bundle": @"com.apple.MenuBarAgent", @"owner": @"Control Center", @"identifier": @"menu-bar-overflow-indicator", @"title": @"«", @"desc": @"Show Hidden Menu Bar Items", @"x": @905, @"y": @0, @"width": @22, @"height": @24, @"element": fakeElement},
+            // RockshinOps own toggle arrow (must be excluded) & metric item (must stay fixed)
             @{@"pid": @100, @"bundle": @"dev.rockshinops.desktop", @"owner": @"RockshinOps", @"identifier": @"RockshinOps.MenuBar.Toggle", @"title": @"", @"desc": @"", @"x": @1020, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
-            // Controllable Apple system items
+            @{@"pid": @100, @"bundle": @"dev.rockshinops.desktop", @"owner": @"RockshinOps", @"identifier": @"rockshinops.storage", @"title": @"113.8 GB", @"desc": @"113.8 GB", @"x": @1050, @"y": @0, @"width": @72, @"height": @24, @"element": fakeElement},
+            // Controllable Apple system items (including camelCase screenMirroring)
             @{@"pid": @200, @"bundle": @"com.apple.MenuBarAgent", @"owner": @"Control Center", @"identifier": @"com.apple.menuextra.battery", @"title": @"", @"desc": @"Battery", @"x": @1100, @"y": @0, @"width": @30, @"height": @24, @"element": fakeElement},
             @{@"pid": @200, @"bundle": @"com.apple.MenuBarAgent", @"owner": @"Control Center", @"identifier": @"com.apple.menuextra.wifi", @"title": @"", @"desc": @"Wi-Fi", @"x": @1140, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
+            @{@"pid": @200, @"bundle": @"com.apple.MenuBarAgent", @"owner": @"Control Center", @"identifier": @"com.apple.menuextra.screenMirroring", @"title": @"", @"desc": @"Screen Mirroring", @"x": @1170, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
             // Non-controllable Apple system items (fixed)
-            @{@"pid": @200, @"bundle": @"com.apple.MenuBarAgent", @"owner": @"Control Center", @"identifier": @"com.apple.menuextra.controlcenter", @"title": @"", @"desc": @"Control Center", @"x": @1200, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
+            @{@"pid": @200, @"bundle": @"com.apple.MenuBarAgent", @"owner": @"Control Center", @"identifier": @"primaryBentoBox", @"title": @"", @"desc": @"Control Center", @"x": @1200, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
             @{@"pid": @200, @"bundle": @"com.apple.MenuBarAgent", @"owner": @"Control Center", @"identifier": @"com.apple.menuextra.clock", @"title": @"", @"desc": @"Clock", @"x": @1260, @"y": @0, @"width": @70, @"height": @24, @"element": fakeElement},
             @{@"pid": @200, @"bundle": @"com.apple.MenuBarAgent", @"owner": @"Control Center", @"identifier": @"com.apple.Siri", @"title": @"", @"desc": @"Siri", @"x": @1340, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
         ];
@@ -242,24 +247,34 @@ int main(void) {
 
         NSDictionary *st = [manager state];
         NSArray *items = st[@"items"];
-        if (items.count != 9) { fprintf(stderr, "expected 9 items, got %lu\n", (unsigned long)items.count); return 4; }
+        if (items.count != 10) { fprintf(stderr, "expected 10 items, got %lu\n", (unsigned long)items.count); return 4; }
         NSDictionary *wechat = findItem(items, @"WeChat");
         NSDictionary *aldente = findItem(items, @"AlDente");
         NSDictionary *zerotier = findItem(items, @"ZeroTier");
         NSDictionary *battery = findItem(items, @"Battery");
         NSDictionary *wifi = findItem(items, @"Wi-Fi");
+        NSDictionary *mirroring = findItem(items, @"Screen Mirroring");
         NSDictionary *clock = findItem(items, @"Clock");
         NSDictionary *cc = findItem(items, @"Control Center");
         NSDictionary *siri = findItem(items, @"Siri");
-        NSDictionary *toggle = findItem(items, @"展开或收起隐藏图标");
-        if (!wechat || !aldente || !zerotier || !battery || !wifi || !clock || !cc || !siri || !toggle) {
+        NSDictionary *storage = findItem(items, @"113.8 GB");
+        if (!wechat || !aldente || !zerotier || !battery || !wifi || !mirroring || !clock || !cc || !siri || !storage) {
             fprintf(stderr, "missing expected items in state\n"); return 5;
         }
-        if (![wechat[@"movable"] boolValue] || ![zerotier[@"movable"] boolValue] || ![battery[@"movable"] boolValue] || ![wifi[@"movable"] boolValue]) {
-            fprintf(stderr, "third-party & controllable system items must be movable\n"); return 6;
+        if (findItem(items, @"展开或收起隐藏图标") || findItem(items, @"Show Hidden Menu Bar Items") || findItem(items, @"«")) {
+            fprintf(stderr, "own toggle and overflow chevron must be excluded\n"); return 5;
         }
-        if ([clock[@"movable"] boolValue] || [cc[@"movable"] boolValue] || [siri[@"movable"] boolValue] || [toggle[@"movable"] boolValue]) {
-            fprintf(stderr, "Clock, Control Center, Siri, and own toggle must be fixed\n"); return 7;
+        // WeChat overlapped the overflow chevron at x=905 so it must be flagged overflowed; AlDente at x=940 is clear.
+        NSDictionary *wechatCache = manager.agentCache[@"app:com.tencent.xinWeChat::0"];
+        NSDictionary *aldenteCache = manager.agentCache[@"app:com.apphousekitchen.aldente-pro::0"];
+        if (![wechatCache[@"overflowed"] boolValue] || [aldenteCache[@"overflowed"] boolValue]) {
+            fprintf(stderr, "overflow tagging wrong: wechat=%@ aldente=%@\n", wechatCache[@"overflowed"], aldenteCache[@"overflowed"]); return 5;
+        }
+        if (![wechat[@"movable"] boolValue] || ![zerotier[@"movable"] boolValue] || ![battery[@"movable"] boolValue] || ![wifi[@"movable"] boolValue] || ![mirroring[@"movable"] boolValue]) {
+            fprintf(stderr, "third-party & controllable system items (including screenMirroring) must be movable\n"); return 6;
+        }
+        if ([clock[@"movable"] boolValue] || [cc[@"movable"] boolValue] || [siri[@"movable"] boolValue] || [storage[@"movable"] boolValue]) {
+            fprintf(stderr, "Clock, Control Center, Siri, and own metric must be fixed\n"); return 7;
         }
 
         // 1. Reject moving fixed item (Clock)
@@ -350,6 +365,59 @@ int main(void) {
             fprintf(stderr, "restarted manager must reconstruct concealed items from saved layout\n"); return 23;
         }
         [restarted stop];
+
+        // 11. Verify MBStripMenuBarBackground strips opaque light-grey menu bar backdrop
+        // for both monochrome glyphs and colorful icons with white interiors.
+        {
+            CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+            size_t W = 40, H = 40;
+            // (a) Monochrome dark glyph centered on opaque light grey (225,225,225)
+            uint8_t *monoBuf = calloc(W * H, 4);
+            for (size_t y = 0; y < H; y++) {
+                for (size_t x = 0; x < W; x++) {
+                    uint8_t *p = &monoBuf[(y * W + x) * 4];
+                    BOOL inside = (x >= 14 && x <= 25 && y >= 14 && y <= 25);
+                    p[0] = p[1] = p[2] = inside ? 20 : 225;
+                    p[3] = 255;
+                }
+            }
+            CGContextRef mctx = CGBitmapContextCreate(monoBuf, W, H, 8, W * 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+            CGImageRef mSrc = CGBitmapContextCreateImage(mctx);
+            CGImageRef mOut = MBStripMenuBarBackground(mSrc);
+            uint8_t *mCheck = calloc(W * H, 4);
+            CGContextRef mc2 = CGBitmapContextCreate(mCheck, W, H, 8, W * 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+            CGContextDrawImage(mc2, CGRectMake(0, 0, W, H), mOut);
+            if (mCheck[(0 * W + 0) * 4 + 3] != 0 || mCheck[(20 * W + 20) * 4 + 3] < 200) {
+                fprintf(stderr, "monochrome bg strip failed: cornerA=%u centerA=%u\n", mCheck[3], mCheck[(20 * W + 20) * 4 + 3]); return 24;
+            }
+            CGContextRelease(mc2); free(mCheck); CGImageRelease(mOut); CGImageRelease(mSrc); CGContextRelease(mctx); free(monoBuf);
+
+            // (b) Colorful blue shield rim (0,120,255) with pure white interior (255,255,255) on light grey (225,225,225)
+            uint8_t *colBuf = calloc(W * H, 4);
+            for (size_t y = 0; y < H; y++) {
+                for (size_t x = 0; x < W; x++) {
+                    uint8_t *p = &colBuf[(y * W + x) * 4];
+                    BOOL outer = (x >= 10 && x <= 29 && y >= 10 && y <= 29);
+                    BOOL inner = (x >= 15 && x <= 24 && y >= 15 && y <= 24);
+                    if (inner) { p[0] = 255; p[1] = 255; p[2] = 255; }
+                    else if (outer) { p[0] = 0; p[1] = 120; p[2] = 255; }
+                    else { p[0] = 225; p[1] = 225; p[2] = 225; }
+                    p[3] = 255;
+                }
+            }
+            CGContextRef cctx = CGBitmapContextCreate(colBuf, W, H, 8, W * 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+            CGImageRef cSrc = CGBitmapContextCreateImage(cctx);
+            CGImageRef cOut = MBStripMenuBarBackground(cSrc);
+            uint8_t *cCheck = calloc(W * H, 4);
+            CGContextRef cc2 = CGBitmapContextCreate(cCheck, W, H, 8, W * 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+            CGContextDrawImage(cc2, CGRectMake(0, 0, W, H), cOut);
+            if (cCheck[(0 * W + 0) * 4 + 3] != 0 || cCheck[(12 * W + 20) * 4 + 3] < 200 || cCheck[(20 * W + 20) * 4 + 3] != 255) {
+                fprintf(stderr, "colorful bg strip failed: cornerA=%u rimA=%u innerWhiteA=%u\n",
+                    cCheck[3], cCheck[(12 * W + 20) * 4 + 3], cCheck[(20 * W + 20) * 4 + 3]); return 25;
+            }
+            CGContextRelease(cc2); free(cCheck); CGImageRelease(cOut); CGImageRelease(cSrc); CGContextRelease(cctx); free(colBuf);
+            CGColorSpaceRelease(cs);
+        }
 
         // Clean up test keys from UserDefaults
         [NSUserDefaults.standardUserDefaults removeObjectForKey:@"RockshinOps.MenuBar.Sections27"];

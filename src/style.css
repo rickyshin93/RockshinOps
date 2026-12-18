@@ -1191,6 +1191,14 @@ button.app-row:hover { @apply bg-fill;  }
 .menu-item.moving { z-index: 2; }
 .menu-drag-preview { position: fixed; top: 0; left: 0; z-index: 1000; margin: 0; pointer-events: none; box-shadow: 0 8px 20px rgb(24 33 45 / .24); transition: none; will-change: transform; cursor: grabbing; }
 .menu-strip, .menu-drag-preview { background: #5e6876; }
+.menu-strip[data-bar-theme="light"], .menu-drag-preview[data-bar-theme="light"] { background: linear-gradient(180deg, #eff2f6, #e5e9ef); box-shadow: inset 0 0 0 1px rgb(0 0 0 / .08); }
+.menu-strip[data-bar-theme="light"] .menu-item, .menu-drag-preview[data-bar-theme="light"] { color: #1d232b; }
+.menu-strip[data-bar-theme="light"] .menu-item:hover { background: rgb(0 0 0 / .07); }
+.menu-strip[data-bar-theme="light"] .menu-item.fixed:hover { background: rgb(0 0 0 / .045); }
+.menu-strip[data-bar-theme="light"] .menu-item.selected { background: rgb(0 0 0 / .12); box-shadow: 0 1px 4px rgb(0 0 0 / .08); }
+.menu-strip[data-bar-theme="light"] .menu-item:focus-visible { outline-color: var(--color-accent); }
+.menu-strip[data-bar-theme="light"] .menu-fixed-divider { background: rgb(0 0 0 / .16); }
+.menu-strip[data-bar-theme="light"] .menu-empty { color: #5b6472; }
 .menu-item img { height: 34px; width: auto; max-width: 180px; object-fit: contain; pointer-events: none; user-select: none; -webkit-user-drag: none; }
 .menu-item .menu-icon-placeholder { width: 22px; height: 22px; }
 .menu-item span { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

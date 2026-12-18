@@ -4,7 +4,7 @@ import type { Item } from "../src/mygo";
 
 const item = (id: number, section: string, movable = true): Item => ({ id, pid: 42, section, name: String(id), owner: "test", image: "", x: id * 20, width: 20, movable });
 test("capture events survive stale reads without undoing moves or crossing process identity", () => {
-  const state = { supported: true, accessibility: true, screenRecording: true, capturing: true, expanded: false, panelVisible: false, iceRunning: false, error: "", items: [item(1, "hidden"), item(2, "visible")] };
+  const state = { supported: true, accessibility: true, screenRecording: true, capturing: true, expanded: false, panelVisible: false, iceRunning: false, barDark: false, error: "", items: [item(1, "hidden"), item(2, "visible")] };
   const images = new Map([[1, { id: 1, pid: 42, image: "captured" }]]);
   const updated = mergeMenuBarImages(state, images);
   expect(updated.items[0]!.image).toBe("captured");
@@ -38,7 +38,7 @@ test("a manual drop past the last visible icon keeps its end position", () => {
 
 test("unchanged polling retains the rendered state, while visible changes are detected", async () => {
   const { sameMenuBarState } = await import("../src/menu-bar-layout");
-  const original = { supported: true, accessibility: true, screenRecording: true, capturing: false, expanded: false, panelVisible: false, iceRunning: false, error: "", items: [item(1, "visible"), item(2, "hidden")] };
+  const original = { supported: true, accessibility: true, screenRecording: true, capturing: false, expanded: false, panelVisible: false, iceRunning: false, barDark: false, error: "", items: [item(1, "visible"), item(2, "hidden")] };
   expect(sameMenuBarState(original, structuredClone(original))).toBe(true);
   // Absolute native coordinates can change when the system bar expands; the UI uses order/section.
   expect(sameMenuBarState(original, { ...original, items: original.items.map(i => ({ ...i, x: i.x + 100 })) })).toBe(true);
