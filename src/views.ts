@@ -1,3 +1,4 @@
+import { chargeManagement, type BatteryCareState } from "./battery-care";
 import { appUninstallStatus, installedAppsView } from "./app-uninstall";
 import { portsView } from "./ports-view";
 import { devicesView, type DevicesViewState } from "./devices-view";
@@ -40,7 +41,7 @@ export type Page = (typeof pages)[number]["id"];
 export const metricPages: Page[] = ["overview", "cpu", "memory", "gpu", "disk", "network", "energy", "sensors"];
 const hardwarePages: Page[] = ["cpu", "memory", "gpu", "disk", "network", "energy", "sensors"];
 
-export interface ViewState extends SettingsState, DevicesViewState, ClipboardViewState {
+export interface ViewState extends SettingsState, BatteryCareState, DevicesViewState, ClipboardViewState {
   page: Page;
   tableWindow?: TableWindow;
   info: AppInfo | null;
@@ -336,17 +337,37 @@ function energyView(state: ViewState): string {
   const b = state.snapshot!.battery;
   if (b.error) return empty(t("电池暂不可用"), b.error) + powerView(state);
   const powerNote = isMac(state) ? t("电池功率按电压 × 瞬时电流计算。温度是电池温度，不是 CPU 温度。") : t("Windows 显示系统电池状态；Linux 显示 sysfs 中首个系统电池，并读取驱动提供的功率、健康度与温度。温度是电池温度。");
+  const maximum = isMac(state) && state.care?.maximumCapacity;
+  const hottest = state.snapshot!.sensors?.temperatureSummary?.battery;
+  const temperature = hottest ?? b.temperature;
   const wattsText = b.watts != null ? `${Math.abs(b.watts).toFixed(1)} W` : "—";
   const wattsDir = b.watts ? (b.watts > 0 ? t("（充入）") : t("（输出）")) : "";
-  const batteryHero = `<div class="hw-hero"><div class="detail-value hw-hero-value">${metricValue(b.percent, "%")}${badge(b.charging ? t("正在充电") : b.externalPower ? t("已连接电源") : t("使用电池"))}</div>${hwBreakdown([{ label: b.charging ? t("充满还需") : t("预计剩余"), value: batteryTime(state) }, { label: t("健康度"), value: b.health != null ? percent(b.health) : "—" }, { label: t("循环次数"), value: b.cycles == null ? "—" : String(b.cycles) }])}</div>${hwStackedBar([{ pct: b.percent, tone: "primary" }])}${chart(state, "battery", t("电池电量"))}`;
-  const powerInfoBody = `<div class="hw-stat-pair"><div class="hw-stat-box"><span>${t("电池充放电功率")}</span><strong>${wattsText}${wattsDir ? `<small class="hw-stat-sub">${e(wattsDir)}</small>` : ""}</strong></div><div class="hw-stat-box"><span>${t("系统负载")}</span><strong>${b.systemWatts != null ? `${b.systemWatts.toFixed(1)} W` : "—"}</strong></div></div>${facts([[t("供电状态"), b.externalPower ? t("外部电源") : t("电池")], [t("电池温度"), b.temperature != null ? `${b.temperature.toFixed(1)} °C` : "—"]])}`;
+  const batteryHero = `<div class="hw-hero"><div class="detail-value hw-hero-value">${metricValue(b.percent, "%")}${badge(b.charging ? t("正在充电") : b.externalPower ? t("已连接电源") : t("使用电池"))}</div>${hwBreakdown([{ label: b.charging ? t("充满还需") : t("预计剩余"), value: batteryTime(state) }, { label: maximum ? t("系统最大容量") : isMac(state) && b.health != null ? t("原始容量比") : t("健康度"), value: maximum ? `${maximum}%` : b.health != null ? percent(b.health) : "—" }, { label: t("循环次数"), value: b.cycles == null ? "—" : String(b.cycles) }])}</div>${hwStackedBar([{ pct: b.percent, tone: "primary" }])}${chart(state, "battery", t("电池电量"))}`;
+  const powerInfoBody = isMac(state) ? facts([
+    [t("供电状态"), b.externalPower ? t("外部电源") : t("电池")],
+    [t("适配器额定功率"), b.externalPower && b.adapterWatts != null ? `${b.adapterWatts} W` : "—"],
+    [t("电源输入"), b.externalPower && b.inputWatts != null ? `${b.inputWatts.toFixed(2)} W` : "—"],
+    [t("电池充放电功率"), wattsText + wattsDir],
+    [t("系统负载"), b.systemWatts != null ? `${b.systemWatts.toFixed(2)} W` : "—"],
+    [hottest != null ? t("电池最高温度") : t("电池温度"), temperature != null ? `${temperature.toFixed(1)} °C` : "—"],
+    [t("电池电压"), b.volts != null ? `${b.volts.toFixed(2)} V` : "—"],
+    [t("电池电流"), b.amps != null ? `${b.amps.toFixed(2)} A` : "—"],
+  ]) : `<div class="hw-stat-pair"><div class="hw-stat-box"><span>${t("电池充放电功率")}</span><strong>${wattsText}${wattsDir ? `<small class="hw-stat-sub">${e(wattsDir)}</small>` : ""}</strong></div><div class="hw-stat-box"><span>${t("系统负载")}</span><strong>${b.systemWatts != null ? `${b.systemWatts.toFixed(1)} W` : "—"}</strong></div></div>${facts([[t("供电状态"), b.externalPower ? t("外部电源") : t("电池")], [t("电池温度"), b.temperature != null ? `${b.temperature.toFixed(1)} °C` : "—"]])}`;
   const sysPowerBody = b.systemWatts != null
     ? `<div class="hw-hero"><div class="detail-value hw-hero-value">${metricValue(b.systemWatts, "W", 1)}</div></div>${chart(state, "power", t("系统负载功率"), 0)}`
     : unavailable(t("当前硬件未提供系统功率遥测"));
-  const details = !b.present
-    ? empty(t("未检测到内置电池"), t("当前设备未报告内置电池；进程 CPU 活动仍可查看。"))
-    : `<div class="detail-grid">${hwPanel(t("电池"), "battery", batteryHero, "memory", { extra: "span-two" })}${hwPanel(t("电源信息"), "energy", powerInfoBody, "energy", { info: powerNote })}${hwPanel(t("系统负载功率"), "activity", sysPowerBody, "energy", { extra: "span-two", info: t("来自 AppleSmartBattery 的 PowerTelemetryData.SystemLoad 硬件遥测，非插座测量值。") })}${hwCpuSummary(state, state.snapshot!.topCPU)}</div>`;
-  return details + powerView(state);
+  const care = isMac(state) && b.present ? hwPanel(t("电源管理"), "energy", chargeManagement(state), "energy", {
+    extra: "charge-card",
+    info: t("使用 macOS 系统限充。接电后可临时充满，系统有时也会充满以校准电量。高温提醒只发送通知。"),
+  }) : "";
+  if (!b.present) return empty(t("未检测到内置电池"), t("当前设备未报告内置电池；进程 CPU 活动仍可查看。")) + powerView(state);
+  const hero = hwPanel(t("电池"), "battery", batteryHero, "memory", { extra: "span-two", info: maximum ? t("系统最大容量来自 macOS 系统信息。") : isMac(state) && b.health != null ? t("原始容量比为当前满充容量与设计容量之比。") : undefined });
+  const load = hwPanel(t("系统负载功率"), "activity", sysPowerBody, "energy", { extra: "span-two", info: t("来自 AppleSmartBattery 的 PowerTelemetryData.SystemLoad 硬件遥测，非插座测量值。") });
+  const powerInfo = hwPanel(t("电源信息"), "energy", powerInfoBody, "energy", { extra: "power-info", info: powerNote });
+  const cpu = hwCpuSummary(state, state.snapshot!.topCPU);
+  return care
+    ? `<div class="detail-grid energy-grid">${hero}${care}${load}${powerInfo}${cpu}<div class="sleep-details">${powerView(state)}</div></div>`
+    : `<div class="detail-grid">${hero}${powerInfo}${load}${cpu}</div>${powerView(state)}`;
 }
 
 const assertionLabels: Record<string, string> = {

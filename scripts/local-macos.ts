@@ -55,15 +55,30 @@ function checkBundle(app: string, version: string) {
   }
 }
 
-function verifyLocal(app: string, fingerprint: string) {
-  if (readFileSync(join(app, marker), "utf8").trim() !== fingerprint) throw new Error("Local signing marker does not match the pinned certificate");
-  run("/usr/bin/codesign", ["--verify", "--strict", `-R=${requirement(fingerprint)}`, app]);
+const chargeDaemon = "Contents/Library/LaunchDaemons/dev.rockshinops.desktop.charge.plist";
+
+function chargeHelper(action: "build" | "resign" | "verify", app: string, fingerprint: string) {
+  run("/bin/bash", ["scripts/charge-helper.sh", action, app, fingerprint]);
 }
 
-function signLocal(app: string, version: string, fingerprint: string) {
+function verifyLocal(app: string, fingerprint: string) {
+  if (readFileSync(join(app, marker), "utf8").trim() !== fingerprint) throw new Error("Local signing marker does not match the pinned certificate");
+  run("/usr/bin/codesign", ["--verify", "--strict", "--deep", `-R=${requirement(fingerprint)}`, app]);
+  if (existsSync(join(app, chargeDaemon))) chargeHelper("verify", app, fingerprint);
+}
+
+export function signLocal(app: string, version: string, fingerprint: string, source: "build" | "upgrade") {
   checkBundle(app, version);
+  if (source === "build") {
+    chargeHelper("build", app, fingerprint);
+  } else if (existsSync(join(app, chargeDaemon))) {
+    const release = readFileSync("scripts/macos-release-fingerprint.txt", "utf8").trim();
+    run("/usr/bin/codesign", ["--verify", "--strict", "--deep", `-R=${requirement(release)}`, app]);
+    chargeHelper("verify", app, release);
+    chargeHelper("resign", app, fingerprint);
+  }
   writeFileSync(join(app, marker), `${fingerprint}\n`, { flag: "wx" });
-  run("/usr/bin/codesign", ["--force", "--timestamp=none", "--sign", fingerprint, app]);
+  run("/usr/bin/codesign", ["--force", "--options", "runtime", "--timestamp=none", "--sign", fingerprint, app]);
   verifyLocal(app, fingerprint);
 }
 
@@ -155,7 +170,7 @@ async function upgrade(platform: string, fingerprint: string, tag?: string) {
     writeFileSync(archivePath, archive);
     run("/usr/bin/tar", ["-xzf", archivePath, "-C", stage]);
     const app = join(stage, appName);
-    signLocal(app, version, fingerprint);
+    signLocal(app, version, fingerprint, "upgrade");
     install(app, version, fingerprint);
   } finally {
     rmSync(stage, { recursive: true });
@@ -173,7 +188,7 @@ if (import.meta.main) {
     const [action, tag, extra] = process.argv.slice(2);
     if (action === "build" && tag === undefined) {
       run("/bin/sh", ["scripts/mygo.sh", "build", "-platform", `darwin/${arch}`, "-skip-dmg", "-o", output]);
-      signLocal(app, config.version!, fingerprint);
+      signLocal(app, config.version!, fingerprint, "build");
       console.log(app);
     } else if (action === "install" && tag === undefined) {
       install(app, config.version!, fingerprint);

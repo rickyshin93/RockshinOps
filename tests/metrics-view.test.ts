@@ -56,6 +56,10 @@ test("overview distinguishes missing readings from pending samples and real zero
 test("zero battery power has no direction, and a sub-minute estimate is not pending", () => {
   const html = view("energy", { battery: { present: true, watts: 0, minutes: 0, percent: 0 }, topCPU: [], powerAssertions: { items: [] } });
   expect(html).toContain("0.0 W");
+  expect(html).not.toMatch(/data-charge-input|data-charge=/);
+  expect(html).toContain('class="power-flow"');
+  expect(html).toContain('data-metric="battery"');
+  expect(html).not.toContain(t("（输出）"));
   expect(html).not.toContain(t("（充入）"));
   expect(html).toContain(t("不到 1 分钟"));
 });

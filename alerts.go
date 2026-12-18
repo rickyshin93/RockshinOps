@@ -15,9 +15,11 @@ import (
 )
 
 type AlertPreferences struct {
-	CPU   bool `json:"cpu"`
-	Disk  bool `json:"disk"`
-	Power bool `json:"power"`
+	CPU         bool `json:"cpu"`
+	Disk        bool `json:"disk"`
+	Power       bool `json:"power"`
+	BatteryHeat bool `json:"batteryHeat"`
+	Charged     bool `json:"charged"`
 }
 
 type AlertRules struct {
@@ -27,6 +29,8 @@ type AlertRules struct {
 	DiskSeconds     int    `json:"diskSeconds"`
 	PowerWatts      int    `json:"powerWatts"`
 	PowerSeconds    int    `json:"powerSeconds"`
+	BatteryCelsius  int    `json:"batteryCelsius"`
+	BatterySeconds  int    `json:"batterySeconds"`
 	RecoverySeconds int    `json:"recoverySeconds"`
 }
 
@@ -66,15 +70,19 @@ type alertProcess struct {
 }
 
 type alertMonitor struct {
-	cpu         map[alertProcess]alertWindow
-	disk, power alertWindow
-	pending     map[string]context.CancelFunc
+	cpu                map[alertProcess]alertWindow
+	disk, power        alertWindow
+	heat               alertWindow
+	goal, notifiedGoal int
+	pending            map[string]context.CancelFunc
 }
 
 const (
-	cpuAlert   = "rockshinops-cpu"
-	diskAlert  = "rockshinops-disk"
-	powerAlert = "rockshinops-power"
+	cpuAlert     = "rockshinops-cpu"
+	diskAlert    = "rockshinops-disk"
+	powerAlert   = "rockshinops-power"
+	heatAlert    = "rockshinops-battery-heat"
+	chargedAlert = "rockshinops-charged"
 )
 
 func (a *alertMonitor) cancel(id string) {
@@ -97,6 +105,14 @@ func (a *alertMonitor) begin(parent context.Context, id string) context.Context 
 }
 
 func (a *alertMonitor) resetDisabled(p AlertPreferences) {
+	if !p.BatteryHeat {
+		a.cancel(heatAlert)
+		a.heat = alertWindow{}
+	}
+	if !p.Charged {
+		a.cancel(chargedAlert)
+		a.notifiedGoal = 0
+	}
 	if !p.CPU {
 		a.cancel(cpuAlert)
 		a.cpu = nil
@@ -135,8 +151,8 @@ func (a *alertMonitor) check(p AlertPreferences, c *Config, s metrics.Snapshot, 
 			add(diskAlert, localization.T("磁盘可用空间不足"), fmt.Sprintf(localization.T("当前用户可写空间已持续 %d 秒低于 %d GB，剩余 %s。"), r.DiskSeconds, r.DiskGB, storage.FormatCapacity(v.Available)))
 		}
 	}
+	b := s.Battery
 	if p.Power {
-		b := s.Battery
 		switch {
 		case b.Error != "" || !b.Present:
 			a.power.interrupt()
@@ -146,6 +162,29 @@ func (a *alertMonitor) check(p AlertPreferences, c *Config, s metrics.Snapshot, 
 			a.power.interrupt()
 		case a.power.observe(s.UpdatedAt, -*b.Watts >= float64(r.PowerWatts), c.MetricsIntervalSeconds, r.PowerSeconds, r.RecoverySeconds):
 			add(powerAlert, localization.T("电池耗电过快"), fmt.Sprintf(localization.T("放电功率已持续 %d 秒达到或超过 %d W，当前 %.1f W。"), r.PowerSeconds, r.PowerWatts, -*b.Watts))
+		}
+	}
+	if p.BatteryHeat {
+		temp := s.Sensors.TemperatureSummary.Battery
+		if temp == nil {
+			temp = b.Temperature
+		}
+		if !b.Present || b.Error != "" || temp == nil {
+			a.heat.interrupt()
+		} else if a.heat.observe(s.UpdatedAt, *temp >= float64(r.BatteryCelsius), c.MetricsIntervalSeconds, r.BatterySeconds, r.RecoverySeconds) {
+			add(heatAlert, localization.T("电池温度偏高"), fmt.Sprintf(localization.T("电池温度已持续 %d 秒达到或超过 %d°C，当前 %.1f°C。"), r.BatterySeconds, r.BatteryCelsius, *temp))
+		}
+	}
+	if p.Charged && b.Present && b.Error == "" {
+		goal := a.goal
+		if b.Percent >= 100 {
+			goal = 100
+		}
+		if !b.ExternalPower {
+			a.notifiedGoal = 0
+		} else if goal > 0 && a.notifiedGoal != goal && b.Percent >= float64(goal) && (goal == 100 || !b.Charging) {
+			a.notifiedGoal = goal
+			add(chargedAlert, localization.T("电池已达到目标电量"), fmt.Sprintf(localization.T("当前电量为 %.0f%%，可以拔下电源。"), b.Percent))
 		}
 	}
 	return notices

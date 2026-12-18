@@ -6,7 +6,11 @@
   "defaultMenuBarItems": [
     "disk"
   ],
-  "defaultAlerts": { "cpu": false, "disk": false, "power": false },
+  "defaultBatteryIcon": { "style": "macos", "showPercent": true, "lowPowerColor": true },
+  "batteryHealthIntervalSeconds": 3600,
+  "customChargeMinimum": 20,
+  "chargeHelperIdleSeconds": 15,
+  "defaultAlerts": { "cpu": false, "disk": false, "power": false, "batteryHeat": false, "charged": false },
   "alertRules": {
     "cpuPercent": 90,
     "cpuSeconds": 60,
@@ -14,6 +18,8 @@
     "diskSeconds": 30,
     "powerWatts": 25,
     "powerSeconds": 120,
+    "batteryCelsius": 40,
+    "batterySeconds": 30,
     "recoverySeconds": 60
   },
   "defaultSidebarTools": {

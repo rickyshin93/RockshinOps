@@ -1,0 +1,120 @@
+package main
+
+import (
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestChargeAuthorizationCompiles(t *testing.T) {
+	// Compile the AppleScript without ever executing the authorization command.
+	if out, err := exec.Command("/usr/bin/osacompile", "-o", filepath.Join(t.TempDir(), "charge.scpt"), "-e", chargeAuthorization()).CombinedOutput(); err != nil {
+		t.Fatalf("compile charge request: %v %s", err, out)
+	}
+}
+
+func TestChargeRegistration(t *testing.T) {
+	const prefix = "Battery level limits:\n"
+	const manual = `{ Terminated = 0; chargeSocLimitReason = manualChargeLimit; chargeSocLimitSoc = 75; }`
+	const other = `{ Terminated = 0; chargeSocLimitReason = optimizedBatteryCharging; chargeSocLimitSoc = 80; }`
+	const ended = `{ Terminated = 1; chargeSocLimitReason = manualChargeLimit; chargeSocLimitSoc = 75; }`
+	const stale = `{ Terminated = 0; chargeSocLimitReason = "manualChargeLimit"; chargeSocLimitSoc = 80; }`
+	if !limitRegistered(prefix+"("+other+", "+manual+")", 75) {
+		t.Fatal("missing active manual registration")
+	}
+	for _, output := range []string{"", "No battery level limits set", prefix + "()", prefix + "(" + ended + ")", prefix + "(" + manual + "," + stale + ")", prefix + "(" + other + ")", prefix + "(invalid"} {
+		if limitRegistered(output, 75) {
+			t.Fatalf("unexpected confirmation %s", output)
+		}
+	}
+}
+
+// Execute the embedded JXA in an isolated scope. All Objective-C calls, including
+// preference writes, are in-memory fakes. No administrator privileges are used.
+func TestChargeCustomAuthorizationScript(t *testing.T) {
+	const fixture = `
+function run() {
+    let mode, limit, prefs, written, running, notifyOK, reload, external, enabling
+    const identity = x => x
+    const client = {
+        isMCLSupported: true, getMCLLimitWithError: () => limit,
+        isMCLCurrentlyEnabled: () => String(mode),
+        enableMCL: () => { mode = 1; limit = 80; enabling = true; return true },
+        disableMCL: () => { mode = 0; limit = 100; return true },
+    }
+    const bridge = Object.assign(x => x, {
+        geteuid: () => 0,
+        NSProcessInfo: {processInfo: {operatingSystemVersion: {majorVersion: "27"}}},
+        NSRunningApplication: {runningApplicationsWithBundleIdentifier: () => ({count: String(running)})},
+        NSBundle: {bundleWithPath: () => ({load: true})},
+        NSClassFromString: () => ({alloc: {initWithClientName: () => client}}),
+        NSNumber: {numberWithInt: identity}, NSThread: {sleepForTimeInterval: () => {
+            if (enabling) { prefs.MCLFeatureState = 1; prefs.mclLimitValue = limit = 80; enabling = false }
+            if (external) limit = prefs.mclLimitValue = external
+        }},
+        CFPreferencesCopyMultiple: () => ({...prefs}),
+        CFPreferencesSynchronize: () => true,
+        CFPreferencesSetMultiple: (values, remove) => {
+            written++
+            Object.assign(prefs, values)
+            remove.forEach(key => delete prefs[key])
+        },
+        notify_post: () => {
+            if (!notifyOK) { notifyOK = true; return 1 }
+            if (reload && prefs.MCLFeatureState === 1) limit = prefs.mclLimitValue
+            return 0
+        }
+    })
+    const fake = {import: identity, bindFunction: identity, unwrap: identity, deepUnwrap: identity, castRefToObject: identity}
+    const attempt = (function($, ObjC, Ref) {
+        /*SCRIPT*/
+        return run
+    })(bridge, fake, () => [])
+    function check(ok) { if (!ok) throw Error("unexpected result " + JSON.stringify({mode,limit,prefs,written})) }
+    mode = 0; limit = 100; prefs = {}; written = 0; running = 1; notifyOK = true; reload = true
+    check(attempt(["75","100","0"]) === "conflict" && !written)
+    running = 0
+    check(attempt(["75","95","1"]) === "changed" && !written)
+    check(attempt(["-1","100","0"]) === "unsupported" && !written)
+    notifyOK = false
+    check(attempt(["75","100","0"]) === "failed" && mode === 0 && limit === 100 && !Object.keys(prefs).length)
+    check(attempt(["75","100","0"]) === "ok" && mode === 1 && limit === 75)
+    reload = false
+    check(attempt(["71","75","1"]) === "failed" && prefs.mclLimitValue === 75)
+    reload = true
+    check(attempt(["73","75","1"]) === "ok" && prefs.mclLimitValue === 73 && limit === 73)
+    mode = 3; limit = 100; prefs.MCLFeatureState = 2
+    check(attempt(["73","100","3"]) === "ok" && mode === 1 && limit === 73)
+    external = 85
+    check(attempt(["71","73","1"]) === "changed" && limit === 85 && prefs.mclLimitValue === 85)
+    return "ok"
+}`
+	script := strings.Replace(fixture, "/*SCRIPT*/", chargeScript, 1)
+	if out, err := exec.Command("/usr/bin/osascript", "-l", "JavaScript", "-e", script).CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "ok" {
+		t.Fatalf("custom limit script: %v %s", err, out)
+	}
+}
+
+func TestChargeHelperFailsClosed(t *testing.T) {
+	for _, state := range []string{"off", "approval", "missing", ""} {
+		if err := writeCustomCharge(BatteryCare{Limit: 80, Helper: state}, 75); err == nil {
+			t.Fatalf("accepted %q without approval", state)
+		}
+	}
+	if helperWriteError(0) == nil || helperWriteError(-1) == nil {
+		t.Fatal("unrecognized helper response treated as success")
+	}
+}
+
+func TestNativeChargeHelper(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "charge-helper-test")
+	cmd := exec.Command("/usr/bin/xcrun", "clang", "-fobjc-arc", "-DROC_MIN_CHARGE=20",
+		"native/charge-helper/tests.m", "-framework", "Foundation", "-framework", "Security", "-o", bin)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build helper test: %v %s", err, out)
+	}
+	if out, err := exec.Command(bin).CombinedOutput(); err != nil {
+		t.Fatalf("helper test: %v %s", err, out)
+	}
+}

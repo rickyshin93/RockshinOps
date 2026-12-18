@@ -82,6 +82,10 @@ type Battery struct {
 	Cycles        *int     `json:"cycles"`
 	Watts         *float64 `json:"watts"`
 	SystemWatts   *float64 `json:"systemWatts"`
+	Volts         *float64 `json:"volts"`
+	Amps          *float64 `json:"amps"`
+	AdapterWatts  *float64 `json:"adapterWatts"`
+	InputWatts    *float64 `json:"inputWatts"`
 	Temperature   *float64 `json:"temperature"`
 	Error         string   `json:"error"`
 }

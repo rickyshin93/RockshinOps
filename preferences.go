@@ -5,9 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -17,13 +18,24 @@ import (
 	"rockshinops/internal/trayimage"
 )
 
+type BatteryIconPreferences struct {
+	Style         string `json:"style"`
+	ShowPercent   bool   `json:"showPercent"`
+	LowPowerColor bool   `json:"lowPowerColor"`
+}
+
+func (p BatteryIconPreferences) hidden() bool {
+	return p.Style == "none" && !p.ShowPercent
+}
+
 type Preferences struct {
-	Alerts               AlertPreferences `json:"alerts"`
-	DisplayKeys          bool             `json:"displayKeys"`
-	UpdateUseSystemProxy bool             `json:"updateUseSystemProxy"`
-	Language             string           `json:"language"`
-	MenuBarItems         []string         `json:"menuBarItems"`
-	SidebarTools         SidebarTools     `json:"sidebarTools"`
+	BatteryIcon          BatteryIconPreferences `json:"batteryIcon"`
+	Alerts               AlertPreferences       `json:"alerts"`
+	DisplayKeys          bool                   `json:"displayKeys"`
+	UpdateUseSystemProxy bool                   `json:"updateUseSystemProxy"`
+	Language             string                 `json:"language"`
+	MenuBarItems         []string               `json:"menuBarItems"`
+	SidebarTools         SidebarTools           `json:"sidebarTools"`
 }
 
 type SidebarTools struct {
@@ -70,6 +82,11 @@ func validatePreferences(p Preferences) error {
 	case "system", "en", "zh":
 	default:
 		return fmt.Errorf("unknown language: %q", p.Language)
+	}
+	switch p.BatteryIcon.Style {
+	case "none", "rockshin", "status", "macos", "color", "ios":
+	default:
+		return fmt.Errorf("unknown battery icon style: %q", p.BatteryIcon.Style)
 	}
 	if p.MenuBarItems == nil {
 		return fmt.Errorf("menuBarItems must be an array")
@@ -208,13 +225,10 @@ func menuBarReadings(items []string, s metrics.Snapshot) []menuBarReading {
 }
 
 func batterySymbol(b metrics.Battery) string {
-	if b.Charging {
-		return "battery.100.bolt"
+	if b.Present && b.Error == "" && b.Charging {
+		return "battery.100percent.bolt"
 	}
-	if !b.Present || b.Error != "" {
-		return "battery.0"
-	}
-	return fmt.Sprintf("battery.%.0f", math.Min(100, math.Round(b.Percent/25)*25))
+	return "battery.0percent"
 }
 
 func menuBarTitle(p Preferences, s metrics.Snapshot) string {
@@ -225,12 +239,22 @@ func menuBarTitle(p Preferences, s metrics.Snapshot) string {
 	return strings.Join(parts, " · ")
 }
 
-// menuBarImage draws the readings as SF Symbols with values; nil where no image renderer exists.
-func menuBarImage(items []string, s metrics.Snapshot, awake bool) []byte {
+func batteryAppearance(p BatteryIconPreferences, b metrics.Battery) trayimage.Battery {
+	return trayimage.Battery{
+		Style: p.Style, HidePercent: !p.ShowPercent,
+		Plugged:  b.Present && b.Error == "" && b.ExternalPower && !b.Charging,
+		LowPower: p.LowPowerColor && trayimage.LowPowerMode(),
+	}
+}
+
+func menuBarImage(items []string, s metrics.Snapshot, awake bool, appearance trayimage.Battery) []byte {
 	readings := menuBarReadings(items, s)
 	tray := make([]trayimage.Item, len(readings))
 	for i, r := range readings {
 		tray[i] = trayimage.Item{Symbol: r.symbol, Text: r.value}
+		if items[i] == "battery" {
+			tray[i].Battery = appearance
+		}
 	}
 	if awake {
 		tray = append(tray, trayimage.Item{Symbol: "cup.and.saucer.fill"})
@@ -249,10 +273,18 @@ type MenuBarPreview struct {
 }
 
 // MenuBarPreview renders items against the latest snapshot without saving them.
-func (s *System) MenuBarPreview(items []string) MenuBarPreview {
+func (s *System) MenuBarPreview(items []string, battery BatteryIconPreferences) MenuBarPreview {
 	snapshot := s.monitor.Current()
+	var appearance trayimage.Battery
+	if i := slices.Index(items, "battery"); i >= 0 && runtime.GOOS == "darwin" {
+		if battery.hidden() {
+			items = slices.Delete(slices.Clone(items), i, i+1)
+		} else {
+			appearance = batteryAppearance(battery, snapshot.Battery)
+		}
+	}
 	preview := MenuBarPreview{Text: menuBarTitle(Preferences{MenuBarItems: items}, snapshot)}
-	if png := menuBarImage(items, snapshot, false); png != nil {
+	if png := menuBarImage(items, snapshot, false, appearance); png != nil {
 		preview.Image = "data:image/png;base64," + base64.StdEncoding.EncodeToString(png)
 	}
 	return preview

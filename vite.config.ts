@@ -52,7 +52,7 @@ function slimLocalizationPlugin(): Plugin {
 export default defineConfig({
   plugins: [slimLocalizationPlugin(), tailwindcss()],
   // The launcher panel loads its own small page instead of the main app bundle.
-  build: { rollupOptions: { input: { main: "index.html", launcher: "launcher.html" } } },
+  build: { rollupOptions: { input: { main: "index.html", launcher: "launcher.html", battery: "battery.html" } } },
   server: {
     // The app loads this address during `mygo dev` (devUrl in mygo.json).
     port: 5173,

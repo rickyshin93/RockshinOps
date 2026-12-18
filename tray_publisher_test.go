@@ -36,7 +36,7 @@ func TestSavePreferencesReleasesLockBeforeTrayPresentation(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := system.SavePreferences(Preferences{Language: "en", MenuBarItems: []string{"memory"}, UpdateUseSystemProxy: true})
+		_, err := system.SavePreferences(Preferences{BatteryIcon: testBatteryIcon, Language: "en", MenuBarItems: []string{"memory"}, UpdateUseSystemProxy: true})
 		done <- err
 	}()
 	select {

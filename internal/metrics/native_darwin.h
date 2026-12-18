@@ -13,7 +13,7 @@ typedef struct { char id[128]; uint64_t read, write; int up; } lo_io;
 typedef struct { char name[128]; double usage; uint64_t memory; int available; } lo_gpu;
 typedef struct {
     int present, charging, external, minutes, health_valid, cycles_valid, watts_valid, system_watts_valid, temperature_valid, error;
-    double percent, health, watts, system_watts, temperature;
+    double percent, health, watts, system_watts, temperature, adapter_watts, input_watts, volts, amps;
     int cycles;
 } lo_battery;
 typedef struct {

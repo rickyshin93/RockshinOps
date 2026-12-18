@@ -32,6 +32,9 @@ static int mockAXPressFail = 0;
 @interface MockWorkspace27 : NSObject
 @end
 @implementation MockWorkspace27
+- (NSURL *)URLForApplicationWithBundleIdentifier:(NSString *)bundle {
+    return [NSURL fileURLWithPath:@"/Applications/RockshinOps.app"];
+}
 - (NSArray *)runningApplications { return mockApps; }
 - (NSNotificationCenter *)notificationCenter { return [NSNotificationCenter new]; }
 - (void)addObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath options:(NSKeyValueObservingOptions)options context:(void *)context {}
@@ -66,10 +69,12 @@ static MockWorkspace27 *sharedMockWorkspace;
 }
 @end
 
+static NSString *runningBundlePath = @"/Applications/RockshinOps.app";
 @interface MockBundle27 : NSObject
 @end
 @implementation MockBundle27
 - (NSString *)bundleIdentifier { return @"dev.rockshinops.desktop"; }
+- (NSURL *)bundleURL { return [NSURL fileURLWithPath:runningBundlePath]; }
 @end
 @interface NSBundle (MacOS27Fixture)
 + (NSBundle *)fixture27MainBundle;
@@ -365,6 +370,41 @@ int main(void) {
             fprintf(stderr, "restarted manager must reconstruct concealed items from saved layout\n"); return 23;
         }
         [restarted stop];
+
+        // A new build may lose AX permission while the saved sections remain active.
+        mockAXTrusted = NO;
+        MBManager *restricted = [MBManager new];
+        [restricted apply:@{@"settings": settings, @"strings": @{}}];
+        NSDictionary *limitedState = [restricted state];
+        NSArray *limited = limitedState[@"items"];
+        NSDictionary *savedChat = findItem(limited, @"WeChat");
+        if ([limitedState[@"accessibility"] boolValue] || limited.count != 2 ||
+            ![savedChat[@"section"] isEqual:@"hidden"] ||
+            ![findItem(limited, @"Battery")[@"section"] isEqual:@"alwaysHidden"]) {
+            fprintf(stderr, "saved hidden groups disappeared without AX: count=%lu\n", (unsigned long)limited.count); return 30;
+        }
+        int previousPressCount = mockAXPressCount;
+        if ([restricted showItem:savedChat[@"id"] pid:savedChat[@"pid"] click:NO].length ||
+            ![lastAllowedBundles containsObject:@"com.tencent.xinWeChat"] || [lastAllowedSystem containsObject:@0]) {
+            fprintf(stderr, "panel could not temporarily reveal its own hidden group\n"); return 31;
+        }
+        [restricted restoreTemporaryItem];
+        if ([lastAllowedBundles containsObject:@"com.tencent.xinWeChat"] ||
+            ![restricted showItem:savedChat[@"id"] pid:savedChat[@"pid"] click:YES].length ||
+            mockAXPressCount != previousPressCount) {
+            fprintf(stderr, "temporary reveal must re-hide without pressing another app's menu\n"); return 32;
+        }
+        [restricted stop];
+        mockAXTrusted = YES;
+
+        runningBundlePath = @"/build/RockshinOps.app";
+        MBManager *otherCopy = [MBManager new];
+        [otherCopy apply:@{@"settings": settings, @"strings": @{}}];
+        if (!otherCopy.control || otherCopy.assessmentAssertion || ![[otherCopy state][@"error"] length]) {
+            fprintf(stderr, "another copy's filter can hide its own toggle and metrics\n"); return 33;
+        }
+        [otherCopy stop];
+        runningBundlePath = @"/Applications/RockshinOps.app";
 
         // 11. Verify MBStripMenuBarBackground strips opaque light-grey menu bar backdrop
         // for both monochrome glyphs and colorful icons with white interiors.

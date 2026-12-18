@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0
+
+- Add macOS battery menu controls with customizable charge limits, temporary charge to full, power flow and high CPU activity. The Energy page shares the same controls and stays in sync with the menu panel.
+- Add an on-demand charge helper for supported Apple silicon Macs. Custom limits on macOS 27 use private system interfaces and require one-time helper approval. Charging can take time to stop after setting a limit.
+- Add six battery menu bar styles, optional percentage and low power color, plus charge and battery heat alerts.
+- Improve macOS 27 menu bar item recovery and tray visibility.
+
+### 中文
+
+- 新增 macOS 菜单栏电池控制，支持自定义充电上限、临时充满、充放电功率和高 CPU 占用进程。能耗页与弹窗共用控件并同步状态。
+- 支持的 Apple 芯片 Mac 可启用按需运行的限充助手。macOS 27 自定义上限使用系统私有接口，首次使用需批准助手。设置上限后电池停充可能存在延迟。
+- 新增六种菜单栏电池样式、百分比及低电量模式颜色选项，以及充电和电池高温提醒。
+- 改进 macOS 27 菜单栏项目恢复和托盘显示。
+
 ## 0.4.9
 
 - Normalize macOS 27 `MenuBarAgent` menu bar captures and fallback icons to the active menu bar height, clamp capture rectangles to the menu bar bounds, and keep captures on the matching menu bar window.

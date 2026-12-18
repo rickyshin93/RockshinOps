@@ -1,7 +1,7 @@
 import type { LauncherSettings, MenuBarPreview, Preferences, StartupSettings } from "./mygo";
 import type { Language } from "./i18n";
 
-export const alertKinds = ["cpu", "disk", "power"] as const;
+export const alertKinds = ["cpu", "disk", "power", "batteryHeat", "charged"] as const;
 
 export const menuBarChoices = [
   ["disk", "磁盘剩余", "当前用户可写的剩余容量"],
@@ -23,6 +23,7 @@ export interface SettingsState {
   alertDraft: Preferences["alerts"];
   alertError: string;
   menuBarDraft: string[];
+  batteryIconDraft: Preferences["batteryIcon"];
   trayPreview: MenuBarPreview | null;
   languageDraft: Language;
   updateProxyDraft: boolean;
@@ -36,6 +37,9 @@ export function preferencesDirty(state: SettingsState): boolean {
   const saved = state.preferences;
   return !!saved && (
     alertKinds.some(kind => state.alertDraft[kind] !== saved.alerts[kind]) ||
+    state.batteryIconDraft.style !== saved.batteryIcon.style ||
+    state.batteryIconDraft.showPercent !== saved.batteryIcon.showPercent ||
+    state.batteryIconDraft.lowPowerColor !== saved.batteryIcon.lowPowerColor ||
     state.displayKeysDraft !== saved.displayKeys ||
     state.updateProxyDraft !== saved.updateUseSystemProxy ||
     state.languageDraft !== saved.language ||
@@ -55,6 +59,11 @@ export function restoreFailedPreferences(state: SettingsState, saved: Preference
   }
   for (const key of ["calculator", "clipboard"] as const) {
     if (state.sidebarToolsDraft[key] === pending.sidebarTools[key]) state.sidebarToolsDraft[key] = saved.sidebarTools[key];
+  }
+  for (const key of ["style", "showPercent", "lowPowerColor"] as const) {
+    if (state.batteryIconDraft[key] === pending.batteryIcon[key]) {
+      state.batteryIconDraft = { ...state.batteryIconDraft, [key]: saved.batteryIcon[key] };
+    }
   }
   const changed = menuBarChoices.map(([key]) => key).filter(key => state.menuBarDraft.includes(key) !== pending.menuBarItems.includes(key));
   state.menuBarDraft = changed.length ? menuBarChoices.map(([key]) => key).filter(key =>

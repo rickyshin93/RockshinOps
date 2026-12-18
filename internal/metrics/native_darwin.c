@@ -414,20 +414,26 @@ static int read_battery_props(io_service_t service, lo_battery *b) {
     }
     if (read_service_int64(service, CFSTR("CycleCount"), &value)) { b->cycles_valid = 1; b->cycles = value; any = 1; }
     if (read_service_int64(service, CFSTR("Voltage"), &voltage) && read_service_int64(service, CFSTR("InstantAmperage"), &current)) {
-        b->watts_valid = 1; b->watts = (double)voltage * (int32_t)current / 1000000;
+        b->volts = (double)voltage / 1000;
+        b->amps = (double)(int32_t)current / 1000;
+        b->watts_valid = 1; b->watts = b->volts * b->amps;
         any = 1;
     }
     if (read_service_int64(service, CFSTR("Temperature"), &value)) { b->temperature_valid = 1; b->temperature = (double)value / 100; any = 1; }
     CFTypeRef telemetry = IORegistryEntryCreateCFProperty(service, CFSTR("PowerTelemetryData"), kCFAllocatorDefault, 0);
     if (telemetry) {
         if (number(telemetry, CFSTR("SystemLoad"), &value) && value >= 0) { b->system_watts_valid = 1; b->system_watts = (double)value / 1000; any = 1; }
+        if (b->external && number(telemetry, CFSTR("SystemPowerIn"), &value) && value >= 0) {
+            b->input_watts = (double)value / 1000;
+            any = 1;
+        }
         CFRelease(telemetry);
     }
     return any;
 }
 
 lo_battery lo_read_battery(void) {
-    lo_battery b = {.minutes = -1};
+    lo_battery b = {.minutes = -1, .input_watts = -1};
     CFTypeRef sources = IOPSCopyPowerSourcesInfo();
     if (!sources) { b.error = EIO; return b; }
     CFArrayRef list = IOPSCopyPowerSourcesList(sources);
@@ -445,6 +451,14 @@ lo_battery lo_read_battery(void) {
         b.charging = boolean(info, CFSTR(kIOPSIsChargingKey));
         CFTypeRef power = CFDictionaryGetValue(info, CFSTR(kIOPSPowerSourceStateKey));
         b.external = power && CFEqual(power, CFSTR(kIOPSACPowerValue));
+        if (b.external) {
+            CFDictionaryRef adapter = IOPSCopyExternalPowerAdapterDetails();
+            if (adapter) {
+                int64_t watts;
+                if (number(adapter, CFSTR(kIOPSPowerAdapterWattsKey), &watts) && watts > 0) b.adapter_watts = watts;
+                CFRelease(adapter);
+            }
+        }
         number(info, b.charging ? CFSTR(kIOPSTimeToFullChargeKey) : CFSTR(kIOPSTimeToEmptyKey), &minutes);
         b.minutes = minutes;
         break;

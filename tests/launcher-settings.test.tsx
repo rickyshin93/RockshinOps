@@ -1,3 +1,4 @@
+import { defaultBatteryIcon } from "../rockshinops.json";
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LauncherSettingsView } from "../src/launcher-settings-view";
@@ -12,7 +13,7 @@ function render(files: boolean, weChat = false, isMacOS = true, busy = false, ap
   const state: SettingsState = {
     launcher: { enabled: true, files, weChat, shortcut: "Alt+Space", appearance, spotlightConflict: false, indexing: false, fileCount: 2, error: "" },
     launcherBusy: busy, launcherError: "", startup: null, startupBusy: false, startupError: "",
-    preferences: null, menuBarDraft: [], trayPreview: null, languageDraft: "en", updateProxyDraft: false,
+    preferences: null, batteryIconDraft: defaultBatteryIcon, menuBarDraft: [], trayPreview: null, languageDraft: "en", updateProxyDraft: false,
     alertDraft: { cpu: false, disk: false, power: false }, alertError: "", displayKeysDraft: false,
     sidebarToolsDraft: { calculator: true, clipboard: true }, preferencesBusy: false, preferencesError: "",
   };

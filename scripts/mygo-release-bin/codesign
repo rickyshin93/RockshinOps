@@ -4,11 +4,18 @@ set -euo pipefail
 # MyGo 0.10 requests an Apple timestamp for every certificate-backed signing
 # operation. A self-signed release has no timestamp from Apple's service.
 args=()
+previous=
+identity=
 for arg in "$@"; do
+  if [[ "$previous" == --sign ]]; then identity=$arg; fi
+  previous=$arg
   if [[ "$arg" == --timestamp ]]; then
     args+=(--timestamp=none)
   else
     args+=("$arg")
   fi
 done
+if [[ "$previous" == *RockshinOps.app && -n "$identity" && "$identity" != - ]]; then
+  /bin/bash "$(dirname "$0")/../charge-helper.sh" build "$previous" "$identity"
+fi
 exec /usr/bin/codesign "${args[@]}"

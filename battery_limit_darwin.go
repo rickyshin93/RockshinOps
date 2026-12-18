@@ -1,0 +1,118 @@
+package main
+
+/*
+#cgo LDFLAGS: -framework ServiceManagement -framework Security
+#include <stdlib.h>
+#include "native/charge-helper/Result.h"
+const char *roc_charge_helper_status(void);
+char *roc_configure_charge_helper(int enable);
+int roc_send_charge_limit(int target, int expected, int mode);
+*/
+import "C"
+
+import (
+	_ "embed"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strconv"
+	"strings"
+
+	"rockshinops/internal/localization"
+)
+
+//go:embed battery_limit.jxa
+var chargeScript string
+
+func chargeAuthorization() string {
+	return `on run argv
+	set cmd to "/usr/bin/osascript -l JavaScript -e " & quoted form of ` + strconv.Quote(chargeScript) + `
+	repeat with arg in argv
+		set cmd to cmd & " " & quoted form of (arg as text)
+	end repeat
+	try
+		return do shell script cmd with administrator privileges
+	on error reason number code
+		if code is -128 then return "cancel"
+		error reason number code
+	end try
+end run`
+}
+
+func chargeHelperStatus() string {
+	return C.GoString(C.roc_charge_helper_status())
+}
+
+func (s *System) ConfigureChargeHelper(enable bool) error {
+	if err := s.configureChargeHelper(enable); err != nil {
+		return err
+	}
+	notifyChargePolicyChanged()
+	return nil
+}
+
+func (s *System) configureChargeHelper(enable bool) error {
+	s.charge.mu.Lock()
+	defer s.charge.mu.Unlock()
+	if s.charge.closed || chargeHelperStatus() == "manual" {
+		return errors.New(localization.T("此版本未包含限充助手。"))
+	}
+	var flag C.int
+	if enable {
+		flag = 1
+	}
+	return chargeError(C.roc_configure_charge_helper(flag))
+}
+
+func writeCustomCharge(st BatteryCare, limit int) error {
+	mode := 1
+	if st.Temporary {
+		mode = 3
+	} else if st.Limit == 100 {
+		mode = 0
+	}
+	switch st.Helper {
+	case "enabled":
+		return helperWriteError(C.roc_send_charge_limit(C.int(limit), C.int(st.Limit), C.int(mode)))
+	case "manual":
+		// Development builds without a bundled daemon use the explicit one-shot flow.
+	default:
+		return errors.New(localization.T("请先在充电管理中启用限充助手。"))
+	}
+	out, err := exec.Command("/usr/bin/osascript", "-e", chargeAuthorization(),
+		strconv.Itoa(limit), strconv.Itoa(st.Limit), strconv.Itoa(mode)).Output()
+	if err != nil {
+		return fmt.Errorf("%s (%w)", localization.T("系统未确认充电上限，请检查电池设置。"), err)
+	}
+	switch strings.TrimSpace(string(out)) {
+	case "ok":
+		return nil
+	case "cancel":
+		return errors.New(localization.T("已取消授权，充电上限未更改。"))
+	case "conflict":
+		return errors.New(localization.T("请先退出 AlDente，避免同时控制充电。"))
+	case "changed":
+		return errors.New(localization.T("系统充电策略已变化，请核对后重试。"))
+	case "unsupported":
+		return errors.New(localization.T("系统不支持这个充电上限。"))
+	default:
+		return errors.New(localization.T("系统未确认充电上限，请检查电池设置。"))
+	}
+}
+
+func helperWriteError(code C.int) error {
+	switch code {
+	case C.ROCSaved:
+		return nil
+	case C.ROCOffline:
+		return errors.New(localization.T("限充助手不可用，请检查系统授权或重新启用助手。"))
+	case C.ROCConflict:
+		return errors.New(localization.T("请先退出 AlDente，避免同时控制充电。"))
+	case C.ROCChanged:
+		return errors.New(localization.T("系统充电策略已变化，请核对后重试。"))
+	case C.ROCUnsupported:
+		return errors.New(localization.T("系统不支持这个充电上限。"))
+	default:
+		return errors.New(localization.T("系统未确认充电上限，请检查电池设置。"))
+	}
+}

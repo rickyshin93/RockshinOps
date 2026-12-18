@@ -1,14 +1,18 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.4.9
+### Changes in v0.5.0
 
-- Normalize macOS 27 `MenuBarAgent` menu bar captures and fallback icons to the active menu bar height, clamp capture rectangles to the menu bar bounds, and keep captures on the matching menu bar window.
-- Restore the original filled template arrow for the menu bar toggle button and preserve light/dark menu bar appearance for layout strips and fallback icons.
+- Control custom charge limits, temporary charge to full, power flow and high CPU activity from the macOS battery menu or Energy page. Both views stay in sync.
+- Supported Apple silicon Macs can use an on-demand helper for custom limits after system approval. macOS 27 custom limits rely on private system interfaces, and charging may take time to stop.
+- Choose from six battery menu bar styles, show a percentage or Low Power Mode color, and enable optional charge and battery heat notifications.
+- Improve macOS 27 menu bar item recovery and tray visibility.
 
 ### 中文
 
-- 将 macOS 27 `MenuBarAgent` 菜单栏截图与回退图标统一适配到当前菜单栏高度，裁剪矩形限制在菜单栏范围内，并按菜单栏窗口位置匹配截图来源。
-- 恢复菜单栏切换按钮原有的实心模板箭头，布局条与回退图标继续跟随浅色／深色菜单栏外观。
+- 从 macOS 菜单栏电池弹窗或能耗页设置自定义充电上限、临时充满，查看功率和高 CPU 占用进程。两处状态保持同步。
+- 支持的 Apple 芯片 Mac 在系统批准后可使用按需运行的限充助手。macOS 27 自定义上限依赖系统私有接口，设置后停充可能存在延迟。
+- 提供六种电池菜单栏样式、百分比和低电量模式颜色，以及可选的充电和电池高温提醒。
+- 改进 macOS 27 菜单栏项目恢复和托盘显示。
 
 ### Upgrade notice / 升级说明
 
@@ -24,7 +28,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.4.9-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.5.0-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 
@@ -32,7 +36,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 System collectors are implemented for macOS, Windows and Linux. All four native CI runners sample CPU, memory, disk, network, processes and a known TCP socket. Interactive desktop acceptance has been performed on macOS Apple Silicon; interactive Windows/Linux desktop verification remains device-dependent.
 
-This release has not completed interactive Windows/Linux acceptance, multi-display/fullscreen and sleep/wake coverage, or every macOS tray/third-party menu interaction.
+Charging cutoff from below the target, sleep/wake, full or unplug recovery and permission changes require further hardware verification. This release has not completed interactive Windows/Linux acceptance, multi-display/fullscreen and sleep/wake coverage, or every macOS tray/third-party menu interaction.
 
 GPU support: macOS IOKit, Linux AMD sysfs or NVIDIA SMI, Windows NVIDIA SMI. Drivers must expose the relevant counters. Missing GPU, battery or power telemetry is shown as unavailable. Linux displays the first system battery; Windows uses system battery status.
 

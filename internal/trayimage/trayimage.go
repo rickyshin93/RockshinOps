@@ -1,4 +1,4 @@
-// Package trayimage draws menu bar readings as one template image.
+// Package trayimage draws menu bar readings as a status item image.
 package trayimage
 
 import (
@@ -6,15 +6,26 @@ import (
 	"sync"
 )
 
-// Item is one SF Symbol followed by its reading.
+// Battery holds only the appearance inputs that can change without a new reading.
+type Battery struct {
+	Style                                string
+	HidePercent, Plugged, LowPower, Dark bool
+}
+
+func (b Battery) Template() bool {
+	return !b.LowPower && b.Style != "color"
+}
+
+// Item is an SF Symbol and its reading. The battery percentage precedes its symbol.
 type Item struct {
-	Symbol string
-	Text   string
+	Symbol  string
+	Text    string
+	Battery Battery
 }
 
 var rendered imageCache
 
-// Render reuses the last template PNG when its symbols and displayed values
+// Render reuses the last PNG when its symbols and displayed values
 // have not changed. The cache is bounded to one image and shared with previews.
 func Render(items []Item) ([]byte, error) { return rendered.get(items, renderNative) }
 

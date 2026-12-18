@@ -5,16 +5,48 @@ import type { Language } from "./i18n";
 import { Group, Row, Switch } from "./settings-controls";
 import { alertRules as rules } from "../rockshinops.json";
 
+function BatteryIconSettings({ settings }: { settings: SettingsState["batteryIconDraft"] }) {
+  const { t } = useTranslation();
+  const styles = [
+    ["none", t("不要显示")], ["rockshin", t("RockshinOps 图标")], ["status", t("RockshinOps 状态")],
+    ["macos", t("macOS 原生")], ["color", t("macOS 彩色")], ["ios", t("iOS 原生")],
+  ] as const;
+  const glyph = (name: string) => <span className="battery-setting-icon" aria-hidden="true" dangerouslySetInnerHTML={{ __html: icon(name) }} />;
+  return <>
+    <Row id="battery-percent-label" label={t("显示百分比")} lead={glyph("percent")}>
+      <Switch on={settings.showPercent} labelledBy="battery-percent-label" action="toggle-battery-percent" />
+    </Row>
+    <Row id="battery-color-label" label={t("低电量模式颜色")} description={t("开启系统低电量模式时显示黄色。")} lead={glyph("palette")}>
+      <Switch on={settings.lowPowerColor} labelledBy="battery-color-label" action="toggle-low-power-color" />
+    </Row>
+    <Row id="battery-style-label" label={t("图标样式")} lead={glyph("frame")}>
+      <div className="sort-control">
+        <button type="button" id="battery-style-trigger" role="combobox" aria-labelledby="battery-style-label" aria-haspopup="listbox" aria-controls="battery-style-options" aria-expanded="false">
+          {styles.find(([key]) => key === settings.style)?.[1]}<span dangerouslySetInnerHTML={{ __html: icon("down") }} />
+        </button>
+        <div id="battery-style-options" className="sort-menu" role="listbox" aria-labelledby="battery-style-label" hidden>
+          {styles.map(([key, label]) => <button key={key} type="button" role="option" tabIndex={-1} aria-selected={key === settings.style} value={key}>
+            <span dangerouslySetInnerHTML={{ __html: key === settings.style ? icon("check") : "" }} />{label}
+          </button>)}
+        </div>
+      </div>
+    </Row>
+  </>;
+}
+
 export function SettingsView({ state, version, localUpdates, onLanguage, isMacOS, hasClipboardHistory, hasPowerReading }: { state: SettingsState; version: string; localUpdates: boolean; onLanguage: (language: Language) => void; isMacOS: boolean; hasClipboardHistory: boolean; hasPowerReading: boolean }) {
   const { t } = useTranslation();
   if (!state.preferences) return <div className="empty-state"><h2>{t("读取设置")}</h2><p>{state.preferencesError || t("正在读取本机偏好…")}</p>{state.preferencesError && <button className="secondary-button" data-action="load-settings">{t("重试")}</button>}</div>;
+  const batteryEnabled = isMacOS && state.menuBarDraft.includes("battery");
+  const batteryHidden = batteryEnabled && state.batteryIconDraft.style === "none" && !state.batteryIconDraft.showPercent;
   const languages = [["system", t("跟随系统")], ["zh", "中文"], ["en", "English"]] as const;
   return <div className="settings-page">
     {state.preferencesError && <div className="notice error" role="alert">{state.preferencesError}</div>}
     <div className="settings-column">
     <Group id="menu-bar-title" title={t("菜单栏")} note={`${t("关闭窗口后菜单栏仍会持续更新。")}${t("全部关闭时仅保留 RockshinOps 图标。显示项目越多，占用的菜单栏空间越宽。")}`}>
-      <div className="tray-preview" aria-hidden="true">{state.menuBarDraft.length && state.trayPreview?.image ? <img src={state.trayPreview.image} alt="" /> : <><span className="tray-icon" dangerouslySetInnerHTML={{ __html: icon("disk") }} />{state.menuBarDraft.length ? <span className="tray-text">{state.trayPreview?.text}</span> : <span className="tray-empty">{t("只显示图标")}</span>}</>}</div>
-      {menuBarChoices.map(([id, title, description]) => <Row key={id} id={`setting-label-${id}`} label={t(title)} description={t(description)} lead={<span className={`content-icon ${id === "battery" ? "energy" : id}`} dangerouslySetInnerHTML={{ __html: icon(id) }} />}><Switch on={state.menuBarDraft.includes(id)} labelledBy={`setting-label-${id}`} metric={id} /></Row>)}
+      <div className="tray-preview" aria-hidden="true">{state.menuBarDraft.length && state.trayPreview?.image ? <img src={state.trayPreview.image} alt="" /> : <><span className="tray-icon" dangerouslySetInnerHTML={{ __html: icon("disk") }} />{state.menuBarDraft.length && !(batteryHidden && state.menuBarDraft.length === 1) ? <span className="tray-text">{state.trayPreview?.text}</span> : <span className="tray-empty">{t("只显示图标")}</span>}</>}</div>
+      {menuBarChoices.map(([id, title, description]) => <Row key={id} id={`setting-label-${id}`} label={t(title)} description={isMacOS && id === "battery" ? t(batteryHidden ? "电池已隐藏，可从 RockshinOps 菜单打开「充电管理」。" : "点击菜单栏电池图标，调节上限或临时充满。") : t(description)} lead={<span className={`content-icon ${id === "battery" ? "energy" : id}`} dangerouslySetInnerHTML={{ __html: icon(id) }} />}><Switch on={state.menuBarDraft.includes(id)} labelledBy={`setting-label-${id}`} metric={id} /></Row>)}
+      {batteryEnabled && <BatteryIconSettings settings={state.batteryIconDraft} />}
     </Group>
     <Group id="sidebar-tools-title" title={t("在侧栏显示")}>
       <Row id="sidebar-calculator-label" label={t("计算器")} lead={<span className="content-icon calculator" aria-hidden="true" dangerouslySetInnerHTML={{ __html: icon("calculator") }} />}><Switch on={state.sidebarToolsDraft.calculator} labelledBy="sidebar-calculator-label" action="toggle-sidebar-calculator" /></Row>

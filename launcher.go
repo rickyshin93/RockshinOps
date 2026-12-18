@@ -738,7 +738,7 @@ func (s *System) LauncherOpen(id, action string) error {
 		var err error
 		mygo.RunOnMain(func() {
 			s.LauncherHide()
-			s.openCalculator()
+			s.openMainWindow()
 			err = s.sendCalculatorOpened(expression)
 		})
 		return err

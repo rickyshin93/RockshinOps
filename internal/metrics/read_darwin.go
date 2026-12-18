@@ -58,8 +58,8 @@ func internCString(ptr *C.char, maxLen int) string {
 }
 
 type batteryExtras struct {
-	health, watts, systemWatts, temperature float64
-	cycles                                  int
+	health, watts, systemWatts, temperature, adapterWatts, inputWatts, volts, amps float64
+	cycles                                                                         int
 }
 
 func readNative(timeout time.Duration) rawSample {
@@ -136,8 +136,16 @@ func readNative(timeout time.Duration) rawSample {
 	if b.error != 0 {
 		raw.battery.Error = fmt.Sprintf(localization.T("电池采集失败（%d）"), b.error)
 	}
-	if b.health_valid != 0 || b.cycles_valid != 0 || b.watts_valid != 0 || b.system_watts_valid != 0 || b.temperature_valid != 0 {
+	if b.health_valid != 0 || b.cycles_valid != 0 || b.watts_valid != 0 || b.system_watts_valid != 0 || b.temperature_valid != 0 || b.external != 0 {
 		ex := new(batteryExtras)
+		if b.adapter_watts > 0 {
+			ex.adapterWatts = float64(b.adapter_watts)
+			raw.battery.AdapterWatts = &ex.adapterWatts
+		}
+		if b.input_watts >= 0 {
+			ex.inputWatts = float64(b.input_watts)
+			raw.battery.InputWatts = &ex.inputWatts
+		}
 		if b.health_valid != 0 {
 			ex.health = float64(b.health)
 			raw.battery.Health = &ex.health
@@ -147,6 +155,8 @@ func readNative(timeout time.Duration) rawSample {
 			raw.battery.Cycles = &ex.cycles
 		}
 		if b.watts_valid != 0 {
+			ex.volts, ex.amps = float64(b.volts), float64(b.amps)
+			raw.battery.Volts, raw.battery.Amps = &ex.volts, &ex.amps
 			ex.watts = float64(b.watts)
 			raw.battery.Watts = &ex.watts
 		}

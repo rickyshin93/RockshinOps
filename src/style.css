@@ -412,8 +412,8 @@ button.space-row-main:hover { @apply bg-fill; }
 .search-field input:focus { outline: none; box-shadow: none; }
 .search-field svg { @apply w-3.5 h-3.5;  }.search-field input { @apply border-0 bg-transparent text-text w-full min-w-0;  }.search-field input::placeholder { @apply text-muted;  }
 .sort-control { @apply relative shrink-0;  }
-#sort-trigger { @apply flex items-center justify-between gap-4 min-w-33 py-1 px-2.5 rounded-sm bg-surface shadow-thumb font-medium;  }
-#sort-trigger svg { @apply w-3.5 h-3.5 text-muted;  }
+#sort-trigger, #battery-style-trigger { @apply flex items-center justify-between gap-4 min-w-33 py-1 px-2.5 rounded-sm bg-surface shadow-thumb font-medium;  }
+#sort-trigger svg, #battery-style-trigger svg { @apply w-3.5 h-3.5 text-muted;  }
 .sort-menu { @apply absolute right-0 min-w-42 p-[5px] rounded-md bg-surface shadow-pop; top: calc(100% + 4px); z-index: 10; }
 .sort-menu button { @apply flex items-center justify-between w-full py-1 px-2 rounded-sm text-left;  }
 .sort-menu button:hover, .sort-menu button:focus-visible { @apply bg-selected text-action; outline: 0; }
@@ -870,6 +870,14 @@ button.space-row-main:hover { @apply bg-fill; }
 .shortcut-recorder.recording { @apply text-action; border-color: var(--color-accent); background: color-mix(in oklab, var(--color-accent) 8%, var(--color-surface)); }
 .tray-preview { @apply flex items-center justify-end gap-3 h-8 m-2 py-0 px-3 rounded-md bg-bg font-medium whitespace-nowrap overflow-hidden;  }
 .tray-preview img { @apply block h-4.5 max-w-full object-contain object-right;  }
+.battery-setting-icon { @apply flex items-center justify-center size-6 shrink-0 text-muted; }
+.battery-setting-icon svg { @apply size-4; }
+#battery-style-trigger { @apply bg-fill shadow-none; }
+#battery-style-options { top: auto; bottom: calc(100% + 4px); }
+#battery-style-options button { @apply justify-start gap-1.5 whitespace-nowrap font-medium; }
+#battery-style-options button span { @apply w-3.5; }
+#battery-style-options button[aria-selected=true] { @apply text-action; }
+#battery-style-options button:hover, #battery-style-options button:focus { @apply bg-action text-white; outline: 0; }
 .tray-icon { @apply flex;  }
 .tray-text { @apply min-w-0 overflow-hidden text-ellipsis;  }
 .tray-empty { @apply text-muted font-medium;  }
@@ -1395,6 +1403,8 @@ section.sensor-surface { padding: 24px; }
 
 /* Energy: keep sleep requests and the owning processes in one section. */
 .energy-sleep { margin-top: 24px; }
+.sleep-details { min-width: 0; }
+.sleep-details .energy-sleep { margin-top: 0; }
 .energy-sleep > h2 { margin-bottom: 16px; }
 .assertion-section h3 { margin-bottom: 12px; color: var(--color-muted); font-size: var(--text-body); font-weight: 500; }
 .assertion-summary { list-style: none; padding: 0; margin: 0; }
@@ -2105,4 +2115,107 @@ section.sensor-surface { padding: 24px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .hw-stacked-bar span, .hw-core-fill, .hw-info-popover, .chart-scrub-line, .chart-scrub-dot, .chart-tooltip { transition: none; }
+}
+
+.energy-grid > :is(.charge-card, .sleep-details) { grid-column: 1 / -1; }
+@media (min-width: 1171px) {
+  .energy-grid > .power-info { grid-column: 3; grid-row: 1; }
+}
+.charge-card { container-type: inline-size; }
+#charge-management { display: grid; gap: 20px; }
+#charge-management .charge-controls { min-width: 0; gap: 15px; justify-content: flex-start; margin-inline: -6px; padding-inline: 6px; }
+#charge-management .charge-meter { height: 28px; }
+#charge-management .charge-thumb { height: 38px; width: 5px; }
+#charge-management .charge-hint { margin: 0; }
+#charge-management .power-flow, #charge-management .charge-activity { border-radius: 12px; }
+@container (min-width: 650px) {
+  #charge-management { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 26px; }
+  #charge-management .charge-options { padding-left: 25px; border-left: 1px solid var(--color-line); }
+}
+.charge-options { align-content: start; display: grid; gap: 12px; font-size: var(--text-caption); }
+#charge-management:focus { outline: none; }
+.hw-card:has(> #charge-management:focus-visible) h2 { color: var(--color-action); }
+.charge-policy { display: grid; gap: 8px; }
+.charge-levels { display: flex; padding: 3px; background: var(--color-fill-strong); border-radius: 9px; }
+.charge-levels button { flex: 1; font-weight: 500; color: var(--color-muted); min-height: 27px; font-variant-numeric: tabular-nums; border-radius: 6px; }
+.charge-levels button.selected { color: var(--color-text); background: var(--color-surface); box-shadow: var(--shadow-thumb); }
+.charge-levels button:hover:enabled { color: var(--color-action); }
+.charge-levels .selected:disabled { opacity: 1; }
+.charge-hint, .charge-error { font-size: var(--text-caption); line-height: 1.5; color: var(--color-muted); overflow-wrap: anywhere; }
+.charge-error { color: var(--color-error); }
+.charge-actions, .charge-row { display: flex; align-items: center; gap: 8px; }
+.charge-actions { justify-content: space-between; min-height: 30px; }
+.charge-actions button { flex-shrink: 0; color: var(--color-action); min-height: 28px; font-size: inherit; }
+.charge-actions button:hover:enabled { text-decoration: underline; }
+.charge-row { justify-content: space-between; border-top: 1px solid var(--color-line); padding-top: 10px; font-size: var(--text-body); }
+
+.charge-controls {
+  --charge-fill: #ffa40f;
+  display: flex; flex-direction: column; gap: 18px; justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+.charge-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.charge-toolbar > :first-child { margin-right: auto; }
+.charge-toolbar button { display: inline-flex; align-items: center; justify-content: center; gap: 10px; height: 34px; border-radius: 10px; }
+.charge-toolbar svg { width: 20px; height: 20px; }
+.charge-edit, .charge-full, .charge-settings { background: var(--color-fill); color: var(--color-text); font-weight: 600; }
+.charge-full { padding: 0 10px 0 14px; }
+.charge-full[data-writing]:disabled { opacity: 1; }
+.charge-settings { width: 34px; }
+.charge-toolbar :is(.charge-full,.charge-settings):hover:enabled { background: var(--color-fill-strong); }
+.charge-edit { display: flex; align-items: center; height: 34px; gap: 6px; padding: 0 6px 0 12px; border-radius: 10px; cursor: text; }
+.charge-edit span { background: var(--color-surface); padding: 0 6px 0 2px; border-radius: 6px; box-shadow: var(--shadow-thumb); }
+.charge-edit input { text-align: right; width: 3.5ch; line-height: 24px; outline: none; }
+.charge-edit:focus-within, .charge-meter:has(input:focus-visible) { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.charge-edit:has([aria-invalid=true]) { outline-color: var(--color-error); }
+.charge-meter { position: relative; display: flex; align-items: center; border-radius: 18px; background: var(--color-fill-strong); height: 32px; color: #422700; }
+.charge-fill { position: absolute; inset: 0 auto 0 0; width: var(--level); background: var(--charge-fill); border-radius: inherit; }
+.charge-meter strong { position: relative; padding-left: 15px; font-size: 16px; font-weight: 600; }
+.charge-status { position: absolute; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; font-size: var(--text-caption); }
+.charge-status svg { stroke-width: 2.3; }
+.charge-thumb { position: absolute; height: 44px; left: var(--target); transform: translateX(-50%); width: 6px; border-radius: 5px; background: rgb(49 41 30 / .72); }
+.charge-meter input { position: absolute; left: calc(var(--start) - 6px); width: calc(100% - var(--start) + 12px); height: 44px; cursor: ew-resize; appearance: none; opacity: 0; margin: 0; }
+.charge-meter input::-webkit-slider-thumb { appearance: none; width: 12px; height: 44px; }
+.charge-meter input:disabled { cursor: default; }
+.charge-controls :is(.charge-hint,.charge-error) { margin: -7px 0; }
+.power-flow, .charge-activity { background: var(--color-fill); border-radius: 16px; display: flex; align-items: center; justify-content: center; }
+.flow-device { display: grid; place-items: center; width: 15%; color: var(--color-muted); }
+.flow-device:first-child { color: var(--color-warning); }
+.flow-device svg { width: 26px; height: 26px; }
+.flow-link { flex: 1; position: relative; overflow: hidden; border-inline: 3px solid var(--color-line); display: grid; place-items: center; padding: 12px 0; gap: 2px; }
+.flow-link span { color: var(--color-muted); font-size: var(--text-caption); position: relative; }
+.flow-link strong { font-size: var(--text-unit); font-weight: 600; position: relative; }
+.charge-activity { width: 100%; padding: 9px 16px; gap: 8px; border-radius: 24px; }
+.charge-activity span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.charge-activity strong { white-space: nowrap; }
+@keyframes battery-flow { from { transform: translateX(-100%); } to { transform: translateX(400%); } }
+@media (prefers-reduced-motion: no-preference) {
+  .charge-controls:not(.flow-paused) .flow-link:is(.forward,.reverse) i {
+    position: absolute; inset: 0 auto 0 0; width: 33%; background: var(--charge-fill); opacity: .28; filter: blur(22px);
+    animation: battery-flow 3.2s linear infinite;
+  }
+  .charge-controls:not(.flow-paused) .flow-link.reverse i { animation-direction: reverse; }
+}
+
+/* The native flyout clips the material and shadow to its rounded corners. */
+html.battery-popup, .battery-popup body { height: auto; background: transparent; color-scheme: light dark; }
+.battery-popup #charge-panel { max-height: 490px; overflow-y: auto; }
+.battery-popup .charge-controls, .battery-popup #charge-panel:not(:has(.charge-controls)) { padding: 17px 16px; }
+.charge-system { justify-self: end; color: var(--color-action); padding: 2px 0; }
+.charge-controls .charge-hint { margin: 0; }
+.battery-popup .charge-meter { height: 27px; }
+.battery-popup .charge-thumb { height: 37px; width: 5px; }
+.battery-popup .charge-meter input { height: 37px; }
+.battery-popup :is(.charge-settings,.charge-full,.charge-edit,.charge-activity,.power-flow) { background: rgb(255 255 255 / .5); box-shadow: 0 2px 9px #0001, inset 0 0 0 1px #0000000a; }
+.battery-popup .charge-activity { min-height: 42px; }
+.battery-popup .charge-meter { background: rgb(255 255 255 / .58); box-shadow: inset 0 0 0 1px #0000000b; }
+@media (prefers-color-scheme: dark) {
+  .battery-popup {
+    --color-text: #f5f5f7; --color-muted: #cbcbcf; --color-warning: #ffbc63; --color-error: #ff9999;
+    --color-line: #ffffff1c; --color-action: #80c5ff; --color-selected: #274866; --color-surface: #505053;
+    --color-fill: #ffffff12; --color-fill-strong: #ffffff20;
+  }
+  .battery-popup :is(.charge-settings,.charge-full,.charge-edit,.charge-activity,.power-flow) { background: var(--color-fill); }
+  .battery-popup .charge-meter { background: #ccc; }
+  .battery-popup .primary-button { color: #132237; }
 }

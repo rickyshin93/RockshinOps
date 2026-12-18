@@ -1,34 +1,34 @@
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { alertRules, defaultAlerts } from "../rockshinops.json";
+import { alertRules, defaultAlerts, defaultBatteryIcon } from "../rockshinops.json";
 import { i18n } from "../src/i18n";
-import { AlertSettings } from "../src/settings-view";
+import { AlertSettings, SettingsView } from "../src/settings-view";
 import { preferencesDirty, restoreFailedPreferences, type SettingsState } from "../src/settings";
 
 afterEach(() => { void i18n.changeLanguage("en"); });
 
 test("failed settings writes roll back only the submitted changes, including individual switches", () => {
   const saved = {
-    language: "zh", menuBarItems: ["disk"], displayKeys: false, updateUseSystemProxy: false,
+    language: "zh", batteryIcon: defaultBatteryIcon, menuBarItems: ["disk"], displayKeys: false, updateUseSystemProxy: false,
     sidebarTools: { calculator: true, clipboard: true }, alerts: { cpu: false, disk: false, power: false },
   };
   const pending = {
-    ...saved, menuBarItems: ["disk", "cpu"],
+    ...saved, batteryIcon: { ...defaultBatteryIcon, showPercent: false, style: "ios" }, menuBarItems: ["disk", "cpu"],
     sidebarTools: { ...saved.sidebarTools, calculator: false }, alerts: { ...saved.alerts, cpu: true },
   };
   const state = {
-    preferences: saved, languageDraft: "en", menuBarDraft: [...pending.menuBarItems, "memory"],
+    preferences: saved, batteryIconDraft: { ...pending.batteryIcon, lowPowerColor: false }, languageDraft: "en", menuBarDraft: [...pending.menuBarItems, "memory"],
     updateProxyDraft: false, displayKeysDraft: false,
     sidebarToolsDraft: { ...pending.sidebarTools, clipboard: false }, alertDraft: { ...pending.alerts, disk: true },
   } as SettingsState;
   restoreFailedPreferences(state, saved, pending);
   expect(state).toMatchObject({
-    languageDraft: "en", menuBarDraft: ["disk", "memory"],
+    languageDraft: "en", batteryIconDraft: { ...defaultBatteryIcon, lowPowerColor: false }, menuBarDraft: ["disk", "memory"],
     sidebarToolsDraft: { calculator: true, clipboard: false }, alertDraft: { cpu: false, disk: true, power: false },
   });
   expect(preferencesDirty(state)).toBe(true);
   restoreFailedPreferences(state, saved, {
-    ...saved, language: "en", menuBarItems: [...state.menuBarDraft], sidebarTools: { ...state.sidebarToolsDraft }, alerts: { ...state.alertDraft },
+    ...saved, batteryIcon: state.batteryIconDraft, language: "en", menuBarItems: [...state.menuBarDraft], sidebarTools: { ...state.sidebarToolsDraft }, alerts: { ...state.alertDraft },
   });
   expect(preferencesDirty(state)).toBe(false);
 });
@@ -51,4 +51,31 @@ test("silent alert switches use configured thresholds and explain notification d
 test("unavailable battery wattage prevents opt-in but still allows switching off", () => {
   expect(render(false)).toMatch(/<button[^>]*disabled=""[^>]*data-action="toggle-alert-power"/);
   expect(render(false, true)).toMatch(/<button type="button" class="switch" role="switch" aria-checked="true"[^>]*data-action="toggle-alert-power"/);
+});
+
+test("macOS offers six battery icon choices with independent percentage and color switches", async () => {
+  const previous = globalThis.document;
+  globalThis.document = { createElementNS: () => ({ setAttribute() {}, appendChild() {}, outerHTML: "<svg></svg>" }) } as unknown as Document;
+  try {
+    const state = {
+      preferences: {}, menuBarDraft: ["battery"], batteryIconDraft: defaultBatteryIcon,
+      alertDraft: defaultAlerts, sidebarToolsDraft: { calculator: true, clipboard: false },
+    } as SettingsState;
+    const view = (isMacOS: boolean) => renderToStaticMarkup(<SettingsView state={state} isMacOS={isMacOS}
+      hasPowerReading hasClipboardHistory={false} localUpdates={false} version="" onLanguage={() => {}} />);
+    for (const language of ["zh", "en"]) {
+      await i18n.changeLanguage(language);
+      const html = view(true);
+      expect(html).toContain("toggle-battery-percent");
+      expect(html).toContain("toggle-low-power-color");
+      expect(html.match(/role="option"/g)).toHaveLength(6);
+      for (const value of ["none", "rockshin", "status", "macos", "color", "ios"]) {
+        expect(html).toContain(`aria-selected="${value === "macos"}" value="${value}"`);
+      }
+      expect(html).toContain(language === "zh" ? "macOS 原生" : "macOS native");
+      expect(view(false)).not.toContain("battery-style-trigger");
+    }
+    state.menuBarDraft = [];
+    expect(view(true)).not.toContain("battery-style-trigger");
+  } finally { globalThis.document = previous; }
 });

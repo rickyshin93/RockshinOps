@@ -5,13 +5,15 @@ import { isMyGo, locale, onLocaleChange } from "mygo-runtime";
 import { System, events, type DeviceState, type LauncherSearch, type Preferences, type Snapshot, type Trend } from "./mygo";
 import { formatBytes, formatCapacity, formatMemory, formatRate, percent, timeLabel } from "./format";
 import { icon } from "./icons";
+import { bindChargeControls, receiveChargePolicy, syncChargeInputs } from "./charge-controller";
 import { bindChartInspection } from "./chart-inspection";
 import { mergeHistory } from "./history";
 import { updateLiveContent } from "./live-content";
 import { PageContent } from "./page-content";
 import { tableWindow } from "./table-window";
 import { singleFlight } from "./single-flight";
-import { installSortControl } from "./dropdown";
+import { defaultBatteryIcon } from "../rockshinops.json";
+import { installDropdown } from "./dropdown";
 import { nextConnectionSort, type ConnectionSortKey } from "./connections";
 import { listeningPorts, portActionKey } from "./ports";
 import { alertKinds, menuBarChoices, preferencesDirty, restoreFailedPreferences } from "./settings";
@@ -29,9 +31,9 @@ const state: ViewState = {
   devices: null, deviceBusy: "", deviceError: "", deviceNetworks: null, deviceVolumeDraft: null,
   startup: null, startupBusy: false, startupError: "",
   launcher: null, launcherBusy: false, launcherError: "",
-  preferences: null, displayKeysDraft: false, updateProxyDraft: false, menuBarDraft: [], trayPreview: null, languageDraft: "system", preferencesBusy: false, preferencesError: "",
+  preferences: null, displayKeysDraft: false, updateProxyDraft: false, menuBarDraft: [], batteryIconDraft: defaultBatteryIcon, trayPreview: null, languageDraft: "system", preferencesBusy: false, preferencesError: "",
   sidebarToolsDraft: { calculator: false, clipboard: false },
-  alertDraft: { cpu: false, disk: false, power: false }, alertError: "",
+  alertDraft: { cpu: false, disk: false, power: false, batteryHeat: false, charged: false }, alertError: "",
 };
 const calculatorDraft: CalculatorDraft = {
   expression: "",
@@ -187,6 +189,7 @@ function renderNow(filters = false) {
       if (live && renderedPage === state.page) updateLiveContent(el("page-body"), body);
       else el("page-body").innerHTML = body;
     }
+    if (state.page === "energy") syncChargeInputs(el("page-body"));
     if (state.page === "devices") {
       for (const key of displayDrafts.keys()) {
         if (!document.getElementById(key)) displayDrafts.delete(key);
@@ -347,6 +350,7 @@ async function receive(snapshot: Snapshot) {
     if (["processes", "apps", "connections"].includes(state.page)) void refreshProcessView();
     if (state.page === "connections") void refreshConnectionView();
     if (state.page === "devices") void loadDevices();
+    if (state.page === "energy") void loadBatteryCare();
     if (state.page === "launcher" && state.launcher?.indexing) void loadLauncherSettings();
     if (state.page === "settings" && state.preferences) void refreshTrayPreview();
   } catch (reason) {
@@ -371,6 +375,32 @@ async function initialize() {
   el("machine-name").title = result.info.machine.hostname;
   el("machine-detail").textContent = result.info.machine.chip || result.info.machine.architecture;
 }
+const loadBatteryCare = singleFlight(async () => {
+  if (state.info?.machine.platform !== "darwin" || !state.snapshot?.battery.present) return;
+  const old = state.care;
+  const previousError = state.careReadError;
+  try {
+    receiveChargePolicy(state, await System.batteryCare());
+  } catch (reason) {
+    receiveChargePolicy(state, undefined, String(reason));
+  }
+  if (state.page === "energy" && (previousError !== state.careReadError || JSON.stringify(old) !== JSON.stringify(state.care))) render();
+});
+async function openChargeSettings() {
+  const alreadyOpen = state.page === "energy" && !navigationTarget;
+  await navigate("energy");
+  if (state.page !== "energy") return;
+  await loadBatteryCare(alreadyOpen);
+  // The navigation and battery renders are batched into the next frame.
+  requestAnimationFrame(() => {
+    if (state.page !== "energy" || navigationTarget) return;
+    const target = document.getElementById("charge-management");
+    const card = target?.closest(".hw-card");
+    card?.scrollIntoView({ block: card.clientHeight > el("content-scroll").clientHeight ? "start" : "nearest" });
+    target?.focus({ preventScroll: true });
+  });
+}
+
 async function openFullDiskAccessSettings() {
   try { await System.openFullDiskAccessSettings(); if (errorKind === "action") error("", "action"); }
   catch (reason) { error(t("无法打开系统设置：{{error}}", { error: String(reason) }), "action"); }
@@ -452,6 +482,11 @@ async function navigate(page: Page, target?: ViewState["processTarget"]) {
     if (epoch !== navigationEpoch) return;
   }
   navigationTarget = null;
+  if (state.page === "energy" && page !== "energy") {
+    state.chargeDraft = undefined;
+    state.applyWhenIdle = false;
+    state.chargeError = "";
+  }
   if (state.page === "clipboard") clearClipboardView();
   if (state.page === "devices") {
     if (!writingDisplay) displayDrafts.clear();
@@ -468,6 +503,11 @@ async function navigate(page: Page, target?: ViewState["processTarget"]) {
   }
   if (page === "apps" && !["cpu", "memory", "name"].includes(state.sort)) state.sort = "cpu";
   el("content-scroll").scrollTop = 0; render(true);
+  if (page === "energy") {
+    if (!state.preferences) void loadSettings();
+    void loadAlertError();
+    void loadBatteryCare();
+  }
   if (page === "settings") {
     if (!state.preferences) await loadSettings();
     await loadSettingsStatus();
@@ -680,7 +720,7 @@ const loadSettings = singleFlight(async () => {
     resetSettingsDrafts(state.preferences); state.preferencesError = "";
   } catch (reason) { state.preferencesError = `${t("无法读取设置：")}${String(reason)}`; }
   renderSidebarTools();
-  if (state.page === "devices") render();
+  if (state.page === "devices" || state.page === "energy") render();
   if (state.page === "settings") { render(); void refreshTrayPreview(); }
 });
 let alertRequest = 0;
@@ -689,7 +729,7 @@ async function loadAlertError() {
   const status = await System.alertError().catch(() => "unavailable");
   if (request !== alertRequest) return;
   state.alertError = status;
-  if (state.page === "settings") render();
+  if (state.page === "settings" || state.page === "energy") render();
 }
 function loadSettingsStatus() {
   return Promise.all([loadAlertError(), loadStartupSettings()]);
@@ -838,7 +878,7 @@ async function toggleStartup() {
 let trayPreviewRequest = 0;
 async function refreshTrayPreview() {
   const request = ++trayPreviewRequest;
-  const preview = await System.menuBarPreview([...state.menuBarDraft]).catch(() => null);
+  const preview = await System.menuBarPreview([...state.menuBarDraft], state.batteryIconDraft).catch(() => null);
   const same = preview === state.trayPreview || (
     preview != null && state.trayPreview != null &&
     preview.text === state.trayPreview.text &&
@@ -850,6 +890,7 @@ async function refreshTrayPreview() {
   }
 }
 function resetSettingsDrafts(saved: Preferences) {
+  state.batteryIconDraft = saved.batteryIcon;
   state.alertDraft = { ...saved.alerts };
   state.displayKeysDraft = saved.displayKeys;
   state.updateProxyDraft = saved.updateUseSystemProxy; state.menuBarDraft = [...saved.menuBarItems]; state.languageDraft = saved.language as Language;
@@ -871,6 +912,7 @@ async function saveSettings() {
         alerts: { ...state.alertDraft },
         displayKeys: state.displayKeysDraft,
         menuBarItems: [...state.menuBarDraft],
+        batteryIcon: state.batteryIconDraft,
         language: state.languageDraft,
         updateUseSystemProxy: state.updateProxyDraft,
         sidebarTools: { ...state.sidebarToolsDraft },
@@ -956,6 +998,11 @@ document.addEventListener("click", event => {
     state.alertDraft[alertKind] = !state.alertDraft[alertKind];
     render(); void saveSettings(); return;
   }
+  if (button.dataset.action === "toggle-battery-percent" || button.dataset.action === "toggle-low-power-color") {
+    const key = button.dataset.action === "toggle-battery-percent" ? "showPercent" : "lowPowerColor";
+    state.batteryIconDraft = { ...state.batteryIconDraft, [key]: !state.batteryIconDraft[key] };
+    render(); void saveSettings(); return;
+  }
   if (button.dataset.metric) {
     const selected = new Set(state.menuBarDraft);
     if (selected.has(button.dataset.metric)) selected.delete(button.dataset.metric); else selected.add(button.dataset.metric);
@@ -1020,7 +1067,11 @@ el("page-filters").addEventListener("change", event => {
     renderListFromTop();
   }
 });
-installSortControl(value => { state.sort = value; renderListFromTop(true); });
+installDropdown("battery-style", style => {
+  state.batteryIconDraft = { ...state.batteryIconDraft, style };
+  render(); void saveSettings();
+});
+installDropdown("sort", value => { state.sort = value; renderListFromTop(true); });
 el("page-body").addEventListener("scroll", event => {
   const scroll = event.target as HTMLElement;
   if (!scroll.classList.contains("activity-scroll")) return;
@@ -1069,6 +1120,7 @@ document.addEventListener("keydown", event => {
 });
 const refreshChartInspection = bindChartInspection(el("page-body"), state);
 bindAppUninstall(el("page-body"), render);
+bindChargeControls(el("page-body"), state, () => { if (state.page === "energy") render(); }, loadBatteryCare);
 document.querySelector(".sidebar")!.setAttribute("aria-label", t("RockshinOps 导航"));
 el("navigation").setAttribute("aria-label", t("监控页面"));
 el("machine-detail").textContent = t("正在连接本机…");
@@ -1125,9 +1177,15 @@ if (isMyGo()) {
   const offAlerts = events.alertErrorChanged.on(status => {
     alertRequest++;
     state.alertError = status;
-    if (state.page === "settings") render();
+    if (state.page === "settings" || state.page === "energy") render();
   });
   const offSettings = events.settingsOpened.on(() => { void navigate("settings"); });
+  // Initialize can flush a queued menu action before the first snapshot returns.
+  const initialRefresh = Promise.resolve().then(() => refresh());
+  const offChargePolicy = events.chargePolicyChanged.on(() => {
+    if (state.page === "energy" && !state.chargeBusy && !state.paused) void loadBatteryCare(true);
+  });
+  const offChargeSettings = events.chargeSettingsOpened.on(() => { void initialRefresh.then(openChargeSettings); });
   const offMenuBarSettings = events.menuBarSettingsOpened.on(() => { void navigate("menubar"); });
   const offClipboard = events.clipboardHistoryChanged.on(() => { void loadClipboard(); });
   const offCalculator = events.calculatorOpened.on(expression => {
@@ -1135,9 +1193,8 @@ if (isMyGo()) {
     if (state.page === "calculator" && !navigationTarget) render();
     else void navigate("calculator");
   });
-  window.addEventListener("pagehide", () => { stopped = true; off(); offAlerts(); offSettings(); offMenuBarSettings(); offClipboard(); offCalculator(); offLocale(); }, { once: true });
+  window.addEventListener("pagehide", () => { stopped = true; off(); offAlerts(); offSettings(); offChargePolicy(); offChargeSettings(); offMenuBarSettings(); offClipboard(); offCalculator(); offLocale(); }, { once: true });
   void loadSettings();
-  void refresh();
 } else {
   el("machine-detail").textContent = t("浏览器预览");
   error(t("实时数据仅在 RockshinOps 桌面应用中可用。请运行 bun run dev 启动应用。"));

@@ -33,6 +33,7 @@ verify_bundle() {
     return 1
   fi
   /usr/bin/codesign --verify --strict --deep "-R=$requirement" "$app" || return
+  /bin/bash scripts/charge-helper.sh verify "$app" "$fingerprint" || return
   /usr/bin/codesign --display --verbose=4 "$app" 2>&1 | sed -n 's/^CDHash=//p'
 }
 

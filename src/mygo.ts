@@ -8,6 +8,8 @@ export interface AlertPreferences {
   cpu: boolean;
   disk: boolean;
   power: boolean;
+  batteryHeat: boolean;
+  charged: boolean;
 }
 
 export interface AppFile {
@@ -84,8 +86,32 @@ export interface Battery {
   cycles: number | null;
   watts: number | null;
   systemWatts: number | null;
+  volts: number | null;
+  amps: number | null;
+  adapterWatts: number | null;
+  inputWatts: number | null;
   temperature: number | null;
   error: string;
+}
+
+export interface BatteryCare {
+  maximumCapacity: number;
+  limit: number;
+  levels: number[];
+  customMin: number;
+  helper: string;
+  pending: boolean;
+  original: number;
+  topUpFrom: number;
+  temporary: boolean;
+  conflict: boolean;
+  error: string;
+}
+
+export interface BatteryIconPreferences {
+  style: string;
+  showPercent: boolean;
+  lowPowerColor: boolean;
 }
 
 export interface BluetoothDevice {
@@ -146,6 +172,13 @@ export interface CalculatorSheet {
   format: CalculatorFormat;
   history: CalculationEntry[];
   maxDecimalPlaces: number;
+}
+
+export interface ChargePanelSnapshot {
+  battery: Battery;
+  topCPU: Process[];
+  processError: string;
+  care: BatteryCare;
 }
 
 export interface CleanupCategory {
@@ -455,6 +488,7 @@ export interface PowerAssertions {
 }
 
 export interface Preferences {
+  batteryIcon: BatteryIconPreferences;
   alerts: AlertPreferences;
   displayKeys: boolean;
   updateUseSystemProxy: boolean;
@@ -728,6 +762,7 @@ export interface WiFiState {
 export const System = {
   activateMenuBarItem: bind<[number, number], State>("System.ActivateMenuBarItem", (id: number, pid: number) => [id, pid]),
   alertError: bind<[], string>("System.AlertError", () => []),
+  batteryCare: bind<[], BatteryCare>("System.BatteryCare", () => []),
   calculatorClearHistory: bind<[], void>("System.CalculatorClearHistory", () => []),
   calculatorCommit: bind<[string], CalculationEntry>("System.CalculatorCommit", (expression: string) => [expression]),
   calculatorCopy: bind<[string], void>("System.CalculatorCopy", (value: string) => [value]),
@@ -748,11 +783,14 @@ export const System = {
   cancelAppReview: bind<[number], void>("System.CancelAppReview", (id: number) => [id]),
   cancelCleanupScan: bind<[], void>("System.CancelCleanupScan", () => []),
   cancelScan: bind<[], void>("System.CancelScan", () => []),
+  chargePanel: bind<[], ChargePanelSnapshot>("System.ChargePanel", () => []),
   checkForUpdates: bind<[], void>("System.CheckForUpdates", () => []),
   cleanupProgress: bind<[], CleanupProgress>("System.CleanupProgress", () => []),
   clearClipboardHistory: bind<[], void>("System.ClearClipboardHistory", () => []),
   clipboardHistory: bind<[string], LauncherSearch>("System.ClipboardHistory", (query: string) => [query]),
+  configureChargeHelper: bind<[boolean], void>("System.ConfigureChargeHelper", (enable: boolean) => [enable]),
   connections: bind<[], Connections>("System.Connections", () => []),
+  controlCharge: bind<[string, number, number], void>("System.ControlCharge", (action: string, limit: number, expected: number) => [action, limit, expected]),
   copyClipboardHistory: bind<[string], void>("System.CopyClipboardHistory", (id: string) => [id]),
   copyPortAddress: bind<[string], void>("System.CopyPortAddress", (address: string) => [address]),
   deviceAction: bind<[string, string, number], DeviceState>("System.DeviceAction", (action: string, id: string, value: number) => [action, id, value]),
@@ -780,8 +818,10 @@ export const System = {
   menuBarConfiguration: bind<[], MenuBarConfiguration>("System.MenuBarConfiguration", () => []),
   menuBarPermission: bind<[string], State>("System.MenuBarPermission", (permission: string) => [permission]),
   /** MenuBarPreview renders items against the latest snapshot without saving them. */
-  menuBarPreview: bind<[string[]], MenuBarPreview>("System.MenuBarPreview", (items: string[]) => [items]),
+  menuBarPreview: bind<[string[], BatteryIconPreferences], MenuBarPreview>("System.MenuBarPreview", (items: string[], battery: BatteryIconPreferences) => [items, battery]),
   moveMenuBarItem: bind<[number, number, string, number, number, boolean], State>("System.MoveMenuBarItem", (id: number, pid: number, section: string, before: number, beforePID: number, atEnd: boolean) => [id, pid, section, before, beforePID, atEnd]),
+  openBatterySettings: bind<[], void>("System.OpenBatterySettings", () => []),
+  openChargeSettings: bind<[], void>("System.OpenChargeSettings", () => []),
   openDeviceSettings: bind<[string], void>("System.OpenDeviceSettings", (section: string) => [section]),
   openFullDiskAccessSettings: bind<[], void>("System.OpenFullDiskAccessSettings", () => []),
   /** OpenShortcutSettings opens the Keyboard settings, where Spotlight's shortcut is turned off. */
@@ -789,6 +829,11 @@ export const System = {
   pasteClipboardHistory: bind<[string, boolean, number], void>("System.PasteClipboardHistory", (id: string, plain: boolean, version: number) => [id, plain, version]),
   preferences: bind<[], Preferences>("System.Preferences", () => []),
   prepareSpaceTrash: bind<[number], TrashReview>("System.PrepareSpaceTrash", (id: number) => [id]),
+  /**
+   * DOM ready precedes the first battery reading. Size the calling flyout to
+   * its first populated layout before showing it. FitContent follows edits.
+   */
+  presentChargePanel: bind<[number], void>("System.PresentChargePanel", (height: number) => [height]),
   processes: bind<[], ProcessList>("System.Processes", () => []),
   refresh: bind<[], Snapshot>("System.Refresh", () => []),
   refreshDevices: bind<[], DeviceState>("System.RefreshDevices", () => []),
@@ -831,6 +876,12 @@ export const System = {
 
 /** Events sent by the Go side. Subscribe with `events.name.on(listener)`. */
 export const events = {
+  /**
+   * The panel owns no sampler. A hidden main window can be reclaimed while
+   * this small page subscribes to updates from the existing monitor.
+   */
+  chargePanelChanged: event<boolean>("chargePanelChanged"),
+  chargePolicyChanged: event<boolean>("chargePolicyChanged"),
   calculatorOpened: event<string>("calculatorOpened"),
   calculatorHistoryChanged: event<boolean>("calculatorHistoryChanged"),
   clipboardHistoryChanged: event<boolean>("clipboardHistoryChanged"),
@@ -842,6 +893,7 @@ export const events = {
   metricsChanged: event<Snapshot>("metricsChanged"),
   alertErrorChanged: event<string>("alertErrorChanged"),
   settingsOpened: event<boolean>("settingsOpened"),
+  chargeSettingsOpened: event<boolean>("chargeSettingsOpened"),
   menuBarSettingsOpened: event<boolean>("menuBarSettingsOpened"),
   menuBarImageChanged: event<ImageUpdate>("menuBarImageChanged"),
 } as const;

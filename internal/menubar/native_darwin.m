@@ -1001,6 +1001,13 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         if(self.assessmentAssertion){MBInvalidateAssessment(self.assessmentAssertion);self.assessmentAssertion=nil;}
         return;
     }
+    // On macOS 27 the bundle allowlist can hide a second copy's own status items.
+    NSURL *preferred=ownBundle.length ? [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:ownBundle] : nil;
+    if(preferred && ![preferred.URLByResolvingSymlinksInPath.path isEqualToString:NSBundle.mainBundle.bundleURL.URLByResolvingSymlinksInPath.path]){
+        [self clearAssessmentAssertion];
+        self.assertionError=MBText(self.strings,@"macOS 默认打开的是另一份 RockshinOps。为保留菜单栏按钮，当前副本已暂停隐藏图标。");
+        return;
+    }
     NSMutableSet<NSString *> *allowedBundles=[NSMutableSet new];
     if(ownBundle.length)[allowedBundles addObject:ownBundle];
     [allowedBundles addObject:@"com.apple.campo"];
@@ -1339,8 +1346,8 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     self.imageURLs[identity]=url;
 }
 - (NSArray *)agentItems {
-    if(!AXIsProcessTrusted()){self.itemListUnavailable=NO;return @[];}
-    NSArray<NSDictionary *> *rawSlots=MBScanAgentSlots();
+    // Saved hidden groups still belong to our own filter when AX cannot enumerate live slots.
+    NSArray<NSDictionary *> *rawSlots=AXIsProcessTrusted() ? MBScanAgentSlots() : @[];
     if(!rawSlots){self.itemListUnavailable=YES;return @[];}
     NSArray<NSDictionary *> *slots=MBFilterAndTagAgentSlots(rawSlots);
     self.itemListUnavailable=NO;
@@ -2069,7 +2076,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     __block BOOL shown=NO;
     MBMain(^id{
         if(!self.control)error=MBText(self.strings,@"请先启用菜单栏管理");
-        else if(!AXIsProcessTrusted())error=MBText(self.strings,@"需要辅助功能权限以操作菜单栏图标。");
+        else if(openMenu && !AXIsProcessTrusted())error=MBText(self.strings,@"需要辅助功能权限以操作菜单栏图标。");
         else if(self.activating || self.moving)error=MBText(self.strings,@"正在调整菜单栏图标，请稍后重试。");
         else if(self.temporaryItem && [self temporaryInterfaceVisible])error=MBText(self.strings,@"请先关闭当前图标菜单，再操作其他图标。");
         if(!error)self.activating=YES;

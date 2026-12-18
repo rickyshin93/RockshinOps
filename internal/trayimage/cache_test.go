@@ -10,7 +10,7 @@ func TestSharedTrayRenderingAndInvalidation(t *testing.T) {
 	var cache imageCache
 	var calls int
 	draw := func([]Item) ([]byte, error) { calls++; return []byte("png"), nil }
-	items := []Item{{"cpu", "20%"}}
+	items := []Item{{Symbol: "cpu", Text: "20%"}}
 	var group sync.WaitGroup
 	for i := 0; i < 20; i++ {
 		group.Add(1)
@@ -27,7 +27,7 @@ func TestSharedTrayRenderingAndInvalidation(t *testing.T) {
 	if calls != 3 {
 		t.Fatal("a changed value or symbol reused stale pixels")
 	}
-	failed := []Item{{"invalid", "1"}}
+	failed := []Item{{Symbol: "invalid", Text: "1"}}
 	if _, err := cache.get(failed, func([]Item) ([]byte, error) { return nil, errors.New("draw failed") }); err == nil {
 		t.Fatal("draw failure was hidden")
 	}

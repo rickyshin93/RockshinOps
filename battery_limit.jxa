@@ -1,0 +1,73 @@
+// Embedded in the executable. Only an explicit custom-limit action runs this
+// one-shot script. No file or command from the WebView is executed as root.
+function run(argv) {
+    ObjC.import("AppKit")
+    ObjC.bindFunction("geteuid", ["unsigned int", []])
+    ObjC.bindFunction("notify_post", ["int", ["char *"]])
+    const [target, expected, mode] = argv.map(Number)
+    // JXA exposes 64-bit NSInteger / NSUInteger values as decimal strings.
+    if ($.geteuid() !== 0 || Number($.NSProcessInfo.processInfo.operatingSystemVersion.majorVersion) !== 27 ||
+        !Number.isInteger(target) || target < 10 || target >= 100) return "unsupported"
+    if (!$.NSBundle.bundleWithPath("/System/Library/PrivateFrameworks/PowerUI.framework").load) return "unsupported"
+    const client = $.NSClassFromString("PowerUISmartChargeClient").alloc.initWithClientName("RockshinOps")
+    const domain = $("com.apple.smartcharging.topoffprotection")
+    const user = $.kCFPreferencesCurrentUser, host = $.kCFPreferencesAnyHost
+    const keys = ["MCLFeatureState", "mclLimitValue"]
+    const sync = () => $.CFPreferencesSynchronize(domain, user, host)
+    const saved = () => ObjC.castRefToObject($.CFPreferencesCopyMultiple($(keys), domain, user, host))
+    const apply = (values, remove) => {
+        $.CFPreferencesSetMultiple(values, $(remove), domain, user, host)
+        return sync() && $.notify_post("com.apple.smartcharging.defaultschanged") === 0
+    }
+    const call = method => {
+        const error = Ref()
+        const result = client[method](error)
+        if (ObjC.unwrap(error[0])) throw Error(method)
+        return result
+    }
+    // The authorization dialog may have been open for some time.
+    if (Number($.NSRunningApplication.runningApplicationsWithBundleIdentifier("com.apphousekitchen.aldente-pro").count) > 0) return "conflict"
+    if (!client.isMCLSupported || !sync()) return "unsupported"
+    const previous = saved()
+    const old = ObjC.deepUnwrap(previous)
+    if (Number(call("isMCLCurrentlyEnabled")) !== mode || call("getMCLLimitWithError") !== expected ||
+        (mode === 1 && (old.MCLFeatureState !== 1 || old.mclLimitValue !== expected))) return "changed"
+    const values = $({MCLFeatureState: $.NSNumber.numberWithInt(1), mclLimitValue: $.NSNumber.numberWithInt(target)})
+    let submitted = false, confirmed = false
+    const savedLimit = () => {
+        if (!sync()) throw Error("verify")
+        const current = ObjC.deepUnwrap(saved())
+        return current.MCLFeatureState === 1 ? current.mclLimitValue : 0
+    }
+    const activeLimit = () => Number(call("isMCLCurrentlyEnabled")) === 1 ? call("getMCLLimitWithError") : 0
+    const enabling = mode !== 1
+    if (enabling && !call("enableMCL")) return "failed"
+    try {
+        // PowerUI first queues its own 80% preference write. Wait for it to land
+        // before replacing it, otherwise it can overwrite the requested value.
+        if (enabling) {
+            for (let i = 0; i < 20; i++) {
+                $.NSThread.sleepForTimeInterval(0.1)
+                if (activeLimit() === 80 && savedLimit() === 80) break
+                if (i === 19) return "failed"
+            }
+        }
+        submitted = apply(values, [])
+        if (!submitted) return "failed"
+        // The notification reloads PowerUI asynchronously.
+        for (let i = 0; i < 20; i++) {
+            $.NSThread.sleepForTimeInterval(0.1)
+            if (activeLimit() === target) {
+                confirmed = savedLimit() === target
+                return confirmed ? "ok" : "changed"
+            }
+        }
+        return savedLimit() === target ? "failed" : "changed"
+    } finally {
+        // Another app may have changed the target during the reload.
+        if (!confirmed && (savedLimit() === target || (enabling && activeLimit() === 80 && (!submitted || savedLimit() === 80)))) {
+            if (mode === 0) call("disableMCL")
+            if (!apply(previous, keys.filter(key => old[key] === undefined))) throw Error("restore")
+        }
+    }
+}

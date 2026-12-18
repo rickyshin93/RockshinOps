@@ -1,0 +1,161 @@
+import { alertRules } from "../rockshinops.json";
+import { escapeHTML as e, percent } from "./format";
+import { t } from "./i18n";
+import { icon } from "./icons";
+import type { Battery, BatteryCare, ChargePanelSnapshot } from "./mygo";
+import type { ViewState } from "./views";
+
+export interface BatteryCareState {
+  care?: BatteryCare;
+  careReadError?: string;
+  chargeBusy?: boolean;
+  chargeError?: string;
+  chargeDraft?: string;
+  writingLimit?: number;
+  applyWhenIdle?: boolean;
+  paused?: boolean;
+}
+
+export interface ChargePanelState extends BatteryCareState {
+  snapshot: Pick<ChargePanelSnapshot, "battery" | "topCPU" | "processError">;
+}
+
+function locked(state: BatteryCareState) {
+  const c = state.care;
+  return state.paused || state.chargeBusy || c?.conflict || (c?.temporary && !c.topUpFrom);
+}
+
+export function chargeTarget(c: BatteryCare, draft: string): number | null {
+  if (!/^\d{1,3}$/.test(draft)) return null;
+  const n = Number(draft);
+  return c.levels.includes(n) || (c.customMin && n >= c.customMin && n < 100) ? n : null;
+}
+
+export function needsChargeHelper(c: BatteryCare, target: number) {
+  return !!c.helper && c.helper !== "manual" && c.helper !== "enabled" && !c.levels.includes(target);
+}
+
+function helperAction(c: BatteryCare) {
+  return c.helper === "approval" ? t("前往批准") : t("启用助手");
+}
+
+function setupInEditor(state: BatteryCareState): boolean {
+  const c = state.care;
+  if (!c || c.temporary || c.conflict || state.paused || state.chargeDraft == null) return false;
+  const target = chargeTarget(c, state.chargeDraft);
+  return target != null && target !== c.limit && needsChargeHelper(c, target);
+}
+
+function chargeEditor(state: ChargePanelState, c: BatteryCare, popup: boolean): string {
+  const b = state.snapshot.battery;
+  const disabled = state.paused || c.conflict || c.temporary || (state.chargeBusy && state.writingLimit == null);
+  const saved = c.topUpFrom || c.limit;
+  const draft = c.temporary || c.conflict ? String(saved) : state.chargeDraft ?? String(state.writingLimit ?? saved);
+  const target = chargeTarget(c, draft);
+  const mark = target ?? state.writingLimit ?? saved;
+  const minimum = c.customMin || c.levels[0]!;
+  const topUp = c.topUpFrom;
+  const canTopUp = b.externalPower && b.percent < 100 && (state.writingLimit ?? c.limit) < 100;
+  const status = b.charging ? t("正在充电") : b.externalPower ? t("已连接电源") : t("使用电池");
+  const compact = Math.abs(mark - 50) < 16;
+  const statusAt = compact ? 75 : 50;
+  const setup = setupInEditor(state);
+  const invalid = target == null && draft.length >= 2;
+  const hint = state.paused ? t("恢复实时视图后可调整上限。")
+    : setup ? c.helper === "approval" ? t("请在系统设置中允许 RockshinOps 在后台运行。") : t("首次使用自定义上限需批准助手，之后按需启动。")
+    : invalid ? c.customMin
+      ? t("请输入 {{min}} 到 100 之间的整数。", { min: minimum }) : t("请选择系统支持的档位。")
+    : c.pending ? b.externalPower ? t("已保存，尚未确认系统执行此上限。") : t("已保存，接电后确认限充状态。")
+    : !c.temporary && b.externalPower && b.charging && b.percent >= saved && saved < 100 ? t("上限已设定，电池仍在充电。")
+    : "";
+  return `<div class="charge-toolbar">
+    <label class="charge-edit">${t("上限")}<span><input data-charge-input="text" aria-label="${t("充电上限")}" type="text" inputmode="numeric" autocomplete="off" maxlength="3" value="${e(draft)}" aria-invalid="${invalid}" ${disabled ? "disabled" : ""}>%</span></label>
+    ${setup ? `<button class="primary-button" data-action="enable-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${helperAction(c)}</button>` :
+    `<button class="charge-full" data-charge="${topUp ? "cancel" : "topUp"}" ${state.writingLimit != null && canTopUp ? "data-writing " : ""}${locked(state) || (!topUp && !canTopUp) ? "disabled" : ""}>${topUp ? t("恢复限充") : t("临时充满")}${icon(topUp ? "refresh" : "plus-circle")}</button>`}
+    ${popup ? `<button class="charge-settings" data-action="charge-options" aria-label="${t("电源管理")}" title="${t("电源管理")}">${icon("grid")}</button>` : ""}
+  </div>
+  <div class="charge-meter" style="--level:${Math.min(100, Math.max(0, b.percent))}%;--target:${mark}%;--start:${minimum}%">
+    <span class="charge-fill"></span><strong>${Math.round(b.percent)}%</strong>
+    <span class="charge-status" style="left:${statusAt}%">${icon(b.charging ? "energy" : b.externalPower ? "plug" : "battery")}<span class="${compact ? "sr-only" : ""}">${status}</span></span>
+    <i class="charge-thumb"></i>
+    <input data-charge-input="slider" type="range" aria-label="${t("调节充电上限")}" aria-valuetext="${mark}%" min="${c.customMin || 0}" max="${c.customMin ? 100 : c.levels.length - 1}" step="1" value="${c.customMin ? mark : c.levels.indexOf(mark)}" ${disabled ? "disabled" : ""}>
+  </div>
+  ${hint ? `<p class="charge-hint" role="status">${e(hint)}</p>` : ""}`;
+}
+
+function chargePresets(state: BatteryCareState, c: BatteryCare): string {
+  const levels = c.levels.map(level => {
+    const active = level === (state.writingLimit ?? c.limit) && !c.temporary;
+    return `<button type="button" data-charge="limit" data-limit="${level}" class="${active ? "selected" : ""}" aria-pressed="${active}" ${locked(state) || c.temporary ? "disabled" : ""}>${level}%</button>`;
+  }).join("");
+  return `<div class="charge-levels" role="group" aria-label="${t("充电上限")}">${levels}</div>`;
+}
+
+export function chargeControls(state: ChargePanelState, popup = true): string {
+  const c = state.care;
+  const error = state.chargeError || state.careReadError || c?.error;
+  const fallback = popup ? `<div class="charge-toolbar"><strong>${t("充电上限")}</strong><button data-action="charge-options">${t("电源管理")}</button></div>` : "";
+  return `<section class="charge-controls${state.paused ? " flow-paused" : ""}" aria-label="${t("充电上限")}" aria-busy="${!!state.chargeBusy}">
+    ${c?.levels?.length ? chargeEditor(state, c, popup) : fallback + (error ? "" : t("读取中…"))}
+    ${error || c?.conflict ? `<p class="charge-error" role="alert">${e(error || t("请先退出 AlDente，避免同时控制充电。"))}</p>` : ""}
+    ${!popup && c?.levels?.length ? chargePresets(state, c) : ""}
+    ${powerFlow(state.snapshot.battery)}
+    ${cpuActivity(state)}
+  </section>`;
+}
+
+function chargeOptions(state: BatteryCareState): string {
+  const c = state.care;
+  const hint = c?.topUpFrom ? t("充满或拔电后恢复至 {{limit}}%。", { limit: c.topUpFrom })
+    : c?.temporary ? t("系统已临时暂停限充。")
+    : c?.original && c.customMin && c.helper !== "enabled" && !c.levels.includes(c.original) ? t("恢复原上限 {{limit}}% 需要手动授权。", { limit: c.original })
+    : c?.original ? t("退出应用时恢复至 {{limit}}%。", { limit: c.original })
+    : "";
+  return `<div class="charge-policy" aria-busy="${!!state.chargeBusy}">
+    ${hint ? `<div class="charge-actions"><p class="charge-hint">${e(hint)}</p>${c?.original ? `<button data-charge="restore" ${locked(state) ? "disabled" : ""}>${t("恢复原值")}</button>` : ""}</div>` : ""}
+    ${c?.customMin && c.helper && c.helper !== "manual" ? `<div class="charge-actions">
+      <p class="charge-hint">${c.helper === "enabled" ? t("限充助手已启用，按需运行") : c.helper === "approval" ? t("限充助手待批准") : t("限充助手未启用")}</p>
+      ${c.helper !== "enabled" && !setupInEditor(state) ? `<button data-action="enable-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${helperAction(c)}</button>` : ""}
+      ${c.helper === "enabled" || c.helper === "approval" ? `<button data-action="remove-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${t("移除助手")}</button>` : ""}
+    </div>` : ""}
+    <button class="charge-system" data-action="open-battery-settings">${t("macOS 电池设置")}</button>
+  </div>`;
+}
+
+export function chargeManagement(state: ViewState): string {
+  const enabled = state.menuBarDraft?.includes("battery") ?? false;
+  const hidden = state.batteryIconDraft?.style === "none" && !state.batteryIconDraft.showPercent;
+  const toggle = (kind: "charged" | "batteryHeat", label: string) =>
+    `<div class="charge-row"><span id="charge-${kind}">${e(label)}</span><button type="button" class="switch" role="switch" data-action="toggle-alert-${kind}" aria-checked="${!!state.alertDraft?.[kind]}" aria-labelledby="charge-${kind}" ${state.preferences ? "" : "disabled"}><span></span></button></div>`;
+  const error = state.preferencesError || (state.alertError && (state.alertError === "denied" ? t("上次通知被拒绝。请在系统设置中允许 RockshinOps 发送通知。") : t("通知暂不可用，请检查系统设置。")));
+  return `<div id="charge-management" tabindex="-1">
+    ${chargeControls({ ...state, snapshot: state.snapshot! }, false)}
+    <div class="charge-options">
+      ${chargeOptions(state)}
+      <div class="charge-row"><span id="battery-tray-label">${t("菜单栏电池")}</span><button type="button" class="switch" role="switch" data-metric="battery" aria-checked="${enabled}" aria-labelledby="battery-tray-label" ${state.preferences ? "" : "disabled"}><span></span></button></div>
+      <p class="charge-hint">${t(hidden ? "电池已隐藏，可从 RockshinOps 菜单打开「充电管理」。" : "点击菜单栏电池图标，调节上限或临时充满。")}</p>
+      ${error ? `<p class="charge-error" role="alert">${e(error)}</p>` : ""}
+      ${toggle("charged", t("达到上限或充满时提醒"))}
+      ${toggle("batteryHeat", t("电池高温提醒（{{temp}}°C）", { temp: alertRules.batteryCelsius }))}
+    </div>
+  </div>`;
+}
+
+export function powerFlow(b: Battery): string {
+  const watts = b.watts;
+  const direction = !watts ? "" : watts > 0 ? "reverse" : "forward";
+  const label = !watts ? t("电池充放电功率") : watts > 0 ? t("电池充入") : t("电池输出");
+  return `<div class="power-flow" aria-label="${t("电力流向")}">
+    <span class="flow-device" title="${t("电池")}">${icon("battery")}</span>
+    <div class="flow-link ${direction}"><i></i><span>${e(label)}</span><strong>${watts == null ? "—" : `${Math.abs(watts).toFixed(2)} W`}</strong></div>
+    <span class="flow-device" title="${t("系统负载")}">${icon("laptop")}</span>
+  </div>`;
+}
+
+function cpuActivity(state: ChargePanelState): string {
+  const s = state.snapshot;
+  const p = s.topCPU?.find(p => p.cpuReady);
+  if (s.processError || !p) return `<div class="charge-activity">${s.processError ? t("无法读取进程") : t("等待进程采样")}</div>`;
+  if (p.cpu < alertRules.cpuPercent) return `<div class="charge-activity">${t("暂无高 CPU 占用进程")}</div>`;
+  return `<div class="charge-activity"><span>${e(p.name)}</span><strong>CPU ${percent(p.cpu)}</strong></div>`;
+}

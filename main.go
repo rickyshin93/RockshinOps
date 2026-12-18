@@ -25,12 +25,14 @@ import (
 	"rockshinops/internal/menubar"
 	"rockshinops/internal/metrics"
 	"rockshinops/internal/storage"
+	"rockshinops/internal/trayimage"
 	"rockshinops/internal/windowchrome"
 )
 
 var MetricsChanged = mygo.NewEvent[metrics.Snapshot]("metricsChanged")
 var AlertErrorChanged = mygo.NewEvent[string]("alertErrorChanged")
 var SettingsOpened = mygo.NewEvent[bool]("settingsOpened")
+var ChargeSettingsOpened = mygo.NewEvent[bool]("chargeSettingsOpened")
 var MenuBarSettingsOpened = mygo.NewEvent[bool]("menuBarSettingsOpened")
 
 const localUpdateInstructions = "本机签名版请运行 bun run upgrade:local 更新。"
@@ -120,12 +122,15 @@ type System struct {
 	refreshMu         sync.Mutex
 	monitor           *metrics.Monitor
 	alerts            alertMonitor
+	charge            chargeController
+	capacity          capacityCache
 	alertContext      context.Context
 	alertError        string
 	config            Config
 	info              AppInfo
 	machineReady      chan struct{}
 	mainVisible       atomic.Bool
+	chargeVisible     atomic.Bool
 	activePage        string
 	mainInitialized   bool // Main-thread state, together with the pending navigation below.
 	pendingPage       string
@@ -140,7 +145,7 @@ type System struct {
 	clipboard         *clipboardHistory
 	calculatorMu      sync.Mutex
 	calculatorInput   calculatorInput
-	openCalculator    func()
+	openMainWindow    func()
 }
 
 func (s *System) setMainVisible(visible bool) {
@@ -149,7 +154,7 @@ func (s *System) setMainVisible(visible bool) {
 	page := s.activePage
 	s.mu.Unlock()
 	if s.monitor != nil {
-		s.monitor.SetActive(visible)
+		s.monitor.SetActive(visible || s.chargeVisible.Load())
 	}
 	if s.devices != nil {
 		s.devices.SetActive(visible && page == "devices")
@@ -183,6 +188,10 @@ func (s *System) queueOrBroadcastPage(page string) {
 
 func (s *System) broadcastPage(page string) {
 	switch page {
+	case "energy":
+		if err := ChargeSettingsOpened.Broadcast(true); err != nil {
+			log.Printf("open charge settings: %v", err)
+		}
 	case "settings":
 		if err := SettingsOpened.Broadcast(true); err != nil {
 			log.Printf("open settings: %v", err)
@@ -263,14 +272,24 @@ func (s *System) refresh(force bool) metrics.Snapshot {
 	s.refreshMu.Lock()
 	snapshot := s.monitor.Refresh(force)
 	s.mu.Lock()
+	notifyCharge := s.preferences.Alerts.Charged
+	s.mu.Unlock()
+	goal := s.charge.sample(snapshot.Battery, notifyCharge)
+	s.mu.Lock()
 	frame, publish := s.trayFrameLocked(snapshot)
 	if enabled := s.preferences.Alerts; enabled != (AlertPreferences{}) {
+		s.alerts.goal = goal
 		for _, notice := range s.alerts.check(enabled, &s.config, snapshot, s.monitor.Processes()) {
 			ctx := s.alerts.begin(s.alertContext, notice.ID)
 			go s.deliverAlert(ctx, notice)
 		}
 	}
 	s.mu.Unlock()
+	if s.chargeVisible.Load() {
+		if err := ChargePanelChanged.Broadcast(true); err != nil {
+			log.Printf("update charge panel: %v", err)
+		}
+	}
 	if s.mainVisible.Load() {
 		if err := MetricsChanged.Broadcast(snapshot); err != nil {
 			log.Printf("publish metrics: %v", err)
@@ -327,6 +346,7 @@ func main() {
 		service.updates = newUpdateManager(filepath.Join(configDir, "updater.json"), nil, func() { mygo.App.Relaunch() })
 		service.updates.setCheckInterval(time.Duration(cfg.UpdateIntervalSeconds) * time.Second)
 	}
+	service.charge.device = nativeChargeDevice{min: cfg.CustomChargeMinimum}
 	service.monitor.SetBackgroundProcesses(preferences.Alerts.CPU)
 	service.monitor.SetSensorsDetailed(false)
 	service.devices.SetActive(false)
@@ -498,7 +518,7 @@ func main() {
 			showMainWindow().Focus()
 			go service.refresh(true)
 		}
-		service.openCalculator = openWindow
+		service.openMainWindow = openWindow
 		openSettings := func(*mygo.MenuItem, *mygo.Window) {
 			openWindow()
 			service.queueOrBroadcastPage("settings")
@@ -537,7 +557,9 @@ func main() {
 		activityItem := &mygo.MenuItem{Label: "正在采样…", Disabled: true}
 		trayItems := []*mygo.MenuItem{capacityItem, activityItem, updatedItem, mygo.Separator()}
 		var awake *keepAwake
+		batteryTray := chargeTray{service: service}
 		if runtime.GOOS == "darwin" {
+			trayItems = append(trayItems, &mygo.MenuItem{Label: "充电管理…", Click: func(*mygo.MenuItem, *mygo.Window) { batteryTray.toggle() }})
 			awake = newKeepAwake(cfg.KeepAwakeMinutes, cfg.KeepAwakeExtendMinutes)
 			service.awake = awake
 			awake.dispatch = mygo.RunOnMain
@@ -572,19 +594,23 @@ func main() {
 		if awake != nil {
 			awake.localize()
 		}
+		batteryTray.fallback = tray
 		lastTitle := "—"
 		var lastImage []byte
 		var lastCapacityLabel, lastActivityLabel, lastUpdatedLabel, lastToolTip string
 		language := preferences.Language
 		var latest trayFrame
 		paintIcon := func(frame trayFrame) {
+			if runtime.GOOS == "darwin" {
+				frame.preferences.MenuBarItems = batteryTray.paint(frame)
+			}
 			selectedTitle := menuBarTitle(frame.preferences, frame.snapshot)
 			active := awake != nil && awake.assertion != 0
 			if active {
 				selectedTitle = strings.TrimPrefix(selectedTitle+" · "+awake.menu.Label, " · ")
 			}
 			// macOS shows icons with values as one template image; elsewhere, or if drawing fails, the labeled text title.
-			image := menuBarImage(frame.preferences.MenuBarItems, frame.snapshot, active)
+			image := menuBarImage(frame.preferences.MenuBarItems, frame.snapshot, active, trayimage.Battery{})
 			if image != nil && !bytes.Equal(image, lastImage) {
 				if err := tray.SetIcon(image, true); err != nil {
 					log.Printf("set menu bar image: %v", err)
@@ -651,10 +677,14 @@ func main() {
 		if awake != nil {
 			awake.onChange = paintLatest
 		}
+		if runtime.GOOS == "darwin" {
+			tray.OnAppearanceChange(paintLatest)
+		}
 		var dispatchMu sync.Mutex
 		var lastDispatchedTitle, lastDispatchedLang, lastDispatchedCapErr, lastDispatchedBatErr string
 		var lastDispatchedMenuBar []string
-		var lastDispatchedExternal, lastDispatchedPresent bool
+		var lastDispatchedExternal, lastDispatchedPresent, lastDispatchedCharging bool
+		var lastDispatchedIcon BatteryIconPreferences
 		var lastDispatchedAt time.Time
 		var pendingFrame trayFrame
 		var hasPendingFrame bool
@@ -707,6 +737,8 @@ func main() {
 				slices.Equal(frame.preferences.MenuBarItems, lastDispatchedMenuBar) &&
 				frame.preferences.Language == lastDispatchedLang &&
 				frame.snapshot.Disk.CapacityError == lastDispatchedCapErr &&
+				frame.preferences.BatteryIcon == lastDispatchedIcon &&
+				frame.snapshot.Battery.Charging == lastDispatchedCharging &&
 				frame.snapshot.Battery.ExternalPower == lastDispatchedExternal &&
 				frame.snapshot.Battery.Present == lastDispatchedPresent &&
 				frame.snapshot.Battery.Error == lastDispatchedBatErr
@@ -716,6 +748,8 @@ func main() {
 				lastDispatchedMenuBar = slices.Clone(frame.preferences.MenuBarItems)
 				lastDispatchedLang = frame.preferences.Language
 				lastDispatchedCapErr = frame.snapshot.Disk.CapacityError
+				lastDispatchedIcon = frame.preferences.BatteryIcon
+				lastDispatchedCharging = frame.snapshot.Battery.Charging
 				lastDispatchedExternal = frame.snapshot.Battery.ExternalPower
 				lastDispatchedPresent = frame.snapshot.Battery.Present
 				lastDispatchedBatErr = frame.snapshot.Battery.Error
@@ -760,6 +794,13 @@ func main() {
 					log.Printf("stop keeping awake on quit: %v", err)
 				}
 			}
+			if err := service.charge.finish(); err != nil {
+				log.Printf("restore battery charge limit on quit: %v", err)
+				if !event.SessionEnding && !confirmChargeQuit(err) {
+					event.PreventDefault()
+					return
+				}
+			}
 			quitting = true
 			cancelReclaim()
 			service.calculatorInput.page = false
@@ -773,6 +814,9 @@ func main() {
 			_, _ = menubar.Native("stop", nil)
 		})
 		mygo.App.OnActivate(func(visible bool) {
+			if service.chargeVisible.Load() {
+				return
+			}
 			if mainWin == nil || !mainWin.IsVisible() {
 				openWindow()
 			} else {

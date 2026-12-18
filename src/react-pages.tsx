@@ -28,7 +28,7 @@ let settingsProps: {
   preferences: unknown; preferencesBusy: boolean; preferencesError: string;
   alertCPU: boolean; alertDisk: boolean; alertPower: boolean; alertError: string;
   displayKeysDraft: boolean; updateProxyDraft: boolean;
-  menuBarDraft: readonly string[]; languageDraft: string;
+  batteryIconDraft: ViewState["batteryIconDraft"]; menuBarDraft: readonly string[]; languageDraft: string;
   sidebarCalc: boolean; sidebarClip: boolean;
   startup: unknown; startupBusy: boolean; startupError: string; trayPreview: unknown;
 } | null = null;
@@ -114,7 +114,7 @@ export function renderReactPage(container: HTMLElement, state: ViewState, onLang
       preferences: state.preferences, preferencesBusy: state.preferencesBusy, preferencesError: state.preferencesError,
       alertCPU: state.alertDraft.cpu, alertDisk: state.alertDraft.disk, alertPower: state.alertDraft.power, alertError: state.alertError,
       displayKeysDraft: state.displayKeysDraft, updateProxyDraft: state.updateProxyDraft,
-      menuBarDraft: [...state.menuBarDraft], languageDraft: state.languageDraft,
+      batteryIconDraft: state.batteryIconDraft, menuBarDraft: [...state.menuBarDraft], languageDraft: state.languageDraft,
       sidebarCalc: state.sidebarToolsDraft.calculator, sidebarClip: state.sidebarToolsDraft.clipboard,
       startup: state.startup, startupBusy: state.startupBusy, startupError: state.startupError, trayPreview: state.trayPreview,
     };
@@ -125,7 +125,7 @@ export function renderReactPage(container: HTMLElement, state: ViewState, onLang
       || p.preferences !== next.preferences || p.preferencesBusy !== next.preferencesBusy || p.preferencesError !== next.preferencesError
       || p.alertCPU !== next.alertCPU || p.alertDisk !== next.alertDisk || p.alertPower !== next.alertPower || p.alertError !== next.alertError
       || p.displayKeysDraft !== next.displayKeysDraft || p.updateProxyDraft !== next.updateProxyDraft
-      || !sameStringArray(p.menuBarDraft, next.menuBarDraft) || p.languageDraft !== next.languageDraft
+      || p.batteryIconDraft !== next.batteryIconDraft || !sameStringArray(p.menuBarDraft, next.menuBarDraft) || p.languageDraft !== next.languageDraft
       || p.sidebarCalc !== next.sidebarCalc || p.sidebarClip !== next.sidebarClip
       || p.startup !== next.startup || p.startupBusy !== next.startupBusy || p.startupError !== next.startupError || p.trayPreview !== next.trayPreview;
     if (changed) {

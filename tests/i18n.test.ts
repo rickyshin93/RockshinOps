@@ -1,3 +1,4 @@
+import { defaultBatteryIcon } from "../rockshinops.json";
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { i18n, resolveLanguage, t } from "../src/i18n";
@@ -17,8 +18,8 @@ describe("language selection", () => {
   test("changing an individual preference makes settings saveable", () => {
     const sidebarTools = { calculator: true, clipboard: true };
     const alerts = { cpu: false, disk: false, power: false };
-    const preferences = { alerts, language: "system", menuBarItems: ["disk"], displayKeys: false, updateUseSystemProxy: false, sidebarTools };
-    const state: SettingsState = { startup: { enabled: true, available: true, error: "" }, startupBusy: false, startupError: "", launcher: null, launcherBusy: false, launcherError: "", preferences, alertDraft: { ...alerts }, alertError: "", languageDraft: "system", menuBarDraft: ["disk"], displayKeysDraft: false, trayPreview: null, updateProxyDraft: false, sidebarToolsDraft: { ...sidebarTools }, preferencesBusy: false, preferencesError: "" };
+    const preferences = { alerts, language: "system", batteryIcon: defaultBatteryIcon, menuBarItems: ["disk"], displayKeys: false, updateUseSystemProxy: false, sidebarTools };
+    const state: SettingsState = { startup: { enabled: true, available: true, error: "" }, startupBusy: false, startupError: "", launcher: null, launcherBusy: false, launcherError: "", preferences, alertDraft: { ...alerts }, alertError: "", languageDraft: "system", batteryIconDraft: defaultBatteryIcon, menuBarDraft: ["disk"], displayKeysDraft: false, trayPreview: null, updateProxyDraft: false, sidebarToolsDraft: { ...sidebarTools }, preferencesBusy: false, preferencesError: "" };
     expect(preferencesDirty(state)).toBe(false);
     for (const kind of ["cpu", "disk", "power"] as const) {
       state.alertDraft[kind] = true;
@@ -60,7 +61,7 @@ test("both catalogs cover UI keys and preserve interpolation contracts", () => {
     const placeholders = (text: string) => [...text.matchAll(/{{\w+}}|%[-.\d]*[a-z%]/g)].map(match => match[0]).sort();
     expect(placeholders(value), key).toEqual(placeholders(zh[key as keyof typeof zh]));
   }
-  for (const path of ["src/main.ts", "src/views.ts", "src/ports-view.ts", "src/sensors-view.ts", "src/devices-view.ts", "src/charts.ts", "src/format.ts", "src/dropdown.ts", "src/settings-view.tsx", "src/launcher-settings-view.tsx", "src/launcher.ts", "src/calculator-view.tsx", "src/calculator-settings.tsx", "src/menu-bar-view.tsx", "src/space-view.tsx", "src/cleanup-view.tsx", "src/cleanup-confirmation.tsx", "src/app-uninstall.ts"]) {
+  for (const path of ["src/main.ts", "src/views.ts", "src/battery-care.ts", "src/battery-popup.ts", "src/charge-controller.ts", "src/ports-view.ts", "src/sensors-view.ts", "src/devices-view.ts", "src/charts.ts", "src/format.ts", "src/dropdown.ts", "src/settings-view.tsx", "src/launcher-settings-view.tsx", "src/launcher.ts", "src/calculator-view.tsx", "src/calculator-settings.tsx", "src/menu-bar-view.tsx", "src/space-view.tsx", "src/cleanup-view.tsx", "src/cleanup-confirmation.tsx", "src/app-uninstall.ts"]) {
     const source = readFileSync(path, "utf8");
     for (const match of source.matchAll(/\bt\(["']([^"']+)["']/g)) expect(Object.hasOwn(en, match[1]!), `${path}: ${match[1]}`).toBe(true);
   }

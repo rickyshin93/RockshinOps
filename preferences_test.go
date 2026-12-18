@@ -11,15 +11,17 @@ import (
 	"rockshinops/internal/metrics"
 )
 
+var testBatteryIcon = BatteryIconPreferences{Style: "macos", ShowPercent: true, LowPowerColor: true}
+
 func TestPreferencesPersistAndKeepExplicitEmpty(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "RockshinOps", "preferences.json")
-	defaults := Preferences{Language: "system", MenuBarItems: []string{"disk"}}
+	defaults := Preferences{BatteryIcon: testBatteryIcon, Language: "system", MenuBarItems: []string{"disk"}}
 	got, err := readPreferences(path, defaults)
 	if err != nil || !reflect.DeepEqual(got.MenuBarItems, defaults.MenuBarItems) {
 		t.Fatalf("first run: %+v %v", got, err)
 	}
 	for _, items := range [][]string{{"cpu", "memory"}, {}} {
-		p := Preferences{Language: "system", MenuBarItems: items, UpdateUseSystemProxy: true}
+		p := Preferences{BatteryIcon: testBatteryIcon, Language: "system", MenuBarItems: items, UpdateUseSystemProxy: true}
 		if err := writePreferences(path, p); err != nil {
 			t.Fatal(err)
 		}
@@ -94,16 +96,16 @@ func TestConfigDirectoryMigrationAbsentOrInvalidLegacy(t *testing.T) {
 
 func TestInvalidPreferencesDoNotOverwriteSavedValues(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "preferences.json")
-	valid := Preferences{Language: "system", MenuBarItems: []string{"disk"}}
+	valid := Preferences{BatteryIcon: testBatteryIcon, Language: "system", MenuBarItems: []string{"disk"}}
 	if err := writePreferences(path, valid); err != nil {
 		t.Fatal(err)
 	}
 	for _, items := range [][]string{nil, {"unknown"}, {"cpu", "cpu"}} {
-		if err := writePreferences(path, Preferences{Language: "system", MenuBarItems: items}); err == nil {
+		if err := writePreferences(path, Preferences{BatteryIcon: testBatteryIcon, Language: "system", MenuBarItems: items}); err == nil {
 			t.Fatalf("accepted %v", items)
 		}
 	}
-	got, err := readPreferences(path, Preferences{Language: "system"})
+	got, err := readPreferences(path, Preferences{BatteryIcon: testBatteryIcon, Language: "system"})
 	if err != nil || !reflect.DeepEqual(got, valid) {
 		t.Fatalf("saved state changed: %+v %v", got, err)
 	}
@@ -119,24 +121,24 @@ func TestMenuBarSelectedMetricsAndUnavailableValues(t *testing.T) {
 	s.CPU.Ready, s.CPU.Usage = true, 42
 	s.Memory.Total, s.Memory.Used = 100, 75
 	s.Disk.Volume.Total, s.Disk.Volume.Available = 200e9, 80e9
-	if got := menuBarTitle(Preferences{Language: "system", MenuBarItems: []string{"disk"}}, s); got != "80.0 GB" {
+	if got := menuBarTitle(Preferences{BatteryIcon: testBatteryIcon, Language: "system", MenuBarItems: []string{"disk"}}, s); got != "80.0 GB" {
 		t.Fatal(got)
 	}
-	if got := menuBarTitle(Preferences{Language: "system", MenuBarItems: []string{"cpu", "memory", "gpu"}}, s); got != "CPU 42% · 内存 75% · GPU —" {
+	if got := menuBarTitle(Preferences{BatteryIcon: testBatteryIcon, Language: "system", MenuBarItems: []string{"cpu", "memory", "gpu"}}, s); got != "CPU 42% · 内存 75% · GPU —" {
 		t.Fatal(got)
 	}
-	if got := menuBarTitle(Preferences{Language: "system", MenuBarItems: []string{}}, s); got != "" {
+	if got := menuBarTitle(Preferences{BatteryIcon: testBatteryIcon, Language: "system", MenuBarItems: []string{}}, s); got != "" {
 		t.Fatal(got)
 	}
 	s.CPU.Error = "failed"
-	if got := menuBarTitle(Preferences{Language: "system", MenuBarItems: []string{"cpu"}}, s); strings.Contains(got, "42") {
+	if got := menuBarTitle(Preferences{BatteryIcon: testBatteryIcon, Language: "system", MenuBarItems: []string{"cpu"}}, s); strings.Contains(got, "42") {
 		t.Fatal("stale CPU value", got)
 	}
 }
 
 func TestLanguageDefaultMigrationAndPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "preferences.json")
-	defaults := Preferences{Language: "system", MenuBarItems: []string{"disk"}}
+	defaults := Preferences{BatteryIcon: testBatteryIcon, Language: "system", MenuBarItems: []string{"disk"}}
 	got, err := readPreferences(path, defaults)
 	if err != nil || got.Language != "system" {
 		t.Fatalf("first-run language: %+v %v", got, err)
@@ -149,7 +151,7 @@ func TestLanguageDefaultMigrationAndPersistence(t *testing.T) {
 		t.Fatalf("legacy preferences: %+v %v", got, err)
 	}
 	for _, language := range []string{"en", "zh", "system"} {
-		want := Preferences{Language: language, MenuBarItems: []string{"memory"}}
+		want := Preferences{BatteryIcon: testBatteryIcon, Language: language, MenuBarItems: []string{"memory"}}
 		if err := writePreferences(path, want); err != nil {
 			t.Fatal(err)
 		}
@@ -159,7 +161,7 @@ func TestLanguageDefaultMigrationAndPersistence(t *testing.T) {
 		}
 	}
 	for _, language := range []string{"", "fr", "zh-Hans", "SYSTEM"} {
-		if err := writePreferences(path, Preferences{Language: language, MenuBarItems: []string{"disk"}}); err == nil {
+		if err := writePreferences(path, Preferences{BatteryIcon: testBatteryIcon, Language: language, MenuBarItems: []string{"disk"}}); err == nil {
 			t.Fatalf("accepted invalid language %q", language)
 		}
 	}
@@ -173,7 +175,7 @@ func TestMenuBarLanguageChangesWithoutChangingReadings(t *testing.T) {
 	t.Cleanup(func() { localization.SetLanguage("en") })
 	snapshot := metrics.Snapshot{}
 	snapshot.Memory.Total, snapshot.Memory.Used = 100, 75
-	preferences := Preferences{Language: "system", MenuBarItems: []string{"memory"}}
+	preferences := Preferences{BatteryIcon: testBatteryIcon, Language: "system", MenuBarItems: []string{"memory"}}
 	localization.SetLanguage("en")
 	if got := menuBarTitle(preferences, snapshot); got != "Memory 75%" {
 		t.Fatal(got)
@@ -191,18 +193,18 @@ func TestMenuBarReadingsPairSymbolsWithBareValues(t *testing.T) {
 	s.Disk.Volume.Total, s.Disk.Volume.Available = 200e9, 80e9
 	s.Battery.Present, s.Battery.Percent = true, 60
 	got := menuBarReadings([]string{"disk", "cpu", "memory", "gpu", "battery"}, s)
-	want := [][2]string{{"internaldrive", "80.0 GB"}, {"cpu", "42%"}, {"memorychip", "75%"}, {"cube", "—"}, {"battery.50", "60%"}}
+	want := [][2]string{{"internaldrive", "80.0 GB"}, {"cpu", "42%"}, {"memorychip", "75%"}, {"cube", "—"}, {"battery.0percent", "60%"}}
 	for i, w := range want {
 		if got[i].symbol != w[0] || got[i].value != w[1] {
 			t.Fatalf("reading %d = %+v, want %v", i, got[i], w)
 		}
 	}
 	s.Battery.Charging = true
-	if got := menuBarReadings([]string{"battery"}, s)[0].symbol; got != "battery.100.bolt" {
+	if got := menuBarReadings([]string{"battery"}, s)[0].symbol; got != "battery.100percent.bolt" {
 		t.Fatal(got)
 	}
 	s.Battery.Charging, s.Battery.Percent = false, 90
-	if got := menuBarReadings([]string{"battery"}, s)[0].symbol; got != "battery.100" {
+	if got := menuBarReadings([]string{"battery"}, s)[0].symbol; got != "battery.0percent" {
 		t.Fatal(got)
 	}
 }
@@ -212,7 +214,7 @@ func TestLegacyHideDockFieldIsIgnoredOnRead(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"language":"zh","menuBarItems":["disk"],"hideDockOnClose":false}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	got, err := readPreferences(path, Preferences{Language: "system", MenuBarItems: []string{"disk"}})
+	got, err := readPreferences(path, Preferences{BatteryIcon: testBatteryIcon, Language: "system", MenuBarItems: []string{"disk"}})
 	if err != nil || got.Language != "zh" || len(got.MenuBarItems) != 1 || got.MenuBarItems[0] != "disk" {
 		t.Fatalf("legacy preferences with hideDockOnClose must still load: %+v %v", got, err)
 	}
@@ -262,6 +264,55 @@ func TestDisplayKeysPreferenceRoundTrip(t *testing.T) {
 		saved, err := readPreferences(path, cfg.defaultPreferences())
 		if err != nil || !reflect.DeepEqual(saved, p) {
 			t.Fatalf("display key preference: %+v %v", saved, err)
+		}
+	}
+}
+
+func TestBatteryIconPreferences(t *testing.T) {
+	cfg, err := parseConfig(configJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	if err := os.WriteFile(path, []byte(`{"language":"zh","menuBarItems":["battery","disk"]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := readPreferences(path, cfg.defaultPreferences())
+	if err != nil || p.BatteryIcon != testBatteryIcon || !reflect.DeepEqual(p.MenuBarItems, []string{"battery", "disk"}) {
+		t.Fatalf("legacy preferences %+v: %v", p, err)
+	}
+	for _, style := range []string{"none", "rockshin", "status", "macos", "color", "ios"} {
+		p.BatteryIcon = BatteryIconPreferences{Style: style}
+		if err := writePreferences(path, p); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readPreferences(path, cfg.defaultPreferences())
+		if err != nil || got.BatteryIcon != p.BatteryIcon || got.BatteryIcon.hidden() != (style == "none") {
+			t.Fatalf("%s reload %+v: %v", style, got.BatteryIcon, err)
+		}
+		got.BatteryIcon.ShowPercent = true
+		if got.BatteryIcon.hidden() {
+			t.Fatalf("%s should keep the percentage clickable", style)
+		}
+	}
+	p.BatteryIcon.Style = "unknown"
+	if err := writePreferences(path, p); err == nil {
+		t.Fatal("invalid style accepted")
+	}
+}
+
+func TestBatteryIconsDistinguishExternalPower(t *testing.T) {
+	p := BatteryIconPreferences{Style: "macos"}
+	for _, tc := range []struct {
+		external, charging, plug bool
+		problem                  string
+	}{
+		{false, false, false, ""}, {true, false, true, ""}, {true, true, false, ""}, {true, false, false, "unavailable"},
+	} {
+		b := metrics.Battery{Present: true, Percent: 80, ExternalPower: tc.external, Charging: tc.charging, Error: tc.problem}
+		icon := batteryAppearance(p, b)
+		if icon.Plugged != tc.plug || icon.LowPower || !icon.HidePercent || !icon.Template() {
+			t.Fatalf("%+v produced %+v", tc, icon)
 		}
 	}
 }

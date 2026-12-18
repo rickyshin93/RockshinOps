@@ -31,6 +31,9 @@ var configJSON []byte
 type Config struct {
 	DefaultAlerts                   AlertPreferences                `json:"defaultAlerts"`
 	AlertRules                      AlertRules                      `json:"alertRules"`
+	BatteryHealthIntervalSeconds    int                             `json:"batteryHealthIntervalSeconds"`
+	ChargeHelperIdleSeconds         int                             `json:"chargeHelperIdleSeconds"`
+	CustomChargeMinimum             int                             `json:"customChargeMinimum"`
 	DefaultDisplayKeys              bool                            `json:"defaultDisplayKeys"`
 	DisplayStepPercent              int                             `json:"displayStepPercent"`
 	DeviceRefreshSeconds            int                             `json:"deviceRefreshSeconds"`
@@ -40,6 +43,7 @@ type Config struct {
 	DefaultUpdateUseSystemProxy     bool                            `json:"defaultUpdateUseSystemProxy"`
 	DefaultLanguage                 string                          `json:"defaultLanguage"`
 	UpdateIntervalSeconds           int                             `json:"updateIntervalSeconds"`
+	DefaultBatteryIcon              BatteryIconPreferences          `json:"defaultBatteryIcon"`
 	DefaultMenuBarItems             []string                        `json:"defaultMenuBarItems"`
 	DefaultSidebarTools             SidebarTools                    `json:"defaultSidebarTools"`
 	SampleIntervalSeconds           int                             `json:"sampleIntervalSeconds"`
@@ -67,6 +71,7 @@ func (c Config) defaultPreferences() Preferences {
 		UpdateUseSystemProxy: c.DefaultUpdateUseSystemProxy,
 		Language:             c.DefaultLanguage,
 		MenuBarItems:         c.DefaultMenuBarItems,
+		BatteryIcon:          c.DefaultBatteryIcon,
 		SidebarTools:         c.DefaultSidebarTools,
 	}
 }
@@ -107,7 +112,16 @@ func parseConfig(data []byte) (Config, error) {
 		return c, fmt.Errorf("rockshinops.json: powerAssertionIntervalSeconds must be positive")
 	}
 	r := c.AlertRules
-	if r.CPUPercent <= 0 || r.CPUSeconds <= 0 || r.DiskGB <= 0 || r.DiskSeconds <= 0 || r.PowerWatts <= 0 || r.PowerSeconds <= 0 || r.RecoverySeconds <= 0 {
+	if c.CustomChargeMinimum < 10 || c.CustomChargeMinimum > 79 {
+		return c, fmt.Errorf("rockshinops.json: customChargeMinimum must be between 10 and 79")
+	}
+	if c.ChargeHelperIdleSeconds < 1 || c.ChargeHelperIdleSeconds > 300 {
+		return c, fmt.Errorf("rockshinops.json: chargeHelperIdleSeconds must be between 1 and 300")
+	}
+	if c.BatteryHealthIntervalSeconds <= 0 {
+		return c, fmt.Errorf("rockshinops.json: batteryHealthIntervalSeconds must be positive")
+	}
+	if r.CPUPercent <= 0 || r.CPUSeconds <= 0 || r.DiskGB <= 0 || r.DiskSeconds <= 0 || r.PowerWatts <= 0 || r.PowerSeconds <= 0 || r.RecoverySeconds <= 0 || r.BatteryCelsius <= 0 || r.BatterySeconds <= 0 {
 		return c, fmt.Errorf("rockshinops.json: alertRules thresholds and durations must be positive")
 	}
 	if err := c.DefaultAwakeRules.validate(); err != nil {

@@ -1,0 +1,242 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+	"rockshinops/internal/localization"
+	"rockshinops/internal/metrics"
+)
+
+type BatteryCare struct {
+	MaximumCapacity int    `json:"maximumCapacity"`
+	Limit           int    `json:"limit"`
+	Levels          []int  `json:"levels"`
+	CustomMin       int    `json:"customMin"`
+	Helper          string `json:"helper"`
+	Pending         bool   `json:"pending"`
+	Original        int    `json:"original"`
+	TopUpFrom       int    `json:"topUpFrom"`
+	Temporary       bool   `json:"temporary"`
+	Conflict        bool   `json:"conflict"`
+	Error           string `json:"error"`
+}
+
+func (st BatteryCare) custom(limit int) bool {
+	return st.CustomMin > 0 && limit >= st.CustomMin && limit < 100 && !slices.Contains(st.Levels, limit)
+}
+
+type nativeChargeDevice struct{ min int }
+
+type chargeDevice interface {
+	read() (BatteryCare, error)
+	write(before BatteryCare, limit int, temporary bool) error
+}
+
+type chargeController struct {
+	mu                           sync.Mutex
+	device                       chargeDevice
+	original, applied, topUpFrom int
+	closed                       bool
+	restoreError                 string
+	checkedAt                    time.Time
+	checkedLimit                 int
+	registered                   bool
+}
+
+func (c *chargeController) read() (BatteryCare, error) {
+	st, err := c.device.read()
+	if err != nil {
+		return st, err
+	}
+	// A change in System Settings transfers ownership back to the user.
+	if c.applied != 0 && (st.Limit != c.applied || st.Temporary != (c.topUpFrom != 0)) {
+		if c.topUpFrom != 0 && !st.Temporary && st.Limit == c.topUpFrom {
+			c.record(st.Limit, 0)
+		} else {
+			c.record(0, 0)
+		}
+	}
+	st.Original, st.TopUpFrom, st.Error = c.original, c.topUpFrom, c.restoreError
+	return st, nil
+}
+
+func (c *chargeController) record(limit, topUpFrom int) {
+	c.checkedLimit = 0
+	c.applied, c.topUpFrom, c.restoreError = limit, topUpFrom, ""
+	if limit == 0 || (limit == c.original && topUpFrom == 0) {
+		c.original, c.applied = 0, 0
+	}
+}
+
+func (c *chargeController) apply(st BatteryCare, limit, topUpFrom int) error {
+	if st.Conflict {
+		return errors.New(localization.T("请先退出 AlDente，避免同时控制充电。"))
+	}
+	if !slices.Contains(st.Levels, limit) && !st.custom(limit) {
+		return errors.New(localization.T("系统不支持这个充电上限。"))
+	}
+	if err := c.device.write(st, limit, topUpFrom != 0); err != nil {
+		return err
+	}
+	got, err := c.device.read()
+	if err == nil && (got.Limit != limit || got.Temporary != (topUpFrom != 0)) {
+		// If the system ignored a second request, we still own the first.
+		if got.Limit != st.Limit || got.Temporary != st.Temporary {
+			c.record(0, 0)
+		}
+		return errors.New(localization.T("系统未确认充电上限，请检查电池设置。"))
+	}
+	if c.original == 0 {
+		c.original = st.Limit
+	}
+	if err != nil {
+		// Keep a possible write for the next ownership check, without reporting success.
+		c.applied, c.topUpFrom = limit, topUpFrom
+		return err
+	}
+	c.record(limit, topUpFrom)
+	return nil
+}
+
+func (c *chargeController) change(action string, limit, expected int, b metrics.Battery) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || !b.Present || b.Error != "" {
+		return errors.New(localization.T("电池暂不可用"))
+	}
+	st, err := c.read()
+	if err != nil {
+		return err
+	}
+	if st.Limit != expected || (st.Temporary && c.topUpFrom == 0) {
+		return errors.New(localization.T("系统充电策略已变化，请核对后重试。"))
+	}
+	switch action {
+	case "limit":
+		if st.Temporary || limit == st.Limit {
+			break
+		}
+		return c.apply(st, limit, 0)
+	case "topUp":
+		if !st.Temporary && st.Limit < 100 && b.ExternalPower && b.Percent < 100 {
+			return c.apply(st, 100, st.Limit)
+		}
+	case "cancel":
+		if c.topUpFrom != 0 {
+			return c.apply(st, c.topUpFrom, 0)
+		}
+	case "restore":
+		if c.original != 0 {
+			return c.apply(st, c.original, 0)
+		}
+	}
+	return errors.New(localization.T("当前无法执行此充电操作。"))
+}
+
+func (c *chargeController) sample(b metrics.Battery, notify bool) int {
+	// Do not stall monitoring and tray updates while the user is authorizing a change.
+	if !c.mu.TryLock() {
+		return 0
+	}
+	defer c.mu.Unlock()
+	if c.closed || b.Error != "" || !b.Present {
+		return 0
+	}
+	endTopUp := c.topUpFrom != 0 && (!b.ExternalPower || b.Percent >= 100)
+	if c.applied == 0 && !(notify && b.ExternalPower) {
+		return 0
+	}
+	st, err := c.read()
+	if err == nil && endTopUp && c.topUpFrom != 0 && c.restoreError == "" {
+		if st.custom(c.topUpFrom) && st.Helper != "enabled" {
+			// macOS owns the temporary override. Never request authorization from a timer.
+			err = errors.New(localization.T("系统尚未恢复自定义上限，请点击「恢复限充」。"))
+		} else {
+			err = c.apply(st, c.topUpFrom, 0)
+		}
+	}
+	if err != nil {
+		if endTopUp && c.restoreError == "" {
+			c.restoreError = err.Error()
+			log.Printf("restore battery charge limit: %v", err)
+		}
+		return 0
+	}
+	return st.Limit
+}
+
+func (c *chargeController) finish() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.original != 0 {
+		st, err := c.read()
+		if err != nil {
+			return err
+		}
+		if c.original != 0 {
+			if st.custom(c.original) && st.Helper != "enabled" {
+				return errors.New(localization.T("恢复自定义上限需要授权，请在「能耗」的「电源管理」中点击「恢复原值」。"))
+			}
+			if err = c.apply(st, c.original, 0); err != nil {
+				return err
+			}
+		}
+	}
+	c.closed = true
+	return nil
+}
+
+func (s *System) ControlCharge(action string, limit, expected int) error {
+	if err := s.charge.change(action, limit, expected, s.monitor.Current().Battery); err != nil {
+		return err
+	}
+	notifyChargePolicyChanged()
+	return nil
+}
+
+func (s *System) OpenBatterySettings() error {
+	if runtime.GOOS != "darwin" {
+		return errors.New(localization.T("电池暂不可用"))
+	}
+	return mygo.Shell.OpenExternal("x-apple.systempreferences:com.apple.Battery-Settings.extension")
+}
+
+func systemCapacity(data []byte) (int, error) {
+	var report struct {
+		Power []struct {
+			Health struct {
+				Maximum string `json:"sppower_battery_health_maximum_capacity"`
+			} `json:"sppower_battery_health_info"`
+		} `json:"SPPowerDataType"`
+	}
+	if err := json.Unmarshal(data, &report); err != nil {
+		return 0, err
+	}
+	for _, p := range report.Power {
+		if v, ok := strings.CutSuffix(strings.TrimSpace(p.Health.Maximum), "%"); ok {
+			if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && n > 0 && n <= 100 {
+				return n, nil
+			}
+		}
+	}
+	return 0, errors.New("SPPowerDataType: missing or invalid maximum capacity")
+}
+
+func confirmChargeQuit(reason error) bool {
+	t := localization.T
+	answer, err := mygo.Dialog.Message(mygo.MessageOptions{
+		Type: mygo.MessageWarning, Message: t("未能恢复原充电上限"),
+		Detail:  reason.Error() + "\n" + t("仍要退出，请稍后在系统电池设置中核对上限。"),
+		Buttons: []string{t("仍然退出"), t("取消")}, DefaultButton: 1, CancelButton: 1,
+	})
+	return err == nil && answer.Button == 0
+}
