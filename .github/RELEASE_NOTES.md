@@ -1,16 +1,14 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.4.8
+### Changes in v0.4.9
 
-- Strip the opaque frosted menu bar backdrop from macOS 27 layer-24 `MenuBarAgent` captures, adapt the menu bar layout strip and fallback icons to light and dark menu bars, and replace the menu bar toggle icon with native SF Symbol chevrons (`chevron.left` / `chevron.right`).
-- Filter macOS 27's built-in overflow indicator (`«`) and avoid capturing overflowed apps as repeated chevrons, using 2x Retina app icons / SF Symbols until space frees up and automatically recapturing after hiding or expanding.
-- Exclude RockshinOps' own toggle button from the visible menu bar item list, match camelCase system item identifiers such as `screenMirroring` and `primaryBentoBox`, and keep `Spotlight` on the visibility allowlist.
+- Normalize macOS 27 `MenuBarAgent` menu bar captures and fallback icons to the active menu bar height, clamp capture rectangles to the menu bar bounds, and keep captures on the matching menu bar window.
+- Restore the original filled template arrow for the menu bar toggle button and preserve light/dark menu bar appearance for layout strips and fallback icons.
 
 ### 中文
 
-- 去除 macOS 27 layer-24 `MenuBarAgent` 菜单栏截图自带的不透明灰底方块，使布局条与回退图标自动适配浅色／深色系统菜单栏，并将菜单栏切换图标更换为原生 SF Symbol 箭头（`chevron.left` ／ `chevron.right`）。
-- 过滤 macOS 27 原生刘海溢出按钮 `«` 并跳过折叠区错误裁剪，溢出期间显示 2x Retina 应用图标／SF Symbol，隐藏或展开腾出空间后自动补采真实菜单栏图标。
-- 从「可见」列表中排除 RockshinOps 自身切换按钮，大小写不敏感匹配驼峰系统项标识（如 `screenMirroring`、`primaryBentoBox`），并将 `Spotlight` 纳入白名单防止误隐藏。
+- 将 macOS 27 `MenuBarAgent` 菜单栏截图与回退图标统一适配到当前菜单栏高度，裁剪矩形限制在菜单栏范围内，并按菜单栏窗口位置匹配截图来源。
+- 恢复菜单栏切换按钮原有的实心模板箭头，布局条与回退图标继续跟随浅色／深色菜单栏外观。
 
 ### Upgrade notice / 升级说明
 
@@ -26,7 +24,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.4.8-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.4.9-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

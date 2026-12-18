@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.9
+
+- Normalize macOS 27 `MenuBarAgent` menu bar captures and fallback icons to the active menu bar height, clamp capture rectangles to the menu bar bounds, and keep captures on the matching menu bar window.
+- Restore the original filled template arrow for the menu bar toggle button and preserve light/dark menu bar appearance for layout strips and fallback icons.
+
+### 中文
+
+- 将 macOS 27 `MenuBarAgent` 菜单栏截图与回退图标统一适配到当前菜单栏高度，裁剪矩形限制在菜单栏范围内，并按菜单栏窗口位置匹配截图来源。
+- 恢复菜单栏切换按钮原有的实心模板箭头，布局条与回退图标继续跟随浅色／深色菜单栏外观。
+
 ## 0.4.8
 
 - Strip the opaque frosted menu bar backdrop from macOS 27 layer-24 `MenuBarAgent` captures, adapt the menu bar layout strip and fallback icons to light and dark menu bars, and replace the menu bar toggle icon with native SF Symbol chevrons (`chevron.left` / `chevron.right`).
