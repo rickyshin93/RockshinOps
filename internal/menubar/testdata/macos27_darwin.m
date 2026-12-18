@@ -1,0 +1,359 @@
+#import <Cocoa/Cocoa.h>
+#import <ApplicationServices/ApplicationServices.h>
+
+@interface MockRunningApp27 : NSObject
+@property NSString *bundleIdentifier;
+@property NSString *localizedName;
+@property pid_t processIdentifier;
+@property NSImage *icon;
+@property NSURL *bundleURL;
+@end
+@implementation MockRunningApp27
+@end
+
+static NSMutableArray<MockRunningApp27 *> *mockApps;
+static BOOL mockAXTrusted = YES;
+static BOOL mockScreenRecording = NO;
+static NSArray<NSDictionary *> *mockSlots;
+static BOOL mockRejectAssessment = NO;
+static int mockActivateCount = 0;
+static int mockInvalidateCount = 0;
+static NSArray<NSNumber *> *lastAllowedSystem = nil;
+static NSArray<NSString *> *lastAllowedBundles = nil;
+static int mockAXPressCount = 0;
+static int mockAXPressFail = 0;
+
+@interface MockAssertion27 : NSObject
+@property BOOL invalidated;
+@end
+@implementation MockAssertion27
+@end
+
+@interface MockWorkspace27 : NSObject
+@end
+@implementation MockWorkspace27
+- (NSArray *)runningApplications { return mockApps; }
+- (NSNotificationCenter *)notificationCenter { return [NSNotificationCenter new]; }
+- (void)addObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath options:(NSKeyValueObservingOptions)options context:(void *)context {}
+- (void)removeObserver:(NSObject *)observer forKeyPath:(NSString *)keyPath {}
+- (NSImage *)iconForFile:(NSString *)path { return nil; }
+- (BOOL)accessibilityDisplayShouldReduceMotion { return YES; }
+- (NSRunningApplication *)frontmostApplication { return nil; }
+@end
+
+static MockWorkspace27 *sharedMockWorkspace;
+
+@interface NSWorkspace (MacOS27Fixture)
++ (NSWorkspace *)fixture27Workspace;
+@end
+@implementation NSWorkspace (MacOS27Fixture)
++ (NSWorkspace *)fixture27Workspace {
+    if (!sharedMockWorkspace) sharedMockWorkspace = [MockWorkspace27 new];
+    return (NSWorkspace *)sharedMockWorkspace;
+}
+@end
+
+@interface NSRunningApplication (MacOS27Fixture)
++ (NSArray<NSRunningApplication *> *)fixture27AppsWithBundleID:(NSString *)bundle;
+@end
+@implementation NSRunningApplication (MacOS27Fixture)
++ (NSArray<NSRunningApplication *> *)fixture27AppsWithBundleID:(NSString *)bundle {
+    NSMutableArray *res = [NSMutableArray new];
+    for (MockRunningApp27 *app in mockApps) {
+        if ([app.bundleIdentifier isEqualToString:bundle]) [res addObject:app];
+    }
+    return res;
+}
+@end
+
+@interface MockBundle27 : NSObject
+@end
+@implementation MockBundle27
+- (NSString *)bundleIdentifier { return @"dev.rockshinops.desktop"; }
+@end
+@interface NSBundle (MacOS27Fixture)
++ (NSBundle *)fixture27MainBundle;
+@end
+@implementation NSBundle (MacOS27Fixture)
++ (NSBundle *)fixture27MainBundle { return (NSBundle *)[MockBundle27 new]; }
+@end
+
+@interface Screen27 : NSObject
+@end
+@implementation Screen27
+- (NSRect)frame { return NSMakeRect(0, 0, 1440, 900); }
+- (NSRect)visibleFrame { return NSMakeRect(0, 0, 1440, 862); }
+- (NSEdgeInsets)safeAreaInsets { return NSEdgeInsetsMake(38, 0, 0, 0); }
+@end
+@interface NSScreen (MacOS27Fixture)
++ (NSArray<NSScreen *> *)fixture27Screens;
++ (NSScreen *)fixture27MainScreen;
+@end
+@implementation NSScreen (MacOS27Fixture)
++ (NSArray<NSScreen *> *)fixture27Screens { return @[(id)[Screen27 new]]; }
++ (NSScreen *)fixture27MainScreen { return (NSScreen *)[Screen27 new]; }
+@end
+
+@interface MockControlItem27 : NSObject
+@property(readonly) id button;
+@property NSString *autosaveName;
+@property NSStatusItemBehavior behavior;
+@end
+@interface MockControlButton27 : NSObject
+@property id target;
+@property SEL action;
+@property NSFocusRingType focusRingType;
+@property NSImage *image;
+@property NSString *accessibilityLabel;
+@property NSString *toolTip;
+@property(readonly) id cell;
+@property(readonly) id window;
+@property NSUInteger highlightsBy;
+@end
+@implementation MockControlButton27
+- (id)cell { return self; }
+- (id)window { return nil; }
+- (void)sendActionOn:(NSEventMask)mask {}
+- (NSAppearance *)effectiveAppearance { return nil; }
+@end
+@implementation MockControlItem27 { MockControlButton27 *_btn; }
+- (instancetype)init { if ((self = [super init])) { _btn = [MockControlButton27 new]; _autosaveName = @"RockshinOps.MenuBar.Toggle"; } return self; }
+- (id)button { return _btn; }
+@end
+
+@interface NSStatusBar (MacOS27Fixture)
++ (NSStatusBar *)fixture27SystemStatusBar;
+@end
+@interface MockStatusBar27 : NSObject
+@property int createdCount;
+@property int removedCount;
+@end
+@implementation MockStatusBar27
+- (id)statusItemWithLength:(CGFloat)length { self.createdCount++; return [MockControlItem27 new]; }
+- (void)removeStatusItem:(id)item { self.removedCount++; }
+- (CGFloat)thickness { return 24; }
+@end
+static MockStatusBar27 *mockStatusBar;
+@implementation NSStatusBar (MacOS27Fixture)
++ (NSStatusBar *)fixture27SystemStatusBar {
+    if (!mockStatusBar) mockStatusBar = [MockStatusBar27 new];
+    return (NSStatusBar *)mockStatusBar;
+}
+@end
+
+static AXError mockAXPerformAction(AXUIElementRef element, CFStringRef action) {
+    mockAXPressCount++;
+    return mockAXPressFail ? kAXErrorFailure : kAXErrorSuccess;
+}
+
+#define MB_CUSTOM_AGENT_SLOTS 1
+static NSArray<NSDictionary *> *MBScanAgentSlots(void) { return mockSlots; }
+
+#define MB_CUSTOM_ASSESSMENT 1
+static void MBActivateAssessment(NSArray<NSNumber *> *allowedSystemItems, NSArray<NSString *> *allowedBundles, void (^completion)(id assertion, NSError *error)) {
+    mockActivateCount++;
+    lastAllowedSystem = allowedSystemItems.copy;
+    lastAllowedBundles = allowedBundles.copy;
+    if (mockRejectAssessment) {
+        completion(nil, [NSError errorWithDomain:@"MockAssessment" code:403 userInfo:@{NSLocalizedDescriptionKey: @"entitlement required"}]);
+        return;
+    }
+    completion([MockAssertion27 new], nil);
+}
+static void MBInvalidateAssessment(id assertion) {
+    mockInvalidateCount++;
+    if ([assertion isKindOfClass:MockAssertion27.class]) ((MockAssertion27 *)assertion).invalidated = YES;
+}
+
+#define sharedWorkspace fixture27Workspace
+#define runningApplicationsWithBundleIdentifier fixture27AppsWithBundleID
+#define mainBundle fixture27MainBundle
+#define screens fixture27Screens
+#define mainScreen fixture27MainScreen
+#define systemStatusBar fixture27SystemStatusBar
+#define AXIsProcessTrusted() mockAXTrusted
+#define CGPreflightScreenCaptureAccess() mockScreenRecording
+#define AXUIElementPerformAction(el, act) mockAXPerformAction((el), (act))
+#define CGWindowListCopyWindowInfo(a, b) ((__bridge_retained CFArrayRef)@[@{(__bridge NSString *)kCGWindowNumber:@999,(__bridge NSString *)kCGWindowOwnerName:@"MenuBarAgent",(__bridge NSString *)kCGWindowName:@"Menubar",(__bridge NSString *)kCGWindowLayer:@24}])
+#import "../native_darwin.m"
+
+void rockshin_menubar_action(char *s) {}
+void rockshin_menubar_image(unsigned int wid, int pid, const char *s) {}
+
+static MockRunningApp27 *makeApp(NSString *bundle, NSString *name, pid_t pid) {
+    MockRunningApp27 *app = [MockRunningApp27 new];
+    app.bundleIdentifier = bundle;
+    app.localizedName = name;
+    app.processIdentifier = pid;
+    return app;
+}
+
+static NSDictionary *findItem(NSArray *items, NSString *name) {
+    for (NSDictionary *i in items) if ([i[@"name"] isEqualToString:name]) return i;
+    return nil;
+}
+
+int main(void) {
+    @autoreleasepool {
+        // Isolate UserDefaults state for deterministic test runs.
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"RockshinOps.MenuBar.Sections27"];
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"RockshinOps.MenuBar.Order27"];
+
+        mockApps = [@[
+            makeApp(@"dev.rockshinops.desktop", @"RockshinOps", 100),
+            makeApp(@"com.apple.MenuBarAgent", @"MenuBarAgent", 200),
+            makeApp(@"com.apple.controlcenter", @"Control Center", 201),
+            makeApp(@"com.tencent.xinWeChat", @"WeChat", 301),
+            makeApp(@"com.apphousekitchen.aldente-pro", @"AlDente", 302),
+            makeApp(@"com.zerotier.ZeroTier-One", @"ZeroTier", 303),
+        ] mutableCopy];
+
+        id fakeElement = [NSObject new];
+        NSArray<NSDictionary *> *allLiveSlots = @[
+            @{@"pid": @301, @"bundle": @"com.tencent.xinWeChat", @"owner": @"WeChat", @"identifier": @"", @"title": @"WeChat", @"desc": @"", @"x": @900, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
+            @{@"pid": @302, @"bundle": @"com.apphousekitchen.aldente-pro", @"owner": @"AlDente", @"identifier": @"", @"title": @"AlDente", @"desc": @"", @"x": @940, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
+            // ZeroTier-like non-AX app with empty title/desc/identifier
+            @{@"pid": @303, @"bundle": @"com.zerotier.ZeroTier-One", @"owner": @"ZeroTier", @"identifier": @"", @"title": @"", @"desc": @"", @"x": @980, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
+            // RockshinOps own toggle arrow
+            @{@"pid": @100, @"bundle": @"dev.rockshinops.desktop", @"owner": @"RockshinOps", @"identifier": @"RockshinOps.MenuBar.Toggle", @"title": @"", @"desc": @"", @"x": @1020, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
+            // Controllable Apple system items
+            @{@"pid": @200, @"bundle": @"com.apple.MenuBarAgent", @"owner": @"Control Center", @"identifier": @"com.apple.menuextra.battery", @"title": @"", @"desc": @"Battery", @"x": @1100, @"y": @0, @"width": @30, @"height": @24, @"element": fakeElement},
+            @{@"pid": @200, @"bundle": @"com.apple.MenuBarAgent", @"owner": @"Control Center", @"identifier": @"com.apple.menuextra.wifi", @"title": @"", @"desc": @"Wi-Fi", @"x": @1140, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
+            // Non-controllable Apple system items (fixed)
+            @{@"pid": @200, @"bundle": @"com.apple.MenuBarAgent", @"owner": @"Control Center", @"identifier": @"com.apple.menuextra.controlcenter", @"title": @"", @"desc": @"Control Center", @"x": @1200, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
+            @{@"pid": @200, @"bundle": @"com.apple.MenuBarAgent", @"owner": @"Control Center", @"identifier": @"com.apple.menuextra.clock", @"title": @"", @"desc": @"Clock", @"x": @1260, @"y": @0, @"width": @70, @"height": @24, @"element": fakeElement},
+            @{@"pid": @200, @"bundle": @"com.apple.MenuBarAgent", @"owner": @"Control Center", @"identifier": @"com.apple.Siri", @"title": @"", @"desc": @"Siri", @"x": @1340, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
+        ];
+        mockSlots = allLiveSlots;
+
+        manager = [MBManager new];
+        NSDictionary *settings = @{@"enabled": @YES, @"alwaysHidden": @YES, @"usePanel": @YES, @"rehideDelay": @15, @"temporaryRevealSeconds": @15, @"revealCheckInterval": @0.5, @"captureTimeoutSeconds": @5, @"divider": @"line", @"light": @{@"tint": @"none", @"shape": @"none"}, @"dark": @{@"tint": @"none", @"shape": @"none"}};
+        NSString *err = [manager apply:@{@"settings": settings, @"strings": @{}}];
+        if (err.length) { fprintf(stderr, "apply failed: %s\n", err.UTF8String); return 1; }
+        // On macOS 27 only the toggle control status item is created — no divider or always item!
+        if (!manager.control || manager.divider || manager.always || mockStatusBar.createdCount != 1) {
+            fprintf(stderr, "expected only control item on macOS 27 (created=%d, divider=%d, always=%d)\n", mockStatusBar.createdCount, manager.divider != nil, manager.always != nil);
+            return 2;
+        }
+        // Initially nothing is hidden, so no assessment assertion should be active yet.
+        if (mockActivateCount != 0 || manager.assessmentAssertion != nil) {
+            fprintf(stderr, "should not activate assessment when nothing is hidden\n"); return 3;
+        }
+
+        NSDictionary *st = [manager state];
+        NSArray *items = st[@"items"];
+        if (items.count != 9) { fprintf(stderr, "expected 9 items, got %lu\n", (unsigned long)items.count); return 4; }
+        NSDictionary *wechat = findItem(items, @"WeChat");
+        NSDictionary *aldente = findItem(items, @"AlDente");
+        NSDictionary *zerotier = findItem(items, @"ZeroTier");
+        NSDictionary *battery = findItem(items, @"Battery");
+        NSDictionary *wifi = findItem(items, @"Wi-Fi");
+        NSDictionary *clock = findItem(items, @"Clock");
+        NSDictionary *cc = findItem(items, @"Control Center");
+        NSDictionary *siri = findItem(items, @"Siri");
+        NSDictionary *toggle = findItem(items, @"展开或收起隐藏图标");
+        if (!wechat || !aldente || !zerotier || !battery || !wifi || !clock || !cc || !siri || !toggle) {
+            fprintf(stderr, "missing expected items in state\n"); return 5;
+        }
+        if (![wechat[@"movable"] boolValue] || ![zerotier[@"movable"] boolValue] || ![battery[@"movable"] boolValue] || ![wifi[@"movable"] boolValue]) {
+            fprintf(stderr, "third-party & controllable system items must be movable\n"); return 6;
+        }
+        if ([clock[@"movable"] boolValue] || [cc[@"movable"] boolValue] || [siri[@"movable"] boolValue] || [toggle[@"movable"] boolValue]) {
+            fprintf(stderr, "Clock, Control Center, Siri, and own toggle must be fixed\n"); return 7;
+        }
+
+        // 1. Reject moving fixed item (Clock)
+        NSDictionary *badMove = MBMove(@{@"id": clock[@"id"], @"pid": clock[@"pid"], @"section": @"hidden", @"before": @0, @"beforePID": @0});
+        if (![badMove[@"error"] isEqualToString:@"此系统图标位置固定，无法移动。"]) {
+            fprintf(stderr, "expected fixed item error, got: %s\n", [badMove[@"error"] UTF8String]); return 8;
+        }
+
+        // 2. Move WeChat -> hidden and Battery -> alwaysHidden
+        NSDictionary *m1 = MBMove(@{@"id": wechat[@"id"], @"pid": wechat[@"pid"], @"section": @"hidden", @"before": @0, @"beforePID": @0});
+        if ([m1[@"error"] length]) { fprintf(stderr, "move WeChat failed: %s\n", [m1[@"error"] UTF8String]); return 9; }
+        if (mockActivateCount != 1 || [lastAllowedBundles containsObject:@"com.tencent.xinWeChat"] || ![lastAllowedBundles containsObject:@"dev.rockshinops.desktop"] || ![lastAllowedBundles containsObject:@"com.apphousekitchen.aldente-pro"]) {
+            fprintf(stderr, "WeChat hide assertion wrong: count=%d bundles=%s\n", mockActivateCount, lastAllowedBundles.description.UTF8String); return 10;
+        }
+
+        NSDictionary *m2 = MBMove(@{@"id": battery[@"id"], @"pid": battery[@"pid"], @"section": @"alwaysHidden", @"before": @0, @"beforePID": @0});
+        if ([m2[@"error"] length]) { fprintf(stderr, "move Battery failed: %s\n", [m2[@"error"] UTF8String]); return 11; }
+        if (mockActivateCount != 2 || [lastAllowedSystem containsObject:@0] || ![lastAllowedSystem containsObject:@2] || ![lastAllowedSystem containsObject:@6] || ![lastAllowedSystem containsObject:@8]) {
+            fprintf(stderr, "Battery alwaysHidden assertion wrong: system=%s\n", lastAllowedSystem.description.UTF8String); return 12;
+        }
+        // Old assertion must be invalidated after new assertion activates (flicker-free swap)
+        if (mockInvalidateCount != 1) { fprintf(stderr, "expected 1 invalidated old assertion, got %d\n", mockInvalidateCount); return 13; }
+
+        // 3. Simulate MenuBarAgent actually hiding WeChat and Battery from AX live slots
+        NSMutableArray *afterHide = [NSMutableArray new];
+        for (NSDictionary *s in allLiveSlots) {
+            if ([s[@"bundle"] isEqualToString:@"com.tencent.xinWeChat"] || [s[@"identifier"] isEqualToString:@"com.apple.menuextra.battery"]) continue;
+            [afterHide addObject:s];
+        }
+        mockSlots = afterHide;
+        NSArray *cachedItems = [manager state][@"items"];
+        NSDictionary *cachedWeChat = findItem(cachedItems, @"WeChat");
+        NSDictionary *cachedBattery = findItem(cachedItems, @"Battery");
+        if (!cachedWeChat || ![cachedWeChat[@"section"] isEqualToString:@"hidden"] || !cachedBattery || ![cachedBattery[@"section"] isEqualToString:@"alwaysHidden"]) {
+            fprintf(stderr, "concealed items must remain in state from cache\n"); return 14;
+        }
+
+        // 4. Expand reveals hidden (WeChat allowed), keeps alwaysHidden (Battery excluded)
+        [manager expand];
+        if (![lastAllowedBundles containsObject:@"com.tencent.xinWeChat"] || [lastAllowedSystem containsObject:@0]) {
+            fprintf(stderr, "expand should reveal hidden but keep alwaysHidden concealed\n"); return 15;
+        }
+        // 5. Collapse re-hides WeChat
+        [manager collapse];
+        if ([lastAllowedBundles containsObject:@"com.tencent.xinWeChat"] || [lastAllowedSystem containsObject:@0]) {
+            fprintf(stderr, "collapse should conceal both hidden and alwaysHidden\n"); return 16;
+        }
+
+        // 6. Temporary single-item reveal via showItem:pid:click:NO
+        NSString *revealErr = [manager showItem:cachedWeChat[@"id"] pid:cachedWeChat[@"pid"] click:NO];
+        if (revealErr.length || ![lastAllowedBundles containsObject:@"com.tencent.xinWeChat"] || [lastAllowedSystem containsObject:@0]) {
+            fprintf(stderr, "temporary reveal failed: err=%s bundles=%s\n", revealErr.UTF8String, lastAllowedBundles.description.UTF8String); return 17;
+        }
+        // Restore re-conceals WeChat
+        [manager restoreTemporaryItem];
+        if ([lastAllowedBundles containsObject:@"com.tencent.xinWeChat"]) {
+            fprintf(stderr, "restoreTemporaryItem must re-hide WeChat\n"); return 18;
+        }
+
+        // 7. AXPress click on a live item (AlDente)
+        NSString *clickErr = [manager showItem:aldente[@"id"] pid:aldente[@"pid"] click:YES];
+        if (clickErr.length || mockAXPressCount != 1) {
+            fprintf(stderr, "AXPress click failed: err=%s count=%d\n", clickErr.UTF8String, mockAXPressCount); return 19;
+        }
+
+        // 8. Show all sections invalidates assertion completely
+        manager.showingAll = YES;
+        [manager expand];
+        if (manager.assessmentAssertion != nil) { fprintf(stderr, "showingAll must clear assertion\n"); return 20; }
+        [manager collapse];
+
+        // 9. Explicit error surfacing if macOS 27.4+ rejects assessment assertion
+        mockRejectAssessment = YES;
+        [manager syncAssessmentAssertion];
+        NSDictionary *rejectedState = [manager state];
+        if (![rejectedState[@"error"] isEqualToString:@"当前 macOS 版本拒绝了菜单栏隐藏请求，暂无法自动隐藏图标。"]) {
+            fprintf(stderr, "expected explicit rejection error, got: %s\n", [rejectedState[@"error"] UTF8String]); return 21;
+        }
+        mockRejectAssessment = NO;
+
+        // 10. Restart reconstruction from NSUserDefaults: new manager immediately knows WeChat & Battery are hidden!
+        [manager stop];
+        if (manager.assessmentAssertion != nil) { fprintf(stderr, "stop must invalidate assertion\n"); return 22; }
+        MBManager *restarted = [MBManager new];
+        [restarted apply:@{@"settings": settings, @"strings": @{}}];
+        NSArray *restartedItems = [restarted state][@"items"];
+        if (![findItem(restartedItems, @"WeChat")[@"section"] isEqualToString:@"hidden"] || ![findItem(restartedItems, @"Battery")[@"section"] isEqualToString:@"alwaysHidden"]) {
+            fprintf(stderr, "restarted manager must reconstruct concealed items from saved layout\n"); return 23;
+        }
+        [restarted stop];
+
+        // Clean up test keys from UserDefaults
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"RockshinOps.MenuBar.Sections27"];
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"RockshinOps.MenuBar.Order27"];
+    }
+    return 0;
+}

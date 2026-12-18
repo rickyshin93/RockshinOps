@@ -11,7 +11,10 @@ if ! command -v go >/dev/null 2>&1; then
 fi
 # RockshinOps uses C/Objective-C system APIs on macOS. Other targets use pure Go.
 case "$(go env GOOS)" in
-  darwin) export CGO_ENABLED=1 ;;
+  darwin)
+    export CGO_ENABLED=1
+    export MACOSX_DEPLOYMENT_TARGET=15.0
+    ;;
   *) export CGO_ENABLED=0 ;;
 esac
 exec ./node_modules/.bin/mygo "$@"

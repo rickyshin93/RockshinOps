@@ -9,7 +9,7 @@ import (
 
 func TestNativeItemsExcludeDisplayReplicas(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "items")
-	cmd := exec.Command("clang", "-fobjc-arc", "testdata/items_darwin.m", "events_darwin.m", "-framework", "Cocoa", "-framework", "ApplicationServices", "-framework", "ScreenCaptureKit", "-o", binary)
+	cmd := exec.Command("clang", "-fobjc-arc", "-DMB_FORCE_OS_MAJOR=15", "testdata/items_darwin.m", "events_darwin.m", "-framework", "Cocoa", "-framework", "ApplicationServices", "-framework", "ScreenCaptureKit", "-o", binary)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("compile native item regression: %v\n%s", err, output)
 	}
@@ -44,7 +44,7 @@ func TestNativeItemsExcludeDisplayReplicas(t *testing.T) {
 
 func TestNativeTemporaryMoveAndMenuTracking(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "move")
-	cmd := exec.Command("clang", "-fobjc-arc", "testdata/move_darwin.m", "-framework", "Cocoa", "-framework", "ApplicationServices", "-framework", "ScreenCaptureKit", "-o", binary)
+	cmd := exec.Command("clang", "-fobjc-arc", "-DMB_FORCE_OS_MAJOR=15", "testdata/move_darwin.m", "-framework", "Cocoa", "-framework", "ApplicationServices", "-framework", "ScreenCaptureKit", "-o", binary)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("compile menu move regression: %v\n%s", err, output)
 	}
@@ -55,12 +55,34 @@ func TestNativeTemporaryMoveAndMenuTracking(t *testing.T) {
 
 func TestNativeCaptureDeliveryAndRetry(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "capture")
-	cmd := exec.Command("clang", "-fobjc-arc", "testdata/capture_darwin.m", "events_darwin.m", "-framework", "Cocoa", "-framework", "ApplicationServices", "-framework", "ScreenCaptureKit", "-o", binary)
+	cmd := exec.Command("clang", "-fobjc-arc", "-DMB_FORCE_OS_MAJOR=15", "testdata/capture_darwin.m", "events_darwin.m", "-framework", "Cocoa", "-framework", "ApplicationServices", "-framework", "ScreenCaptureKit", "-o", binary)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("compile native capture regression: %v\n%s", err, output)
 	}
 	if output, err := exec.Command(binary).CombinedOutput(); err != nil {
 		t.Fatalf("native capture regression: %v\n%s", err, output)
+	}
+}
+
+func TestNativeMacOS26OwnerAttributionFallback(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "macos26")
+	cmd := exec.Command("clang", "-fobjc-arc", "-DMB_FORCE_OS_MAJOR=26", "testdata/macos26_darwin.m", "events_darwin.m", "-framework", "Cocoa", "-framework", "ApplicationServices", "-framework", "ScreenCaptureKit", "-o", binary)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("compile macOS 26 owner fallback regression: %v\n%s", err, output)
+	}
+	if output, err := exec.Command(binary).CombinedOutput(); err != nil {
+		t.Fatalf("macOS 26 owner fallback regression: %v\n%s", err, output)
+	}
+}
+
+func TestNativeMacOS27MenuBarAgentBackend(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "macos27")
+	cmd := exec.Command("clang", "-fobjc-arc", "-DMB_FORCE_OS_MAJOR=27", "testdata/macos27_darwin.m", "events_darwin.m", "-framework", "Cocoa", "-framework", "ApplicationServices", "-framework", "ScreenCaptureKit", "-o", binary)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("compile macOS 27 MenuBarAgent regression: %v\n%s", err, output)
+	}
+	if output, err := exec.Command(binary).CombinedOutput(); err != nil {
+		t.Fatalf("macOS 27 MenuBarAgent regression: %v\n%s", err, output)
 	}
 }
 

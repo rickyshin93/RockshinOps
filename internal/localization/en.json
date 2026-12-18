@@ -592,6 +592,7 @@
   "此分区没有图标": "No items in this section",
   "部分菜单栏图标捕获超时，可点击刷新重试。": "Some menu bar icons timed out. Click Refresh to try again.",
   "当前系统不支持菜单栏窗口捕获。": "This system does not support menu bar window capture.",
+  "当前 macOS 版本拒绝了菜单栏隐藏请求，暂无法自动隐藏图标。": "This macOS version rejected the menu bar hiding request. Automatic hiding is unavailable.",
   "无法捕获菜单栏图标：": "Could not capture menu bar icon: ",
   "需要辅助功能权限以操作菜单栏图标。": "Accessibility permission is required to move and open menu bar items.",
   "此图标已不在当前菜单栏中，请重新选择。": "This item is no longer in the current menu bar. Select it again.",

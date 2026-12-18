@@ -1,10 +1,325 @@
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <objc/message.h>
 #import <dlfcn.h>
 #import "events_darwin.h"
 
 extern void rockshin_menubar_action(char *action);
 extern void rockshin_menubar_image(unsigned int wid, int pid, const char *image);
+
+#ifndef MB_FORCE_OS_MAJOR
+static NSInteger MBOSMajorVersion(void) {
+    static NSInteger major = 0;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        major = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
+    });
+    return major;
+}
+#else
+static NSInteger MBOSMajorVersion(void) { return MB_FORCE_OS_MAJOR; }
+#endif
+static BOOL MBUsesMenuBarAgent(void) { return MBOSMajorVersion() >= 27; }
+static BOOL MBIsMacOS26(void) { return MBOSMajorVersion() == 26; }
+
+static uint32_t MBHashID(NSString *key) {
+    const char *s = key.UTF8String ?: "";
+    uint32_t h = 2166136261u;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+        h ^= (uint32_t)*p;
+        h *= 16777619u;
+    }
+    return h ? h : 1u;
+}
+static id MBAXCopyAttribute(AXUIElementRef el, CFStringRef attr) {
+    if (!el) return nil;
+    CFTypeRef val = NULL;
+    if (AXUIElementCopyAttributeValue(el, attr, &val) != kAXErrorSuccess || !val) return nil;
+    return CFBridgingRelease(val);
+}
+static NSString *MBAXString(AXUIElementRef el, CFStringRef attr) {
+    id val = MBAXCopyAttribute(el, attr);
+    return [val isKindOfClass:NSString.class] ? (NSString *)val : nil;
+}
+static CGRect MBAXFrame(AXUIElementRef el) {
+    id posVal = MBAXCopyAttribute(el, kAXPositionAttribute);
+    id sizeVal = MBAXCopyAttribute(el, kAXSizeAttribute);
+    if (!posVal || !sizeVal) return CGRectNull;
+    CGPoint pt = CGPointZero;
+    CGSize sz = CGSizeZero;
+    if (!AXValueGetValue((__bridge AXValueRef)posVal, kAXValueTypeCGPoint, &pt)) return CGRectNull;
+    if (!AXValueGetValue((__bridge AXValueRef)sizeVal, kAXValueTypeCGSize, &sz)) return CGRectNull;
+    return CGRectMake(pt.x, pt.y, sz.width, sz.height);
+}
+static NSInteger MBSystemItemID(NSString *bundle, NSString *identifier) {
+    if ([bundle isEqualToString:@"com.apple.TextInputMenuAgent"]) return 4;
+    if (!identifier.length) return -1;
+    if ([identifier isEqualToString:@"BentoBox"] || [identifier hasPrefix:@"BentoBox-"] || [identifier hasSuffix:@".controlcenter"]) return 8;
+    if ([identifier hasSuffix:@".battery"]) return 0;
+    if ([identifier hasSuffix:@".bluetooth"]) return 1;
+    if ([identifier hasSuffix:@".clock"]) return 2;
+    if ([identifier hasSuffix:@".display"] || [identifier hasSuffix:@".displays"]) return 3;
+    if ([identifier hasSuffix:@".textinput"] || [identifier hasSuffix:@".keyboard"]) return 4;
+    if ([identifier hasSuffix:@".sound"] || [identifier hasSuffix:@".volume"]) return 5;
+    if ([identifier hasSuffix:@".wifi"]) return 6;
+    if ([identifier hasSuffix:@".screen-mirroring"] || [identifier hasSuffix:@".screenmirroring"]) return 7;
+    return -1;
+}
+static NSString *MBSystemItemSymbol(NSInteger sysID) {
+    switch (sysID) {
+        case 0: return @"battery.100";
+        case 1: return @"dot.radiowaves.left.and.right";
+        case 2: return @"clock";
+        case 3: return @"display";
+        case 4: return @"keyboard";
+        case 5: return @"speaker.wave.2";
+        case 6: return @"wifi";
+        case 7: return @"rectangle.on.rectangle";
+        case 8: return @"switch.2";
+        default: return @"app.dashed";
+    }
+}
+static NSString *MBSystemItemDefaultName(NSInteger sysID) {
+    switch (sysID) {
+        case 0: return @"Battery";
+        case 1: return @"Bluetooth";
+        case 2: return @"Clock";
+        case 3: return @"Display";
+        case 4: return @"Input Sources";
+        case 5: return @"Sound";
+        case 6: return @"Wi-Fi";
+        case 7: return @"Screen Mirroring";
+        case 8: return @"Control Center";
+        default: return @"System";
+    }
+}
+static NSImage *MBFallbackIconForEntry(NSRunningApplication *app, NSInteger sysID, NSString *name) {
+    if (sysID >= 0) {
+        NSImage *sym = [NSImage imageWithSystemSymbolName:MBSystemItemSymbol(sysID) accessibilityDescription:name];
+        if (sym) {
+            NSImage *sized = [NSImage imageWithSize:NSMakeSize(22, 22) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+                [sym drawInRect:NSInsetRect(rect, 2, 2) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+                return YES;
+            }];
+            sized.template = YES;
+            return sized;
+        }
+    }
+    NSImage *raw = app.icon;
+    if (!raw && app.bundleURL.path.length) raw = [NSWorkspace.sharedWorkspace iconForFile:app.bundleURL.path];
+    if (!raw) return nil;
+    return [NSImage imageWithSize:NSMakeSize(22, 22) flipped:NO drawingHandler:^BOOL(NSRect rect) {
+        [raw drawInRect:rect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+        return YES;
+    }];
+}
+#ifndef MB_CUSTOM_AX_EXTRAS
+// On macOS 26 (Tahoe), WindowServer reports Control Center as the owner of third-party status windows.
+// Match AXExtrasMenuBar frames across running apps to recover real owner names.
+static NSArray<NSDictionary *> *MBAXExtrasList(void) {
+    if (!AXIsProcessTrusted()) return @[];
+    NSArray<NSRunningApplication *> *apps = NSWorkspace.sharedWorkspace.runningApplications;
+    NSMutableArray<NSDictionary *> *found = [NSMutableArray new];
+    NSLock *lock = [NSLock new];
+    dispatch_apply(apps.count, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t idx) {
+        @autoreleasepool {
+            NSRunningApplication *app = apps[idx];
+            NSString *bundle = app.bundleIdentifier ?: @"";
+            if ([bundle isEqualToString:@"com.apple.controlcenter"] || [bundle isEqualToString:@"com.apple.systemuiserver"]) return;
+            pid_t pid = app.processIdentifier;
+            if (pid <= 0) return;
+            AXUIElementRef appEl = AXUIElementCreateApplication(pid);
+            if (!appEl) return;
+            AXUIElementSetMessagingTimeout(appEl, 0.1);
+            id bar = MBAXCopyAttribute(appEl, CFSTR("AXExtrasMenuBar"));
+            CFRelease(appEl);
+            if (!bar) return;
+            NSArray *children = MBAXCopyAttribute((__bridge AXUIElementRef)bar, kAXChildrenAttribute);
+            if (![children isKindOfClass:NSArray.class] || !children.count) return;
+            NSString *owner = app.localizedName ?: bundle;
+            NSMutableArray *local = [NSMutableArray new];
+            for (id childObj in children) {
+                AXUIElementRef child = (__bridge AXUIElementRef)childObj;
+                CGRect frame = MBAXFrame(child);
+                if (CGRectIsNull(frame) || frame.size.width <= 0) continue;
+                NSString *title = MBAXString(child, kAXTitleAttribute) ?: MBAXString(child, kAXDescriptionAttribute) ?: @"";
+                [local addObject:@{@"x": @(frame.origin.x), @"y": @(frame.origin.y), @"pid": @(pid), @"owner": owner, @"title": title}];
+            }
+            if (local.count) {
+                [lock lock];
+                [found addObjectsFromArray:local];
+                [lock unlock];
+            }
+        }
+    });
+    return found;
+}
+#endif
+#ifndef MB_CUSTOM_AGENT_SLOTS
+static id MBUnwrapAgentSlot(id slotObj, pid_t agentPID, int depth) {
+    if (!slotObj || depth > 3) return slotObj;
+    AXUIElementRef slot = (__bridge AXUIElementRef)slotObj;
+    NSArray *children = MBAXCopyAttribute(slot, kAXChildrenAttribute);
+    if (![children isKindOfClass:NSArray.class] || !children.count) return slotObj;
+    for (id childObj in children) {
+        pid_t childPID = 0;
+        AXUIElementGetPid((__bridge AXUIElementRef)childObj, &childPID);
+        if (childPID > 0 && childPID != agentPID) return childObj;
+    }
+    for (id childObj in children) {
+        AXUIElementRef child = (__bridge AXUIElementRef)childObj;
+        AXUIElementSetMessagingTimeout(child, 0.05);
+        NSString *role = MBAXString(child, kAXRoleAttribute);
+        NSString *ident = MBAXString(child, kAXIdentifierAttribute);
+        if ([role isEqualToString:@"AXMenuBarItem"] || [role isEqualToString:@"AXButton"] || ident.length) return childObj;
+        id nested = MBUnwrapAgentSlot(childObj, agentPID, depth + 1);
+        if (nested && nested != childObj) return nested;
+    }
+    return children.firstObject;
+}
+static NSArray<NSDictionary *> *MBScanAgentSlots(void) {
+    if (!AXIsProcessTrusted()) return nil;
+    NSRunningApplication *agent = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.MenuBarAgent"].firstObject;
+    if (!agent) return nil;
+    pid_t agentPID = agent.processIdentifier;
+    AXUIElementRef agentEl = AXUIElementCreateApplication(agentPID);
+    if (!agentEl) return nil;
+    AXUIElementSetMessagingTimeout(agentEl, 0.25);
+    NSRunningApplication *ccApp = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.controlcenter"].firstObject;
+    NSString *controlCenterOwner = ccApp.localizedName ?: @"Control Center";
+    NSArray *windows = MBAXCopyAttribute(agentEl, kAXWindowsAttribute);
+    NSArray<NSDictionary *> *bestSlots = @[];
+    if ([windows isKindOfClass:NSArray.class]) {
+        for (id winObj in windows) {
+            AXUIElementRef win = (__bridge AXUIElementRef)winObj;
+            AXUIElementSetMessagingTimeout(win, 0.15);
+            NSArray *children = MBAXCopyAttribute(win, kAXChildrenAttribute);
+            if (![children isKindOfClass:NSArray.class] || !children.count) continue;
+            NSMutableArray<NSDictionary *> *parsed = [NSMutableArray new];
+            for (id slotObj in children) {
+                AXUIElementRef slot = (__bridge AXUIElementRef)slotObj;
+                AXUIElementSetMessagingTimeout(slot, 0.05);
+                CGRect slotFrame = MBAXFrame(slot);
+                if (CGRectIsNull(slotFrame) || slotFrame.size.width <= 0 || slotFrame.size.height <= 0 || slotFrame.size.height > 64 || slotFrame.origin.y > 100) continue;
+                id leafObj = MBUnwrapAgentSlot(slotObj, agentPID, 0);
+                AXUIElementRef leaf = (__bridge AXUIElementRef)leafObj;
+                pid_t leafPID = 0;
+                AXUIElementGetPid(leaf, &leafPID);
+                if (leafPID <= 0) leafPID = agentPID;
+                AXUIElementSetMessagingTimeout(leaf, 0.05);
+                NSString *role = MBAXString(leaf, kAXRoleAttribute) ?: @"";
+                if ([role isEqualToString:@"AXApplication"]) continue;
+                NSString *ident = MBAXString(leaf, kAXIdentifierAttribute) ?: @"";
+                NSString *desc = MBAXString(leaf, kAXDescriptionAttribute) ?: @"";
+                NSString *title = MBAXString(leaf, kAXTitleAttribute) ?: @"";
+                CGRect leafFrame = MBAXFrame(leaf);
+                CGRect frame = (!CGRectIsNull(leafFrame) && leafFrame.size.width > 0 && leafFrame.size.height > 0 && leafFrame.origin.y <= 100) ? leafFrame : slotFrame;
+                if (leafPID == agentPID) {
+                    if (!ident.length && !desc.length && !title.length && ![role isEqualToString:@"AXMenuBarItem"] && ![role isEqualToString:@"AXButton"]) continue;
+                    [parsed addObject:@{
+                        @"pid": @(agentPID), @"bundle": @"com.apple.MenuBarAgent", @"owner": controlCenterOwner,
+                        @"identifier": ident, @"title": title, @"desc": desc,
+                        @"x": @(frame.origin.x), @"y": @(frame.origin.y), @"width": @(frame.size.width), @"height": @(frame.size.height),
+                        @"element": leafObj
+                    }];
+                } else {
+                    NSRunningApplication *ownerApp = [NSRunningApplication runningApplicationWithProcessIdentifier:leafPID];
+                    NSString *bundle = ownerApp.bundleIdentifier ?: @"";
+                    NSString *owner = ownerApp.localizedName ?: bundle;
+                    [parsed addObject:@{
+                        @"pid": @(leafPID), @"bundle": bundle, @"owner": owner,
+                        @"identifier": ident, @"title": title, @"desc": desc,
+                        @"x": @(frame.origin.x), @"y": @(frame.origin.y), @"width": @(frame.size.width), @"height": @(frame.size.height),
+                        @"element": leafObj
+                    }];
+                }
+            }
+            if (parsed.count > bestSlots.count) bestSlots = parsed;
+        }
+    }
+    if (!bestSlots.count) {
+        id bar = MBAXCopyAttribute(agentEl, CFSTR("AXExtrasMenuBar"));
+        NSArray *barChildren = bar ? MBAXCopyAttribute((__bridge AXUIElementRef)bar, kAXChildrenAttribute) : nil;
+        if ([barChildren isKindOfClass:NSArray.class]) {
+            NSMutableArray<NSDictionary *> *parsed = [NSMutableArray new];
+            for (id itemObj in barChildren) {
+                AXUIElementRef item = (__bridge AXUIElementRef)itemObj;
+                CGRect frame = MBAXFrame(item);
+                if (CGRectIsNull(frame) || frame.size.width <= 0 || frame.origin.y > 100) continue;
+                id leafObj = MBUnwrapAgentSlot(itemObj, agentPID, 0);
+                AXUIElementRef leaf = (__bridge AXUIElementRef)leafObj;
+                pid_t leafPID = 0;
+                AXUIElementGetPid(leaf, &leafPID);
+                if (leafPID <= 0) leafPID = agentPID;
+                NSString *ident = MBAXString(leaf, kAXIdentifierAttribute) ?: @"";
+                NSString *desc = MBAXString(leaf, kAXDescriptionAttribute) ?: @"";
+                NSString *title = MBAXString(leaf, kAXTitleAttribute) ?: @"";
+                NSRunningApplication *ownerApp = leafPID == agentPID ? nil : [NSRunningApplication runningApplicationWithProcessIdentifier:leafPID];
+                NSString *bundle = leafPID == agentPID ? @"com.apple.MenuBarAgent" : (ownerApp.bundleIdentifier ?: @"");
+                NSString *owner = leafPID == agentPID ? controlCenterOwner : (ownerApp.localizedName ?: bundle);
+                [parsed addObject:@{
+                    @"pid": @(leafPID), @"bundle": bundle, @"owner": owner,
+                    @"identifier": ident, @"title": title, @"desc": desc,
+                    @"x": @(frame.origin.x), @"y": @(frame.origin.y), @"width": @(frame.size.width), @"height": @(frame.size.height),
+                    @"element": leafObj
+                }];
+            }
+            bestSlots = parsed;
+        }
+    }
+    CFRelease(agentEl);
+    return bestSlots;
+}
+#endif
+#ifndef MB_CUSTOM_ASSESSMENT
+static void MBActivateAssessment(NSArray<NSNumber *> *allowedSystemItems, NSArray<NSString *> *allowedBundles, void (^completion)(id assertion, NSError *error)) {
+    static BOOL loaded = NO;
+    static Class cfgClass = Nil;
+    static Class assertClass = Nil;
+    static SEL initSel = NULL;
+    static SEL activateSel = NULL;
+    static SEL invalidateSel = NULL;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *handle = dlopen("/System/Library/PrivateFrameworks/MenuBarClientCore.framework/MenuBarClientCore", RTLD_LAZY);
+        if (!handle) return;
+        cfgClass = NSClassFromString(@"MBAssessmentModeConfiguration");
+        assertClass = NSClassFromString(@"MBAssessmentModeAssertion");
+        initSel = NSSelectorFromString(@"initWithAllowedSystemItems:allowedBundleIdentifiers:");
+        activateSel = NSSelectorFromString(@"activateWithConfiguration:completionHandler:");
+        invalidateSel = NSSelectorFromString(@"invalidate");
+        loaded = cfgClass && assertClass
+            && [cfgClass instancesRespondToSelector:initSel]
+            && [assertClass instancesRespondToSelector:activateSel]
+            && [assertClass instancesRespondToSelector:invalidateSel];
+    });
+    if (!loaded) {
+        completion(nil, [NSError errorWithDomain:@"RockshinOps.MenuBar" code:1 userInfo:@{NSLocalizedDescriptionKey: @"MenuBarClientCore unavailable"}]);
+        return;
+    }
+    id (*initFn)(id, SEL, NSArray *, NSArray *) = (id (*)(id, SEL, NSArray *, NSArray *))objc_msgSend;
+    id cfg = initFn([cfgClass alloc], initSel, allowedSystemItems, allowedBundles);
+    id assertion = [assertClass new];
+    void (*activateFn)(id, SEL, id, void (^)(NSError *)) = (void (*)(id, SEL, id, void (^)(NSError *)))objc_msgSend;
+    activateFn(assertion, activateSel, cfg, ^(NSError *error) {
+        if (error) {
+            void (*invFn)(id, SEL) = (void (*)(id, SEL))objc_msgSend;
+            invFn(assertion, invalidateSel);
+            completion(nil, error);
+        } else {
+            completion(assertion, nil);
+        }
+    });
+}
+static void MBInvalidateAssessment(id assertion) {
+    if (!assertion) return;
+    SEL invalidateSel = NSSelectorFromString(@"invalidate");
+    if ([assertion respondsToSelector:invalidateSel]) {
+        void (*invFn)(id, SEL) = (void (*)(id, SEL))objc_msgSend;
+        invFn(assertion, invalidateSel);
+    }
+}
+#endif
 
 static id MBMain(id (^work)(void)) {
     if (NSThread.isMainThread) return work();
@@ -305,9 +620,18 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 @property NSTimer *rehideTimer;
 @property NSTimer *hoverTimer;
 @property NSString *lastError;
+@property NSString *assertionError;
 @property BOOL itemListUnavailable;
 @property BOOL searchMode;
 @property NSInteger selectedIndex;
+@property id assessmentAssertion;
+@property NSUInteger assertionGeneration;
+@property BOOL observingWorkspace;
+@property NSTimer *workspaceDebounceTimer;
+@property NSMutableDictionary<NSString *,NSString *> *sections27;
+@property NSMutableArray<NSString *> *order27;
+@property NSMutableDictionary<NSString *,NSMutableDictionary *> *agentCache;
+@property NSMutableSet<NSString *> *liveCapturedKeys;
 - (NSDictionary *)state;
 - (NSString *)apply:(NSDictionary *)payload;
 - (void)stop;
@@ -321,13 +645,21 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 - (void)localize:(NSDictionary *)strings;
 - (void)refreshAppearance;
 - (NSString *)restoreTemporaryItem;
+- (void)syncAssessmentAssertion;
+- (void)clearAssessmentAssertion;
+- (void)saveAgentLayout;
 @end
 
 @implementation MBManager
 - (instancetype)init {
     if ((self=[super init])) {
         _images=[NSMutableDictionary new]; _imageURLs=[NSMutableDictionary new]; _captureAttempts=[NSMutableDictionary new]; _strings=@{}; _lastError=@"";
+        _agentCache=[NSMutableDictionary new]; _liveCapturedKeys=[NSMutableSet new];
         NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+        NSDictionary *savedSections=[defaults dictionaryForKey:@"RockshinOps.MenuBar.Sections27"];
+        _sections27=savedSections ? savedSections.mutableCopy : [NSMutableDictionary new];
+        NSArray *savedOrder=[defaults arrayForKey:@"RockshinOps.MenuBar.Order27"];
+        _order27=savedOrder ? savedOrder.mutableCopy : [NSMutableArray new];
         // Seed first-run positions; AppKit owns subsequent user ordering.
         if(![defaults objectForKey:@"NSStatusItem Preferred Position rockshinops.storage"])
             [defaults setInteger:1 forKey:@"NSStatusItem Preferred Position rockshinops.storage"];
@@ -337,12 +669,123 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     }
     return self;
 }
+- (void)dealloc {
+    [self.workspaceDebounceTimer invalidate];
+    if(self.observingWorkspace){
+        @try { [NSWorkspace.sharedWorkspace removeObserver:self forKeyPath:@"runningApplications"]; } @catch (NSException *ignored) {}
+        self.observingWorkspace=NO;
+    }
+    if(self.assessmentAssertion){MBInvalidateAssessment(self.assessmentAssertion);self.assessmentAssertion=nil;}
+}
+- (void)saveAgentLayout {
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    [defaults setObject:self.sections27.copy forKey:@"RockshinOps.MenuBar.Sections27"];
+    [defaults setObject:self.order27.copy forKey:@"RockshinOps.MenuBar.Order27"];
+}
+- (void)clearAssessmentAssertion {
+    self.assertionGeneration++;
+    if(self.assessmentAssertion){
+        MBInvalidateAssessment(self.assessmentAssertion);
+        self.assessmentAssertion=nil;
+    }
+}
+- (void)syncAssessmentAssertion {
+    if(!MBUsesMenuBarAgent())return;
+    NSUInteger generation=++self.assertionGeneration;
+    if(!self.control || self.showingAll){
+        if(self.assessmentAssertion){MBInvalidateAssessment(self.assessmentAssertion);self.assessmentAssertion=nil;}
+        return;
+    }
+    BOOL alwaysEnabled=[self.settings[@"alwaysHidden"] boolValue];
+    BOOL hideHidden=!self.expanded;
+    BOOL hideAlways=alwaysEnabled && !self.showingAll;
+    NSString *ownBundle=NSBundle.mainBundle.bundleIdentifier ?: @"";
+    NSString *tempGroup=self.temporaryItem[@"groupKey"];
+    NSMutableSet<NSString *> *concealedBundles=[NSMutableSet new];
+    NSMutableSet<NSNumber *> *concealedSystem=[NSMutableSet new];
+    [self.sections27 enumerateKeysAndObjectsUsingBlock:^(NSString *groupKey, NSString *section, BOOL *stop) {
+        if(tempGroup && [tempGroup isEqualToString:groupKey])return;
+        BOOL conceal=(hideHidden && [section isEqualToString:@"hidden"])
+            || (hideAlways && [section isEqualToString:@"alwaysHidden"])
+            || (!alwaysEnabled && hideHidden && [section isEqualToString:@"alwaysHidden"]);
+        if(!conceal)return;
+        if([groupKey hasPrefix:@"app:"]){
+            NSString *bundle=[groupKey substringFromIndex:4];
+            if(bundle.length && ![bundle isEqualToString:ownBundle])[concealedBundles addObject:bundle];
+        } else if([groupKey hasPrefix:@"sys:"]){
+            NSInteger sysID=[[groupKey substringFromIndex:4] integerValue];
+            if(sysID>=0 && sysID<=8 && sysID!=2 && sysID!=8)[concealedSystem addObject:@(sysID)];
+        }
+    }];
+    if(!concealedBundles.count && !concealedSystem.count){
+        if(self.assessmentAssertion){MBInvalidateAssessment(self.assessmentAssertion);self.assessmentAssertion=nil;}
+        return;
+    }
+    NSMutableSet<NSString *> *allowedBundles=[NSMutableSet new];
+    if(ownBundle.length)[allowedBundles addObject:ownBundle];
+    for(NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications){
+        NSString *bundle=app.bundleIdentifier;
+        if(bundle.length && ![concealedBundles containsObject:bundle])[allowedBundles addObject:bundle];
+    }
+    for(NSDictionary *entry in self.agentCache.allValues){
+        NSString *bundle=entry[@"bundle"];
+        if(bundle.length && ![bundle isEqualToString:@"com.apple.MenuBarAgent"] && ![concealedBundles containsObject:bundle])[allowedBundles addObject:bundle];
+    }
+    NSMutableArray<NSNumber *> *allowedSystem=[NSMutableArray new];
+    for(NSInteger i=0;i<=8;i++){
+        if(![concealedSystem containsObject:@(i)])[allowedSystem addObject:@(i)];
+    }
+    __weak MBManager *weak=self;
+    MBActivateAssessment(allowedSystem, allowedBundles.allObjects, ^(id newAssertion, NSError *error) {
+        void (^finish)(void)=^{
+            MBManager *strong=weak;
+            if(!strong || strong.assertionGeneration!=generation){
+                if(newAssertion)MBInvalidateAssessment(newAssertion);
+                return;
+            }
+            if(error){
+                strong.assertionError=MBText(strong.strings,@"当前 macOS 版本拒绝了菜单栏隐藏请求，暂无法自动隐藏图标。");
+                strong.lastError=strong.assertionError;
+                if(strong.assessmentAssertion){MBInvalidateAssessment(strong.assessmentAssertion);strong.assessmentAssertion=nil;}
+            } else {
+                strong.assertionError=nil;
+                id old=strong.assessmentAssertion;
+                strong.assessmentAssertion=newAssertion;
+                if(old)MBInvalidateAssessment(old);
+            }
+        };
+        if(NSThread.isMainThread)finish();
+        else dispatch_async(dispatch_get_main_queue(),finish);
+    });
+}
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if([keyPath isEqualToString:@"runningApplications"]){
+        dispatch_async(dispatch_get_main_queue(),^{
+            if(!self.control || !self.assessmentAssertion)return;
+            [self.workspaceDebounceTimer invalidate];
+            self.workspaceDebounceTimer=[NSTimer scheduledTimerWithTimeInterval:0.35 target:self selector:@selector(workspaceAppsSettled:) userInfo:nil repeats:NO];
+        });
+        return;
+    }
+    [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+}
+- (void)workspaceAppsSettled:(NSTimer *)timer {
+    self.workspaceDebounceTimer=nil;
+    if(self.control && self.assessmentAssertion)[self syncAssessmentAssertion];
+}
 - (void)screenChanged:(NSNotification *)note { [self.captureAttempts removeAllObjects]; self.panelItems=nil; [self collapse]; [self refreshAppearance]; }
 - (CGFloat)hiddenLength {
     CGFloat width=0; for (NSScreen *screen in NSScreen.screens) width+=screen.frame.size.width;
     return width*2;
 }
 - (void)updateLengths {
+    if(MBUsesMenuBarAgent()){
+        self.control.button.image=MBControlImage();
+        self.control.button.accessibilityLabel=MBText(self.strings,@"展开或收起隐藏图标");
+        self.control.button.toolTip=MBText(self.strings,@"展开或收起隐藏图标");
+        [self syncAssessmentAssertion];
+        return;
+    }
     CGFloat hidden=self.expanded?20:[self hiddenLength],always=self.showingAll?20:[self hiddenLength];
     if(self.divider.length!=hidden)self.divider.length=hidden;
     if(self.always.length!=always)self.always.length=always;
@@ -429,7 +872,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     else if ([action isEqual:@"all"]) { self.showingAll=YES; [self expand]; }
     else if ([action isEqual:@"refresh"]) {
         self.lastError=@"";
-        if (!CGPreflightScreenCaptureAccess()) {
+        if (!MBUsesMenuBarAgent() && !CGPreflightScreenCaptureAccess()) {
             self.lastError=MBText(self.strings,@"展开栏需要屏幕录制权限以显示真实菜单栏图标。");
             NSAlert *alert=[NSAlert new]; alert.messageText=self.lastError; [alert runModal];
         } else [self refreshIcons];
@@ -491,14 +934,18 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     if (![settings[@"enabled"] boolValue]) { [self stop]; return nil; }
     NSEventMask buttons=NSEventMaskLeftMouseDown|NSEventMaskLeftMouseUp|NSEventMaskLeftMouseDragged|NSEventMaskRightMouseUp;
     __weak MBManager *weak=self;
+    BOOL agentMode=MBUsesMenuBarAgent();
+    BOOL freshEnable=!self.control;
     if(!self.control) {
         self.control=MBCreateStatusItem(@"RockshinOps.MenuBar.Toggle",26,@0);
         self.control.button.target=self; self.control.button.action=@selector(clicked:);
         self.control.button.focusRingType=NSFocusRingTypeNone;
         ((NSButtonCell *)self.control.button.cell).highlightsBy=NSNoCellMask;
         [self.control.button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];
-        self.divider=MBCreateStatusItem(@"RockshinOps.MenuBar.Hidden",20,@2);
-        self.divider.button.toolTip=MBText(self.strings,@"按住 Command 拖动图标到分区边界左侧以隐藏");
+        if(!agentMode) {
+            self.divider=MBCreateStatusItem(@"RockshinOps.MenuBar.Hidden",20,@2);
+            self.divider.button.toolTip=MBText(self.strings,@"按住 Command 拖动图标到分区边界左侧以隐藏");
+        }
         self.localMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:buttons handler:^NSEvent *(NSEvent *e){[weak event:e];return e;}];
     }
     BOOL hover=[settings[@"showOnHover"] boolValue];
@@ -508,8 +955,16 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         self.globalMonitor=[NSEvent addGlobalMonitorForEventsMatchingMask:global handler:^(NSEvent *e){[weak event:e];}];
     }
     [self syncLocalMotionMonitor];
-    if([settings[@"alwaysHidden"] boolValue] && !self.always)self.always=MBCreateStatusItem(@"RockshinOps.MenuBar.AlwaysHidden",20,nil);
-    if(![settings[@"alwaysHidden"] boolValue] && self.always) { MBSaveStatusItemPosition(self.always);[NSStatusBar.systemStatusBar removeStatusItem:self.always];self.always=nil; }
+    if(!agentMode) {
+        if([settings[@"alwaysHidden"] boolValue] && !self.always)self.always=MBCreateStatusItem(@"RockshinOps.MenuBar.AlwaysHidden",20,nil);
+        if(![settings[@"alwaysHidden"] boolValue] && self.always) { MBSaveStatusItemPosition(self.always);[NSStatusBar.systemStatusBar removeStatusItem:self.always];self.always=nil; }
+    } else {
+        if(!self.observingWorkspace){
+            [NSWorkspace.sharedWorkspace addObserver:self forKeyPath:@"runningApplications" options:0 context:NULL];
+            self.observingWorkspace=YES;
+        }
+        if(freshEnable)[self items];
+    }
     if((self.expanded || self.panel.presented) && ![previous[@"rehideDelay"] isEqual:settings[@"rehideDelay"]])[self armRehide];
     if(!hover){[self.hoverTimer invalidate];self.hoverTimer=nil;}
     if(self.expanded && [previous[@"hideAppMenus"] boolValue]!=[settings[@"hideAppMenus"] boolValue])
@@ -522,13 +977,20 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     self.panelItems=nil;
     [self.revealTimer invalidate];self.revealTimer=nil;
     self.temporaryItem=nil;self.temporaryWindows=nil;
+    [self.workspaceDebounceTimer invalidate];self.workspaceDebounceTimer=nil;
+    if(self.observingWorkspace){
+        @try { [NSWorkspace.sharedWorkspace removeObserver:self forKeyPath:@"runningApplications"]; } @catch (NSException *ignored) {}
+        self.observingWorkspace=NO;
+    }
+    self.assertionError=nil;
     // Snapshot every position before removing any item shifts its neighbors.
     MBSaveStatusItemPosition(self.control);MBSaveStatusItemPosition(self.divider);MBSaveStatusItemPosition(self.always);
-    [self collapse];
     if(self.control)[NSStatusBar.systemStatusBar removeStatusItem:self.control];
     if(self.divider)[NSStatusBar.systemStatusBar removeStatusItem:self.divider];
     if(self.always)[NSStatusBar.systemStatusBar removeStatusItem:self.always];
     self.control=nil;self.divider=nil;self.always=nil;
+    [self clearAssessmentAssertion];
+    [self collapse];
     if(self.globalMonitor) [NSEvent removeMonitor:self.globalMonitor]; if(self.localMonitor) [NSEvent removeMonitor:self.localMonitor];
     if(self.localMotionMonitor) [NSEvent removeMonitor:self.localMotionMonitor];
     self.globalMonitor=nil; self.localMonitor=nil; self.localMotionMonitor=nil;
@@ -562,7 +1024,162 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     self.itemListUnavailable=windows==nil;
     return windows ?: @[];
 }
-- (NSArray *)items { return [self itemsFromWindows:[self statusWindows]]; }
+- (NSArray *)items { return MBUsesMenuBarAgent() ? [self agentItems] : [self itemsFromWindows:[self statusWindows]]; }
+- (void)ensureFallbackIconForEntry:(NSDictionary *)entry app:(NSRunningApplication *)app {
+    NSArray *identity=@[entry[@"id"],entry[@"pid"]];
+    if([self.imageURLs[identity] length])return;
+    NSImage *icon=MBFallbackIconForEntry(app,[entry[@"sysID"] integerValue],entry[@"name"]);
+    if(!icon)return;
+    NSString *url=MBPNG(icon);
+    if(!url.length)return;
+    self.images[identity]=icon;
+    self.imageURLs[identity]=url;
+}
+- (NSArray *)agentItems {
+    if(!AXIsProcessTrusted()){self.itemListUnavailable=NO;return @[];}
+    NSArray<NSDictionary *> *slots=MBScanAgentSlots();
+    if(!slots){self.itemListUnavailable=YES;return @[];}
+    self.itemListUnavailable=NO;
+    NSString *ownBundle=NSBundle.mainBundle.bundleIdentifier ?: @"";
+    NSRunningApplication *ccApp=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.controlcenter"].firstObject;
+    NSString *controlCenterOwner=ccApp.localizedName ?: @"Control Center";
+    NSMutableDictionary<NSString *,NSRunningApplication *> *runningByBundle=[NSMutableDictionary new];
+    for(NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications){
+        if(app.bundleIdentifier.length)runningByBundle[app.bundleIdentifier]=app;
+    }
+    NSMutableSet<NSString *> *seenKeys=[NSMutableSet new];
+    NSMutableDictionary<NSString *,NSNumber *> *groupCounts=[NSMutableDictionary new];
+    for(NSDictionary *slot in slots){
+        pid_t pid=[slot[@"pid"] intValue];
+        NSString *bundle=slot[@"bundle"] ?: @"";
+        NSString *owner=slot[@"owner"] ?: @"";
+        NSString *ident=slot[@"identifier"] ?: @"";
+        NSString *desc=slot[@"desc"] ?: @"";
+        NSString *title=slot[@"title"] ?: @"";
+        NSInteger sysID=MBSystemItemID(bundle,ident);
+        NSString *groupKey=sysID>=0 ? [NSString stringWithFormat:@"sys:%ld",(long)sysID]
+            : (bundle.length ? [@"app:" stringByAppendingString:bundle] : [NSString stringWithFormat:@"pid:%d",pid]);
+        NSUInteger idx=[groupCounts[groupKey] unsignedIntegerValue];
+        groupCounts[groupKey]=@(idx+1);
+        NSString *itemKey=sysID>=0 ? groupKey
+            : ((ident.length && ![ident hasPrefix:@"Item-"]) ? [NSString stringWithFormat:@"%@::%@",groupKey,ident]
+                : [NSString stringWithFormat:@"%@::%lu",groupKey,(unsigned long)idx]);
+        [seenKeys addObject:itemKey];
+        BOOL isOwn=ownBundle.length && [bundle isEqualToString:ownBundle];
+        BOOL isAppleHost=[bundle isEqualToString:@"com.apple.MenuBarAgent"] || [bundle isEqualToString:@"com.apple.controlcenter"]
+            || [bundle isEqualToString:@"com.apple.systemuiserver"] || [bundle isEqualToString:@"com.apple.campo"];
+        BOOL movable=!isOwn && sysID!=2 && sysID!=8 && !(isAppleHost && sysID<0);
+        NSString *name=@"";
+        if(isOwn && ([ident isEqualToString:@"RockshinOps.MenuBar.Toggle"] || [desc containsString:MBText(self.strings,@"展开或收起隐藏图标")]))
+            name=MBText(self.strings,@"展开或收起隐藏图标");
+        else if(sysID==8) name=controlCenterOwner;
+        else if(desc.length && ![desc hasPrefix:@"Item-"]) name=desc;
+        else if(title.length && ![title hasPrefix:@"Item-"]) name=title;
+        else if(sysID>=0) name=MBSystemItemDefaultName(sysID);
+        else name=owner.length ? owner : bundle;
+        if(!owner.length) owner=sysID>=0 ? controlCenterOwner : name;
+        NSMutableDictionary *entry=self.agentCache[itemKey] ?: [NSMutableDictionary new];
+        entry[@"id"]=@(MBHashID(itemKey));
+        entry[@"pid"]=@(pid);
+        entry[@"bundle"]=bundle;
+        entry[@"groupKey"]=groupKey;
+        entry[@"itemKey"]=itemKey;
+        entry[@"sysID"]=@(sysID);
+        entry[@"name"]=name;
+        entry[@"owner"]=owner;
+        entry[@"x"]=slot[@"x"] ?: @0;
+        entry[@"y"]=slot[@"y"] ?: @0;
+        entry[@"width"]=slot[@"width"] ?: @24;
+        entry[@"height"]=slot[@"height"] ?: @24;
+        entry[@"movable"]=@(movable);
+        entry[@"live"]=@YES;
+        if(slot[@"element"])entry[@"element"]=slot[@"element"];
+        else [entry removeObjectForKey:@"element"];
+        self.agentCache[itemKey]=entry;
+    }
+    NSMutableArray<NSString *> *prune=[NSMutableArray new];
+    for(NSString *itemKey in self.agentCache.allKeys){
+        if([seenKeys containsObject:itemKey])continue;
+        NSMutableDictionary *entry=self.agentCache[itemKey];
+        entry[@"live"]=@NO;
+        [entry removeObjectForKey:@"element"];
+        NSString *groupKey=entry[@"groupKey"];
+        NSString *saved=self.sections27[groupKey] ?: @"visible";
+        BOOL concealed=![saved isEqualToString:@"visible"];
+        NSString *bundle=entry[@"bundle"] ?: @"";
+        NSInteger sysID=[entry[@"sysID"] integerValue];
+        if(concealed && sysID>=0){
+            continue;
+        } else if(concealed && bundle.length && runningByBundle[bundle]){
+            NSRunningApplication *app=runningByBundle[bundle];
+            entry[@"pid"]=@(app.processIdentifier);
+            if(app.localizedName.length)entry[@"owner"]=app.localizedName;
+            continue;
+        }
+        [prune addObject:itemKey];
+    }
+    for(NSString *key in prune)[self.agentCache removeObjectForKey:key];
+    // Reconstruct concealed items from saved layout on restart so the Layout editor & Panel show them immediately.
+    NSMutableSet<NSString *> *cachedGroups=[NSMutableSet new];
+    for(NSDictionary *entry in self.agentCache.allValues)[cachedGroups addObject:entry[@"groupKey"]];
+    [self.sections27 enumerateKeysAndObjectsUsingBlock:^(NSString *groupKey, NSString *section, BOOL *stop) {
+        if([section isEqualToString:@"visible"] || [cachedGroups containsObject:groupKey])return;
+        if([groupKey hasPrefix:@"app:"]){
+            NSString *bundle=[groupKey substringFromIndex:4];
+            if(!bundle.length || [bundle isEqualToString:ownBundle])return;
+            NSRunningApplication *app=runningByBundle[bundle];
+            if(!app)return;
+            NSString *itemKey=[groupKey stringByAppendingString:@"::0"];
+            NSString *owner=app.localizedName ?: bundle;
+            self.agentCache[itemKey]=[@{
+                @"id":@(MBHashID(itemKey)),@"pid":@(app.processIdentifier),@"bundle":bundle,
+                @"groupKey":groupKey,@"itemKey":itemKey,@"sysID":@(-1),
+                @"name":owner,@"owner":owner,@"x":@0,@"y":@0,@"width":@24,@"height":@24,
+                @"movable":@YES,@"live":@NO
+            } mutableCopy];
+        } else if([groupKey hasPrefix:@"sys:"]){
+            NSInteger sysID=[[groupKey substringFromIndex:4] integerValue];
+            if(sysID<0 || sysID>8 || sysID==2 || sysID==8)return;
+            NSString *name=MBSystemItemDefaultName(sysID);
+            self.agentCache[groupKey]=[@{
+                @"id":@(MBHashID(groupKey)),@"pid":@0,@"bundle":@"com.apple.MenuBarAgent",
+                @"groupKey":groupKey,@"itemKey":groupKey,@"sysID":@(sysID),
+                @"name":name,@"owner":controlCenterOwner,@"x":@0,@"y":@0,@"width":@24,@"height":@24,
+                @"movable":@YES,@"live":@NO
+            } mutableCopy];
+        }
+    }];
+    BOOL alwaysEnabled=[self.settings[@"alwaysHidden"] boolValue];
+    NSMutableDictionary<NSString *,NSNumber *> *orderRank=[NSMutableDictionary new];
+    for(NSUInteger i=0;i<self.order27.count;i++)orderRank[self.order27[i]]=@(i);
+    NSArray<NSDictionary *> *sortedEntries=[self.agentCache.allValues sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){
+        BOOL ma=[a[@"movable"] boolValue], mb=[b[@"movable"] boolValue];
+        if(ma!=mb)return ma ? NSOrderedAscending : NSOrderedDescending;
+        NSNumber *ra=orderRank[a[@"itemKey"]], *rb=orderRank[b[@"itemKey"]];
+        if(ra && rb && ![ra isEqual:rb])return [ra compare:rb];
+        if(ra && !rb)return NSOrderedAscending;
+        if(!ra && rb)return NSOrderedDescending;
+        NSComparisonResult xc=[a[@"x"] compare:b[@"x"]];
+        if(xc!=NSOrderedSame)return xc;
+        return [a[@"itemKey"] compare:b[@"itemKey"]];
+    }];
+    NSMutableArray *items=[NSMutableArray arrayWithCapacity:sortedEntries.count];
+    for(NSDictionary *entry in sortedEntries){
+        BOOL movable=[entry[@"movable"] boolValue];
+        NSString *saved=movable ? (self.sections27[entry[@"groupKey"]] ?: @"visible") : @"visible";
+        NSString *section=(!alwaysEnabled && [saved isEqualToString:@"alwaysHidden"]) ? @"hidden" : saved;
+        NSString *bundle=entry[@"bundle"] ?: @"";
+        NSRunningApplication *app=bundle.length ? runningByBundle[bundle] : nil;
+        [self ensureFallbackIconForEntry:entry app:app];
+        NSArray *identity=@[entry[@"id"],entry[@"pid"]];
+        [items addObject:@{
+            @"id":entry[@"id"],@"pid":entry[@"pid"],@"name":entry[@"name"],@"owner":entry[@"owner"],
+            @"section":section,@"image":self.imageURLs[identity] ?: @"",
+            @"x":entry[@"x"],@"width":entry[@"width"],@"movable":MBJSONBool(movable)
+        }];
+    }
+    return items;
+}
 - (NSArray *)itemsFromWindows:(NSArray *)windows {
     NSMutableArray *items=[NSMutableArray new];
     // Read boundaries and items from one WindowServer transaction. AppKit frames can lead it by a turn.
@@ -574,6 +1191,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     }
     NSSet *boundaries=[NSSet setWithArray:@[@(self.divider.button.window.windowNumber),@(self.always.button.window.windowNumber)]];
     CGFloat screenWidth=0;for(NSScreen *s in NSScreen.screens) screenWidth=MAX(screenWidth,s.frame.size.width);
+    NSArray<NSDictionary *> *axExtras=nil;
     for(NSDictionary *w in windows) {
         CGRect r=MBRect(w); NSNumber *wid=w[(__bridge NSString *)kCGWindowNumber];
         if([w[(__bridge NSString *)kCGWindowLayer] integerValue]!=NSStatusWindowLevel || r.size.width<=0 || r.size.width>screenWidth/2 || r.size.height>64 || [boundaries containsObject:wid]) continue;
@@ -592,6 +1210,17 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         else if([name hasPrefix:@"RockshinOps.MenuBar."])continue;
         NSString *owner=w[(__bridge NSString *)kCGWindowOwnerName] ?: app.localizedName ?: @"";
         NSString *bundle=app.bundleIdentifier ?: @"";
+        if(MBIsMacOS26() && [bundle isEqualToString:@"com.apple.controlcenter"] && (!rawName.length || [rawName hasPrefix:@"Item-"])){
+            if(!axExtras)axExtras=MBAXExtrasList();
+            for(NSDictionary *ax in axExtras){
+                if(fabs([ax[@"x"] doubleValue]-r.origin.x)<=3.0 && fabs([ax[@"y"] doubleValue]-r.origin.y)<=8.0){
+                    if([ax[@"owner"] length])owner=ax[@"owner"];
+                    if([ax[@"title"] length])name=ax[@"title"];
+                    else name=owner;
+                    break;
+                }
+            }
+        }
         BOOL controlCenterBento=[bundle isEqualToString:@"com.apple.controlcenter"] && ([rawName isEqualToString:@"BentoBox"] || [rawName hasPrefix:@"BentoBox-"]);
         if(!name.length || [name hasPrefix:@"Item-"] || (controlCenterBento && owner.length)) name=owner;
         NSString *section=@"visible";
@@ -645,7 +1274,80 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 - (void)captureImages:(BOOL)missingOnly {
     [self captureItems:[self items] missingOnly:missingOnly];
 }
+- (void)captureAgentItems:(NSArray *)items missingOnly:(BOOL)missingOnly {
+    if(self.capturing){ if(!missingOnly)self.refreshPending=YES; return; }
+    if(self.moving || self.activating)return;
+    if(!CGPreflightScreenCaptureAccess())return;
+    CGWindowID barWID=0;
+    for(NSDictionary *w in MBWindows()){
+        NSInteger layer=[w[(__bridge NSString *)kCGWindowLayer] integerValue];
+        NSString *name=w[(__bridge NSString *)kCGWindowName] ?: @"";
+        NSString *owner=w[(__bridge NSString *)kCGWindowOwnerName] ?: @"";
+        if(layer==24 && ([owner isEqualToString:@"MenuBarAgent"] || [name isEqualToString:@"Menubar"])){
+            barWID=[w[(__bridge NSString *)kCGWindowNumber] unsignedIntValue];
+            if([owner isEqualToString:@"MenuBarAgent"])break;
+        }
+    }
+    if(!barWID)return;
+    NSMutableArray<NSDictionary *> *targets=[NSMutableArray new];
+    for(NSDictionary *item in items){
+        NSNumber *wid=item[@"id"], *pid=item[@"pid"];
+        for(NSDictionary *entry in self.agentCache.allValues){
+            if(![entry[@"id"] isEqual:wid] || ![entry[@"pid"] isEqual:pid])continue;
+            if(![entry[@"live"] boolValue])break;
+            CGFloat w=[entry[@"width"] doubleValue], h=[entry[@"height"] doubleValue], y=[entry[@"y"] doubleValue];
+            if(w<=0 || h<=0 || y>100)break;
+            if(missingOnly && [self.liveCapturedKeys containsObject:entry[@"itemKey"]])break;
+            [targets addObject:entry.copy];
+            break;
+        }
+    }
+    if(!targets.count)return;
+    typedef CGImageRef (*CaptureWindows)(CGRect,CFArrayRef,CGWindowImageOption);
+    CaptureWindows capture=(CaptureWindows)dlsym(RTLD_DEFAULT,"CGWindowListCreateImageFromArray");
+    if(!capture)return;
+    self.capturing=YES;
+    NSUInteger generation=++self.captureGeneration;
+    __block NSInteger remaining=(NSInteger)targets.count;
+    __weak MBManager *weak=self;
+    double timeout=MAX(1.0,[self.settings[@"captureTimeoutSeconds"] doubleValue]);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(timeout*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        MBManager *strong=weak;if(!strong || strong.captureGeneration!=generation)return;
+        [strong finishCapture];
+    });
+    for(NSDictionary *entry in targets){
+        NSNumber *wid=entry[@"id"], *pid=entry[@"pid"];
+        NSString *itemKey=entry[@"itemKey"];
+        CGRect rect=CGRectMake([entry[@"x"] doubleValue],[entry[@"y"] doubleValue],[entry[@"width"] doubleValue],[entry[@"height"] doubleValue]);
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{ @autoreleasepool {
+            const void *value=(const void *)(uintptr_t)barWID;
+            CFArrayRef ids=CFArrayCreate(NULL,&value,1,NULL);
+            CGImageRef img=capture(rect,ids,kCGWindowImageBestResolution);
+            CFRelease(ids);
+            NSImage *result=nil;
+            if(img){
+                if(CGImageGetWidth(img)>0 && CGImageGetHeight(img)>0)
+                    result=[[NSImage alloc] initWithCGImage:img size:NSMakeSize(rect.size.width,rect.size.height)];
+                CGImageRelease(img);
+            }
+            NSString *url=MBPNG(result);
+            dispatch_async(dispatch_get_main_queue(),^{
+                MBManager *strong=weak;if(!strong || strong.captureGeneration!=generation)return;
+                if(url.length){
+                    NSArray *identity=@[wid,pid];
+                    strong.images[identity]=result;
+                    strong.imageURLs[identity]=url;
+                    [strong.liveCapturedKeys addObject:itemKey];
+                    for(MBItemButton *button in strong.panelButtons)if(button.tag==wid.integerValue && button.itemPID==pid.intValue){button.image=result;if(!strong.searchMode)button.title=@"";button.needsDisplay=YES;}
+                    rockshin_menubar_image(wid.unsignedIntValue,pid.intValue,url.UTF8String);
+                }
+                if(--remaining==0)[strong finishCapture];
+            });
+        }});
+    }
+}
 - (void)captureItems:(NSArray *)items missingOnly:(BOOL)missingOnly {
+    if(MBUsesMenuBarAgent()){[self captureAgentItems:items missingOnly:missingOnly];return;}
     if(self.capturing) { if(!missingOnly)self.refreshPending=YES;return; }
     if(self.moving || self.activating)return;
     if(!CGPreflightScreenCaptureAccess()){[self.captureAttempts removeAllObjects];return;}
@@ -741,7 +1443,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     if(search)self.selectedIndex=0;
     self.searchMode=search;
     self.panelNotice=nil;
-    if(!CGPreflightScreenCaptureAccess()){
+    if(!MBUsesMenuBarAgent() && !CGPreflightScreenCaptureAccess()){
         self.panelNotice=MBText(self.strings,@"展开栏需要屏幕录制权限以显示真实菜单栏图标。");
         self.lastError=self.panelNotice;
         self.panelItems=nil;
@@ -773,6 +1475,16 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     if(!reuse && !self.itemListUnavailable){[self capturePanelItems];return;}
     // A warm open can paint immediately. A failed cold read gets one fresh snapshot.
     NSUInteger revision=self.panel.visibilityRevision;
+    if(MBUsesMenuBarAgent()){
+        dispatch_async(dispatch_get_main_queue(),^{
+            if(!self.panel.presented || revision!=self.panel.visibilityRevision)return;
+            NSArray *fresh=[self agentItems];
+            if(self.itemListUnavailable)return;
+            [self reconcilePanel:fresh];
+            [self capturePanelItems];
+        });
+        return;
+    }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         NSArray *windows=[self registeredWindows];
         dispatch_async(dispatch_get_main_queue(),^{
@@ -890,6 +1602,18 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 - (void)positionPanel:(NSSize)size {
     NSScreen *screen=self.control.button.window.screen ?: NSScreen.mainScreen;
     NSRect anchor=self.control.button.window.frame;
+    if(MBUsesMenuBarAgent() && (NSIsEmptyRect(anchor) || !self.control.button.window.screen || anchor.origin.y<NSMaxY(screen.frame)-80)){
+        CGFloat barHeight=MAX(NSStatusBar.systemStatusBar.thickness,screen.safeAreaInsets.top);
+        CGFloat anchorX=NSEvent.mouseLocation.x;
+        NSString *ownBundle=NSBundle.mainBundle.bundleIdentifier ?: @"";
+        for(NSDictionary *entry in self.agentCache.allValues){
+            if([entry[@"live"] boolValue] && ownBundle.length && [entry[@"bundle"] isEqualToString:ownBundle] && [entry[@"width"] doubleValue]>0){
+                anchorX=[entry[@"x"] doubleValue]+[entry[@"width"] doubleValue]/2;
+                break;
+            }
+        }
+        anchor=NSMakeRect(anchorX-13,NSMaxY(screen.frame)-barHeight,26,barHeight);
+    }
     CGFloat x=MAX(NSMinX(screen.visibleFrame)+12,MIN(NSMidX(anchor)-size.width/2,NSMaxX(screen.visibleFrame)-size.width-12));
     [self.panel setFrame:NSMakeRect(x,NSMinY(anchor)-size.height-5,size.width,size.height) display:NO];
 }
@@ -945,6 +1669,15 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     @finally {MBMain(^id{self.activating=NO;return nil;});}
 }
 - (NSString *)restoreTemporaryItem {
+    if(MBUsesMenuBarAgent()){
+        return MBMain(^id{
+            [self.revealTimer invalidate];self.revealTimer=nil;
+            if(!self.temporaryItem)return nil;
+            self.temporaryItem=nil;self.temporaryWindows=nil;
+            [self syncAssessmentAssertion];
+            return nil;
+        });
+    }
     __block NSString *lookupError=nil;
     NSDictionary *payload=MBMain(^id{
         if(!self.temporaryItem)return nil;
@@ -988,7 +1721,99 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         });
     });
 }
+- (NSString *)showAgentItem:(NSNumber *)wid pid:(NSNumber *)pid click:(BOOL)openMenu {
+    __block NSString *error=nil;
+    __block NSDictionary *entry=nil;
+    __block BOOL needsReveal=NO;
+    __block BOOL shown=NO;
+    MBMain(^id{
+        if(!self.control)error=MBText(self.strings,@"请先启用菜单栏管理");
+        else if(!AXIsProcessTrusted())error=MBText(self.strings,@"需要辅助功能权限以操作菜单栏图标。");
+        else if(self.activating || self.moving)error=MBText(self.strings,@"正在调整菜单栏图标，请稍后重试。");
+        else if(self.temporaryItem && [self temporaryInterfaceVisible])error=MBText(self.strings,@"请先关闭当前图标菜单，再操作其他图标。");
+        if(!error)self.activating=YES;
+        return nil;
+    });
+    if(error)return error;
+    @try {
+        NSString *restoreError=[self restoreTemporaryItem];
+        if(restoreError.length)return restoreError;
+        MBMain(^id{
+            [self.panel dismiss];
+            [self items];
+            if(self.itemListUnavailable){error=MBText(self.strings,@"无法读取系统菜单栏图标列表，请稍后刷新。");return nil;}
+            for(NSDictionary *cached in self.agentCache.allValues){
+                if([cached[@"id"] isEqual:wid] && [cached[@"pid"] isEqual:pid]){entry=cached.copy;break;}
+            }
+            if(!entry){error=MBText(self.strings,@"此图标已不在当前菜单栏中，请重新选择。");return nil;}
+            NSString *groupKey=entry[@"groupKey"];
+            NSString *saved=self.sections27[groupKey] ?: @"visible";
+            needsReveal=![saved isEqualToString:@"visible"] && !self.expanded;
+            if(needsReveal){
+                self.temporaryItem=@{@"id":wid,@"pid":pid,@"groupKey":groupKey,@"section":saved};
+                self.temporaryWindows=MBVisibleWindowIDs(pid.intValue);
+                [self syncAssessmentAssertion];
+            }
+            return nil;
+        });
+        if(error)return error;
+        if(!openMenu){
+            shown=YES;
+            return nil;
+        }
+        // Wait briefly for MenuBarAgent to materialize a temporarily revealed item before pressing it.
+        CFAbsoluteTime deadline=CFAbsoluteTimeGetCurrent()+(needsReveal ? 0.35 : 0.0);
+        __block id liveElement=entry[@"element"];
+        __block CGRect frame=CGRectMake([entry[@"x"] doubleValue],[entry[@"y"] doubleValue],[entry[@"width"] doubleValue],[entry[@"height"] doubleValue]);
+        while(!liveElement && CFAbsoluteTimeGetCurrent()<deadline){
+            [NSThread sleepForTimeInterval:0.04];
+            MBMain(^id{
+                [self items];
+                NSDictionary *fresh=self.agentCache[entry[@"itemKey"]];
+                if(fresh && [fresh[@"live"] boolValue]){
+                    liveElement=fresh[@"element"];
+                    frame=CGRectMake([fresh[@"x"] doubleValue],[fresh[@"y"] doubleValue],[fresh[@"width"] doubleValue],[fresh[@"height"] doubleValue]);
+                    self.temporaryFrame=frame;
+                }
+                return nil;
+            });
+        }
+        if(liveElement){
+            AXError axErr=AXUIElementPerformAction((__bridge AXUIElementRef)liveElement, kAXPressAction);
+            if(axErr==kAXErrorSuccess){
+                shown=YES;
+                return nil;
+            }
+        }
+        if(frame.size.width>0 && frame.size.height>0 && frame.origin.y<=100){
+            CGEventSourceRef source=CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
+            CGPoint point=CGPointMake(CGRectGetMidX(frame),CGRectGetMidY(frame));
+            CGEventRef cursor=CGEventCreate(NULL);CGPoint previous=CGEventGetLocation(cursor);CFRelease(cursor);
+            for(int i=0;i<2;i++){
+                CGEventRef event=CGEventCreateMouseEvent(source,i==0?kCGEventLeftMouseDown:kCGEventLeftMouseUp,point,kCGMouseButtonLeft);
+                CGEventSetIntegerValueField(event,kCGMouseEventClickState,1);CGEventPost(kCGHIDEventTap,event);CFRelease(event);
+                [NSThread sleepForTimeInterval:0.08];
+            }
+            CGWarpMouseCursorPosition(previous);CFRelease(source);
+            shown=YES;
+            return nil;
+        }
+        return MBText(self.strings,@"无法打开此图标，请展开分区后从系统菜单栏点击。");
+    } @finally {
+        if(!shown && needsReveal)[self restoreTemporaryItem];
+        MBMain(^id{
+            self.activating=NO;
+            if(self.temporaryItem && !self.revealTimer){
+                self.revealDeadline=CFAbsoluteTimeGetCurrent()+[self.settings[@"temporaryRevealSeconds"] doubleValue];
+                self.revealTimer=[NSTimer timerWithTimeInterval:[self.settings[@"revealCheckInterval"] doubleValue] target:self selector:@selector(checkTemporaryItem:) userInfo:nil repeats:YES];
+                [NSRunLoop.mainRunLoop addTimer:self.revealTimer forMode:NSDefaultRunLoopMode];
+            }
+            return nil;
+        });
+    }
+}
 - (NSString *)showItem:(NSNumber *)wid pid:(NSNumber *)pid click:(BOOL)openMenu {
+    if(MBUsesMenuBarAgent())return [self showAgentItem:wid pid:pid click:openMenu];
     __block NSDictionary *selected=nil,*returnTo=nil;
     __block NSString *error=nil;
     __block CGWindowID boundary=0;
@@ -1112,8 +1937,9 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 - (NSDictionary *)state {
     NSArray *items=[self items];
     [self reconcilePanel:items];
-    for(NSDictionary *item in items)if(![item[@"image"] length]){[self captureItems:items missingOnly:YES];break;}
-    return @{@"capturing":MBJSONBool(self.capturing),@"supported":@YES,@"accessibility":MBJSONBool(AXIsProcessTrusted()),@"screenRecording":MBJSONBool(CGPreflightScreenCaptureAccess()),@"expanded":MBJSONBool(self.expanded),@"panelVisible":MBJSONBool(self.panel.presented),@"iceRunning":MBJSONBool(MBIceRunning()),@"items":items,@"error":self.itemListUnavailable?MBText(self.strings,@"无法读取系统菜单栏图标列表，请稍后刷新。"):(self.lastError ?: @"")};
+    for(NSDictionary *item in items)if(![item[@"image"] length] || (MBUsesMenuBarAgent() && CGPreflightScreenCaptureAccess())){[self captureItems:items missingOnly:YES];break;}
+    NSString *errorText=self.itemListUnavailable?MBText(self.strings,@"无法读取系统菜单栏图标列表，请稍后刷新。"):(self.lastError.length ? self.lastError : (self.assertionError ?: @""));
+    return @{@"capturing":MBJSONBool(self.capturing),@"supported":@YES,@"accessibility":MBJSONBool(AXIsProcessTrusted()),@"screenRecording":MBJSONBool(CGPreflightScreenCaptureAccess()),@"expanded":MBJSONBool(self.expanded),@"panelVisible":MBJSONBool(self.panel.presented),@"iceRunning":MBJSONBool(MBIceRunning()),@"items":items,@"error":errorText};
 }
 @end
 
@@ -1212,7 +2038,82 @@ static NSString *MBConfirmMove(NSDictionary *payload, BOOL append) {
         [NSThread sleepForTimeInterval:1.0/60];
     }
 }
+static NSDictionary *MBMove27(NSDictionary *payload) {
+    CGWindowID wid=[payload[@"id"] unsignedIntValue];
+    pid_t pid=[payload[@"pid"] intValue];
+    return MBMain(^id{
+        NSString *error=nil;
+        if(!manager.control)error=MBText(manager.strings,@"请先启用菜单栏管理");
+        else if(!AXIsProcessTrusted())error=MBText(manager.strings,@"需要辅助功能权限以操作菜单栏图标。");
+        else if(MBIceRunning())error=MBText(manager.strings,@"请先退出 Ice，避免两个菜单栏管理器同时运行。");
+        else if(manager.activating || manager.moving)error=MBText(manager.strings,@"正在调整菜单栏图标，请稍后重试。");
+        else if([payload[@"section"] isEqual:@"alwaysHidden"] && ![manager.settings[@"alwaysHidden"] boolValue])
+            error=MBText(manager.strings,@"请先启用始终隐藏分区。");
+        if(error){manager.lastError=error;return [manager state];}
+        NSArray *items=[manager agentItems];
+        if(manager.itemListUnavailable){manager.lastError=MBText(manager.strings,@"无法读取系统菜单栏图标列表，请稍后刷新。");return [manager state];}
+        NSDictionary *selected=nil,*before=nil;
+        NSString *section=payload[@"section"];
+        NSMutableArray *sectionItems=[NSMutableArray new];
+        for(NSDictionary *item in items){
+            if([item[@"id"] unsignedIntValue]==wid && [item[@"pid"] intValue]==pid)selected=item;
+            if(![item[@"section"] isEqual:section])continue;
+            if([item[@"id"] isEqual:payload[@"before"]] && [item[@"pid"] isEqual:payload[@"beforePID"]])before=item;
+            if([item[@"id"] unsignedIntValue]!=wid)[sectionItems addObject:item];
+        }
+        if(!selected)error=MBText(manager.strings,@"此图标已不在当前菜单栏中，请重新选择。");
+        else if(![selected[@"movable"] boolValue])error=MBText(manager.strings,@"此系统图标位置固定，无法移动。");
+        else if([payload[@"before"] unsignedIntValue] && !before)error=MBText(manager.strings,@"目标位置已变化，请重新选择。");
+        else if(before && [sectionItems indexOfObjectIdenticalTo:before]>MBTrailingFixedIndex(sectionItems))
+            error=MBText(manager.strings,@"无法将图标移动到固定系统图标之后。");
+        if(error){manager.lastError=error;return [manager state];}
+        NSDictionary *selectedEntry=nil,*beforeEntry=nil;
+        for(NSDictionary *e in manager.agentCache.allValues){
+            if([e[@"id"] unsignedIntValue]==wid && [e[@"pid"] intValue]==pid)selectedEntry=e;
+            if(before && [e[@"id"] isEqual:before[@"id"]] && [e[@"pid"] isEqual:before[@"pid"]])beforeEntry=e;
+        }
+        if(!selectedEntry){manager.lastError=MBText(manager.strings,@"此图标已不在当前菜单栏中，请重新选择。");return [manager state];}
+        NSString *groupKey=selectedEntry[@"groupKey"];
+        NSString *itemKey=selectedEntry[@"itemKey"];
+        if([section isEqualToString:@"visible"])[manager.sections27 removeObjectForKey:groupKey];
+        else manager.sections27[groupKey]=section;
+        // Rebuild deterministic itemKey order reflecting the move.
+        NSMutableArray<NSString *> *keys=[NSMutableArray new];
+        for(NSDictionary *item in items){
+            for(NSDictionary *e in manager.agentCache.allValues){
+                if([e[@"id"] isEqual:item[@"id"]] && [e[@"pid"] isEqual:item[@"pid"]]){
+                    if(![e[@"itemKey"] isEqualToString:itemKey])[keys addObject:e[@"itemKey"]];
+                    break;
+                }
+            }
+        }
+        if(beforeEntry){
+            NSUInteger idx=[keys indexOfObject:beforeEntry[@"itemKey"]];
+            if(idx!=NSNotFound)[keys insertObject:itemKey atIndex:idx];
+            else [keys addObject:itemKey];
+        } else {
+            BOOL append=[selected[@"section"] isEqual:section] || [payload[@"atEnd"] boolValue];
+            NSUInteger fixedStart=MBTrailingFixedIndex(sectionItems);
+            if(append && fixedStart>0){
+                NSDictionary *lastItem=sectionItems[fixedStart-1];
+                NSString *lastKey=nil;
+                for(NSDictionary *e in manager.agentCache.allValues)if([e[@"id"] isEqual:lastItem[@"id"]] && [e[@"pid"] isEqual:lastItem[@"pid"]]){lastKey=e[@"itemKey"];break;}
+                NSUInteger idx=lastKey?[keys indexOfObject:lastKey]:NSNotFound;
+                if(idx!=NSNotFound)[keys insertObject:itemKey atIndex:idx+1];
+                else [keys addObject:itemKey];
+            } else {
+                [keys insertObject:itemKey atIndex:0];
+            }
+        }
+        manager.order27=keys;
+        [manager saveAgentLayout];
+        manager.lastError=@"";
+        [manager syncAssessmentAssertion];
+        return [manager state];
+    });
+}
 static NSDictionary *MBMove(NSDictionary *payload) {
+    if(MBUsesMenuBarAgent())return MBMove27(payload);
     __block NSString *error=nil;
     __block CGPoint target;
     __block CGRect original=CGRectNull;
