@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode"
@@ -218,61 +219,86 @@ func (ix *Index) Build(ctx context.Context) error {
 	return ctx.Err()
 }
 
+func hashNameBytes(b []byte) uint64 {
+	h := uint64(len(b)) * 0x9e3779b185ebca87
+	for len(b) >= 8 {
+		h ^= binary.LittleEndian.Uint64(b)
+		h *= 0xbf58476d1ce4e5b9
+		h ^= h >> 31
+		b = b[8:]
+	}
+	if len(b) >= 4 {
+		h ^= uint64(binary.LittleEndian.Uint32(b))
+		h *= 0xbf58476d1ce4e5b9
+		h ^= h >> 31
+		b = b[4:]
+	}
+	for _, c := range b {
+		h = (h ^ uint64(c)) * 0x94d049bb133111eb
+	}
+	// MurmurHash3 fmix64 finalizer guarantees full bit avalanche for table masking.
+	h ^= h >> 33
+	h *= 0xff51afd7ed558ccd
+	h ^= h >> 33
+	h *= 0xc4ceb9fe1a85ec53
+	return h ^ (h >> 33)
+}
+
 // compactNames shares identical names after a full scan. Entry order matches
 // arena order, so packing in place cannot overwrite a name still to be read.
 func (ix *Index) compactNames() {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
+	entries := ix.entries
+	names := ix.names
 	tableSize := 16
-	target := len(ix.entries) * 2
+	target := len(entries) * 2
 	for tableSize < target {
 		tableSize <<= 1
 	}
-	slots := make([]int32, tableSize)
-	for i := range slots {
-		slots[i] = -1
-	}
+	// Store idx+1 so Go's zeroed allocation marks empty slots with no init loop.
+	slots := make([]uint32, tableSize)
 	mask := uint64(tableSize - 1)
 	var size uint32
-	for i := range ix.entries {
-		e := &ix.entries[i]
-		name := ix.names[e.name : e.name+uint32(e.nameLen)]
-		var h uint64 = 14695981039346656037
-		for _, b := range name {
-			h ^= uint64(b)
-			h *= 1099511628211
-		}
-		pos := h & mask
+	for i := range entries {
+		e := &entries[i]
+		nLen := uint32(e.nameLen)
+		name := names[e.name : e.name+nLen]
+		pos := hashNameBytes(name) & mask
 		matched := int32(-1)
 		for {
-			idx := slots[pos]
-			if idx < 0 {
+			slot := slots[pos]
+			if slot == 0 {
 				break
 			}
-			first := &ix.entries[idx]
-			if int(first.nameLen) == len(name) && bytes.Equal(ix.names[first.name:first.name+uint32(first.nameLen)], name) {
+			idx := int32(slot - 1)
+			first := &entries[idx]
+			if first.nameLen == e.nameLen && bytes.Equal(names[first.name:first.name+nLen], name) {
 				matched = idx
 				break
 			}
 			pos = (pos + 1) & mask
 		}
 		if matched >= 0 {
-			first := &ix.entries[matched]
+			first := &entries[matched]
 			first.flags |= flagSharedName
 			e.name = first.name
 			e.flags |= flagSharedName
 			continue
 		}
-		end := e.name + uint32(e.nameLen)
+		end := e.name + nLen
 		if e.flags&flagFolded != 0 {
-			end += 2 + uint32(binary.LittleEndian.Uint16(ix.names[end:]))
+			end += 2 + uint32(binary.LittleEndian.Uint16(names[end:]))
 		}
-		n := copy(ix.names[size:], ix.names[e.name:end])
+		span := end - e.name
+		if e.name != size {
+			copy(names[size:], names[e.name:end])
+		}
 		e.name = size
-		slots[pos] = int32(i)
-		size += uint32(n)
+		slots[pos] = uint32(i + 1)
+		size += span
 	}
-	ix.names = bytes.Clone(ix.names[:size])
+	ix.names = bytes.Clone(names[:size])
 	if cap(ix.entries) > len(ix.entries)+len(ix.entries)/16 {
 		ix.entries = slices.Clone(ix.entries)
 	}
@@ -706,12 +732,14 @@ func (ix *Index) Search(query string, limit int) []Match {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
 	n := len(ix.entries)
-	parts := runtime.GOMAXPROCS(0)
+	parts := min(runtime.GOMAXPROCS(0), max(1, n/4096))
 	best := make([][]candidate, parts)
+	var globalFloor atomic.Int32
 	var wg sync.WaitGroup
+	qLen := len(q)
 	for p := range parts {
 		wg.Go(func() {
-			var top []candidate
+			top := make([]candidate, 0, min(limit, 32))
 			// Compacted entries can share a name. Its score depends only on
 			// that name and the query. Path and recency still rank each entry.
 			var scores [2048]struct {
@@ -719,20 +747,32 @@ func (ix *Index) Search(query string, limit int) []Match {
 				score  uint16 // one above the actual score, with zero marking an empty slot
 			}
 			q0 := q[0]
-			for i := int32(p * n / parts); i < int32((p+1)*n/parts); i++ {
-				e := &ix.entries[i]
+			entries := ix.entries
+			start := int32(p * n / parts)
+			end := int32((p + 1) * n / parts)
+			localFloor := 0
+			for i := start; i < end; i++ {
+				e := &entries[i]
 				if e.flags&(flagDeleted|flagHidden) != 0 {
 					continue
 				}
-				minRaw := 0
-				if len(top) == limit {
-					if m := top[limit-1].score - 30; m > 0 {
-						minRaw = m
+				if int(e.nameLen) < qLen && e.flags&(flagFolded|flagSpelled) == 0 {
+					continue
+				}
+				floor := localFloor
+				if (i & 63) == 0 {
+					if gf := int(globalFloor.Load()); gf > floor {
+						floor = gf
+						localFloor = gf
 					}
+				}
+				minRaw := 0
+				if floor > 30 {
+					minRaw = floor - 30
 				}
 				if minRaw >= 700 && e.flags&flagSpelled == 0 {
 					lower := ix.lowerOf(i)
-					if len(lower) < len(q) {
+					if len(lower) < qLen {
 						continue
 					}
 					if e.flags&flagUpper == 0 {
@@ -758,7 +798,7 @@ func (ix *Index) Search(query string, limit int) []Match {
 				}
 				// Maximum possible final score is s + 30 (recency <= 30, depth penalty <= 0, hidden <= 0).
 				// Strict inequality preserves tie-breaking by entry index.
-				if len(top) == limit && s+30 < top[limit-1].score {
+				if floor > 0 && s+30 < floor {
 					continue
 				}
 				depth, hidden, ok := ix.above(i, folders)
@@ -769,7 +809,22 @@ func (ix *Index) Search(query string, limit int) []Match {
 				if hidden {
 					s -= hiddenPenalty
 				}
+				if floor > 0 && s < floor {
+					continue
+				}
 				top = insert(top, candidate{i, s}, limit)
+				if len(top) == limit && top[limit-1].score > localFloor {
+					localFloor = top[limit-1].score
+					for {
+						cur := globalFloor.Load()
+						if int32(localFloor) <= cur {
+							break
+						}
+						if globalFloor.CompareAndSwap(cur, int32(localFloor)) {
+							break
+						}
+					}
+				}
 			}
 			best[p] = top
 		})

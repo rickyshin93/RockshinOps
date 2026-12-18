@@ -26,6 +26,9 @@ static CGRect MBRect(NSDictionary *window) {
 static NSArray *MBWindows(void) {
     return CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID)) ?: @[];
 }
+static NSArray *MBOnscreenWindows(void) {
+    return CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly,kCGNullWindowID)) ?: @[];
+}
 static BOOL MBIceRunning(void) {
     return [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.jordanbaird.Ice"].count > 0;
 }
@@ -45,6 +48,7 @@ static NSUInteger MBTrailingFixedIndex(NSArray *items) {
 }
 static NSString *MBText(NSDictionary *strings, NSString *key) { return strings[key] ?: key; }
 static NSDictionary *MBMove(NSDictionary *payload);
+static NSString *MBVerifyMove(NSArray *items, NSDictionary *payload, BOOL append, NSDictionary *strings);
 static CGRect MBWindowFrame(CGWindowID wid, pid_t owner);
 static BOOL MBWaitForFrameChange(CGWindowID wid, CGRect initial);
 static NSImage *MBControlImage(void) {
@@ -67,7 +71,7 @@ static NSImage *MBControlImage(void) {
 }
 static NSSet *MBVisibleWindowIDs(pid_t pid) {
     NSMutableSet *ids=[NSMutableSet new];
-    for(NSDictionary *w in MBWindows())if([w[(__bridge NSString *)kCGWindowOwnerPID] intValue]==pid && [w[(__bridge NSString *)kCGWindowIsOnscreen] boolValue]) [ids addObject:w[(__bridge NSString *)kCGWindowNumber]];
+    for(NSDictionary *w in MBOnscreenWindows())if([w[(__bridge NSString *)kCGWindowOwnerPID] intValue]==pid) [ids addObject:w[(__bridge NSString *)kCGWindowNumber]];
     return ids;
 }
 static void MBSaveStatusItemPosition(NSStatusItem *item) {
@@ -94,6 +98,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 @property NSUInteger visibilityRevision;
 @property BOOL dismissing;
 @property(readonly) BOOL presented;
+@property(copy) void (^onDismiss)(void);
 - (void)present;
 - (void)dismiss;
 @end
@@ -113,6 +118,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 - (void)dismiss {
     if(!self.presented)return;
     self.dismissing=YES;
+    if(self.onDismiss)self.onDismiss();
     NSUInteger revision=++self.visibilityRevision;
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context){
         context.duration=NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion?0:0.1;
@@ -295,6 +301,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 @property NSArray<NSPanel *> *overlays;
 @property id globalMonitor;
 @property id localMonitor;
+@property id localMotionMonitor;
 @property NSTimer *rehideTimer;
 @property NSTimer *hoverTimer;
 @property NSString *lastError;
@@ -368,14 +375,24 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 - (void)rehide:(NSTimer *)timer {
     // Never retract an item while its app's menu is tracking or a mouse drag is active.
     BOOL tracking=[NSRunLoop.currentRunLoop.currentMode isEqual:NSEventTrackingRunLoopMode];
-    for (NSDictionary *w in MBWindows()) if ([w[(__bridge NSString *)kCGWindowNumber] integerValue]!=self.panel.windowNumber && [w[(__bridge NSString *)kCGWindowLayer] integerValue]==NSPopUpMenuWindowLevel && [w[(__bridge NSString *)kCGWindowIsOnscreen] boolValue]) tracking=YES;
+    for (NSDictionary *w in MBOnscreenWindows()) if ([w[(__bridge NSString *)kCGWindowNumber] integerValue]!=self.panel.windowNumber && [w[(__bridge NSString *)kCGWindowLayer] integerValue]==NSPopUpMenuWindowLevel) tracking=YES;
     if (tracking || NSEvent.pressedMouseButtons) { [self armRehide]; return; }
     [self collapse];
+}
+- (void)syncLocalMotionMonitor {
+    BOOL need=self.control && (self.panel.presented || [self.settings[@"showOnHover"] boolValue]);
+    if(need && !self.localMotionMonitor) {
+        __weak MBManager *weak=self;
+        self.localMotionMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskMouseMoved|NSEventMaskScrollWheel handler:^NSEvent *(NSEvent *e){[weak event:e];return e;}];
+    } else if(!need && self.localMotionMonitor) {
+        [NSEvent removeMonitor:self.localMotionMonitor];
+        self.localMotionMonitor=nil;
+    }
 }
 - (void)collapse {
     self.expanded=NO; self.showingAll=NO;
     [self updateHoveredButton:nil];
-    [self.panel dismiss]; [self.rehideTimer invalidate]; [self.hoverTimer invalidate];self.hoverTimer=nil;
+    [self.panel dismiss]; [self syncLocalMotionMonitor]; [self.rehideTimer invalidate]; [self.hoverTimer invalidate];self.hoverTimer=nil;
     [self setMenusHidden:NO]; [self updateLengths];
 }
 - (void)expand {
@@ -425,8 +442,11 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 }
 - (void)event:(NSEvent *)event {
     if(self.moving || self.activating)return;
+    BOOL motion=event.type==NSEventTypeMouseMoved || event.type==NSEventTypeScrollWheel;
+    BOOL hover=event.type==NSEventTypeMouseMoved && [self.settings[@"showOnHover"] boolValue];
+    if(motion && !hover && !self.panel.presented)return;
     NSPoint p=NSEvent.mouseLocation;
-    BOOL atBar=[self inMenuBar:p];
+    BOOL atBar=!motion && [self inMenuBar:p];
     if (event.type==NSEventTypeLeftMouseDragged && atBar && (event.modifierFlags & NSEventModifierFlagCommand) && [self.settings[@"showAllOnDrag"] boolValue]) {
         self.showingAll=YES; [self expand];
     }
@@ -437,7 +457,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         for(NSDictionary *w in MBWindows()) { CGRect r=MBRect(w); CGFloat top=NSMaxY(NSScreen.screens.firstObject.frame); if ([w[(__bridge NSString *)kCGWindowLayer] integerValue]==NSStatusWindowLevel && CGRectContainsPoint(r,CGPointMake(p.x,top-p.y))) occupied=YES; }
         if(!occupied) [self contextMenu];
     }
-    if((event.type==NSEventTypeMouseMoved || event.type==NSEventTypeScrollWheel) && self.panel.presented) {
+    if(motion && self.panel.presented) {
         NSPoint winPt=[self.panel convertPointFromScreen:p];
         MBItemButton *hit=nil;
         if(NSPointInRect(p,self.panel.frame)) {
@@ -448,7 +468,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         }
         [self updateHoveredButton:hit];
     }
-    if(event.type==NSEventTypeMouseMoved && [self.settings[@"showOnHover"] boolValue]) {
+    if(hover) {
         BOOL overControl=self.control.button.window && NSPointInRect(p,self.control.button.window.frame);
         if(overControl && !self.expanded && !self.panel.presented && !self.hoverTimer) self.hoverTimer=[NSTimer scheduledTimerWithTimeInterval:MAX(0.01,[self.settings[@"hoverDelay"] doubleValue]) target:self selector:@selector(hover:) userInfo:nil repeats:NO];
         if(!overControl) { [self.hoverTimer invalidate]; self.hoverTimer=nil; }
@@ -469,6 +489,8 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     NSDictionary *previous=self.settings;
     self.settings=settings; self.strings=payload[@"strings"] ?: @{};
     if (![settings[@"enabled"] boolValue]) { [self stop]; return nil; }
+    NSEventMask buttons=NSEventMaskLeftMouseDown|NSEventMaskLeftMouseUp|NSEventMaskLeftMouseDragged|NSEventMaskRightMouseUp;
+    __weak MBManager *weak=self;
     if(!self.control) {
         self.control=MBCreateStatusItem(@"RockshinOps.MenuBar.Toggle",26,@0);
         self.control.button.target=self; self.control.button.action=@selector(clicked:);
@@ -477,15 +499,19 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         [self.control.button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];
         self.divider=MBCreateStatusItem(@"RockshinOps.MenuBar.Hidden",20,@2);
         self.divider.button.toolTip=MBText(self.strings,@"按住 Command 拖动图标到分区边界左侧以隐藏");
-        NSEventMask mask=NSEventMaskMouseMoved|NSEventMaskScrollWheel|NSEventMaskLeftMouseDown|NSEventMaskLeftMouseUp|NSEventMaskLeftMouseDragged|NSEventMaskRightMouseUp;
-        __weak MBManager *weak=self;
-        self.globalMonitor=[NSEvent addGlobalMonitorForEventsMatchingMask:mask handler:^(NSEvent *e){[weak event:e];}];
-        self.localMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *e){[weak event:e];return e;}];
+        self.localMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:buttons handler:^NSEvent *(NSEvent *e){[weak event:e];return e;}];
     }
+    BOOL hover=[settings[@"showOnHover"] boolValue];
+    if(!self.globalMonitor || hover!=[previous[@"showOnHover"] boolValue]) {
+        if(self.globalMonitor)[NSEvent removeMonitor:self.globalMonitor];
+        NSEventMask global=hover ? buttons|NSEventMaskMouseMoved : buttons;
+        self.globalMonitor=[NSEvent addGlobalMonitorForEventsMatchingMask:global handler:^(NSEvent *e){[weak event:e];}];
+    }
+    [self syncLocalMotionMonitor];
     if([settings[@"alwaysHidden"] boolValue] && !self.always)self.always=MBCreateStatusItem(@"RockshinOps.MenuBar.AlwaysHidden",20,nil);
     if(![settings[@"alwaysHidden"] boolValue] && self.always) { MBSaveStatusItemPosition(self.always);[NSStatusBar.systemStatusBar removeStatusItem:self.always];self.always=nil; }
     if((self.expanded || self.panel.presented) && ![previous[@"rehideDelay"] isEqual:settings[@"rehideDelay"]])[self armRehide];
-    if(![settings[@"showOnHover"] boolValue]){[self.hoverTimer invalidate];self.hoverTimer=nil;}
+    if(!hover){[self.hoverTimer invalidate];self.hoverTimer=nil;}
     if(self.expanded && [previous[@"hideAppMenus"] boolValue]!=[settings[@"hideAppMenus"] boolValue])
         [self setMenusHidden:[settings[@"hideAppMenus"] boolValue]];
     [self updateLengths]; [self refreshAppearance];
@@ -504,7 +530,8 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     if(self.always)[NSStatusBar.systemStatusBar removeStatusItem:self.always];
     self.control=nil;self.divider=nil;self.always=nil;
     if(self.globalMonitor) [NSEvent removeMonitor:self.globalMonitor]; if(self.localMonitor) [NSEvent removeMonitor:self.localMonitor];
-    self.globalMonitor=nil; self.localMonitor=nil;
+    if(self.localMotionMonitor) [NSEvent removeMonitor:self.localMotionMonitor];
+    self.globalMonitor=nil; self.localMonitor=nil; self.localMotionMonitor=nil;
     for(NSPanel *p in self.overlays) [p orderOut:nil];self.overlays=@[];
 }
 // A removed status item can retain a WindowServer window at the same position
@@ -725,6 +752,8 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         self.panel.level=NSPopUpMenuWindowLevel;self.panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;
         self.panel.backgroundColor=NSColor.clearColor;self.panel.opaque=NO;self.panel.hasShadow=YES;
         self.panel.hidesOnDeactivate=NO;
+        __weak MBManager *weakPanel=self;
+        self.panel.onDismiss=^{ [weakPanel syncLocalMotionMonitor]; };
     }
     if(!reuse && !self.panelNotice){
         NSArray *items=[self items];
@@ -737,6 +766,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     if(reuse){[self updateHoveredButton:nil];[self positionPanel:self.panel.frame.size];if(search)[self selectPanelRow:0];}
     else [self renderPanel];
     [self.panel present];
+    [self syncLocalMotionMonitor];
     if(search) [self.panel makeFirstResponder:self.search];
     [self armRehide];
     if(self.panelNotice)return;
@@ -885,9 +915,9 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 - (BOOL)temporaryInterfaceVisible {
     pid_t pid=[self.temporaryItem[@"pid"] intValue];
     BOOL active=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==pid;
-    for(NSDictionary *w in MBWindows()) {
+    for(NSDictionary *w in MBOnscreenWindows()) {
         NSInteger layer=[w[(__bridge NSString *)kCGWindowLayer] integerValue];
-        if([w[(__bridge NSString *)kCGWindowOwnerPID] intValue]!=pid || ![w[(__bridge NSString *)kCGWindowIsOnscreen] boolValue]
+        if([w[(__bridge NSString *)kCGWindowOwnerPID] intValue]!=pid
             || layer==NSStatusWindowLevel || [self.temporaryWindows containsObject:w[(__bridge NSString *)kCGWindowNumber]])continue;
         if(layer==NSPopUpMenuWindowLevel)return YES;
         // A normal document opened by the app should not pin its icon indefinitely.
@@ -918,8 +948,9 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     __block NSString *lookupError=nil;
     NSDictionary *payload=MBMain(^id{
         if(!self.temporaryItem)return nil;
+        NSArray *items=[self items];
         BOOL exists=NO,beforeExists=NO;
-        for(NSDictionary *item in [self items]) {
+        for(NSDictionary *item in items) {
             if([item[@"id"] isEqual:self.temporaryItem[@"id"]] && [item[@"pid"] isEqual:self.temporaryItem[@"pid"]])exists=YES;
             if([item[@"id"] isEqual:self.temporaryItem[@"before"]] && [item[@"pid"] isEqual:self.temporaryItem[@"beforePID"]] && [item[@"section"] isEqual:self.temporaryItem[@"section"]])beforeExists=YES;
         }
@@ -928,11 +959,11 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
             return nil;
         }
         [self.revealTimer invalidate];self.revealTimer=nil;
-        if(!exists){
-            self.temporaryItem=nil;self.temporaryWindows=nil;return nil;
-        }
         NSMutableDictionary *result=self.temporaryItem.mutableCopy;
         if(!beforeExists){result[@"before"]=@0;result[@"beforePID"]=@0;}
+        if(!exists || !MBVerifyMove(items,result,!beforeExists,self.strings)){
+            self.temporaryItem=nil;self.temporaryWindows=nil;return nil;
+        }
         return result;
     });
     if(!payload)return lookupError;
@@ -950,10 +981,9 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         NSString *error=[self restoreTemporaryItem];
         MBMain(^id{
             self.activating=NO;
-            if(error.length){
-                self.lastError=error;
-                if(!self.temporaryItem){NSAlert *alert=[NSAlert new];alert.messageText=error;[alert runModal];}
-            }
+            // Background returns must not interrupt another app or a newly opened menu.
+            self.lastError=error ?: @"";
+            self.control.button.toolTip=error ?: MBText(self.strings,@"展开或收起隐藏图标");
             return nil;
         });
     });
@@ -1048,7 +1078,8 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
             if(self.temporaryItem && !self.revealTimer) {
                 self.revealDeadline=CFAbsoluteTimeGetCurrent()+[self.settings[@"temporaryRevealSeconds"] doubleValue];
                 self.revealTimer=[NSTimer timerWithTimeInterval:[self.settings[@"revealCheckInterval"] doubleValue] target:self selector:@selector(checkTemporaryItem:) userInfo:nil repeats:YES];
-                [NSRunLoop.mainRunLoop addTimer:self.revealTimer forMode:NSRunLoopCommonModes];
+                // A return inspects windows and may move an icon. Wait for menu tracking to finish.
+                [NSRunLoop.mainRunLoop addTimer:self.revealTimer forMode:NSDefaultRunLoopMode];
             }
             return nil;
         });
@@ -1127,8 +1158,9 @@ static CGRect MBWindowFrame(CGWindowID wid, pid_t owner) {
     for(NSDictionary *window in windows)if([window[(__bridge NSString *)kCGWindowNumber] unsignedIntValue]==wid && (!owner || [window[(__bridge NSString *)kCGWindowOwnerPID] intValue]==owner))return MBRect(window);
     return CGRectNull;
 }
+static const NSTimeInterval MBMoveTimeout=0.25;
 static BOOL MBWaitForFrameChange(CGWindowID wid, CGRect initial) {
-    CFAbsoluteTime deadline=CFAbsoluteTimeGetCurrent()+0.25;
+    CFAbsoluteTime deadline=CFAbsoluteTimeGetCurrent()+MBMoveTimeout;
     do {
         CGRect frame=MBWindowFrame(wid,0);
         if(!CGRectIsNull(frame) && !CGRectEqualToRect(frame,initial))return YES;
@@ -1165,6 +1197,20 @@ static NSString *MBVerifyMove(NSArray *items, NSDictionary *payload, BOOL append
         if(fixedStart==0 || section[fixedStart-1]!=moved)return unconfirmed;
     }
     return nil;
+}
+// WindowServer can report the new frame before the icon and its neighbors
+// reappear in the registered list. Observe the same gesture until it settles.
+static NSString *MBConfirmMove(NSDictionary *payload, BOOL append) {
+    CFAbsoluteTime deadline=CFAbsoluteTimeGetCurrent()+MBMoveTimeout;
+    for(;;) {
+        NSArray *windows=[manager registeredWindows];
+        NSString *error=MBMain(^id{
+            if(!windows)return MBText(manager.strings,@"无法读取系统菜单栏图标列表，请稍后刷新。");
+            return MBVerifyMove([manager itemsFromWindows:windows],payload,append,manager.strings);
+        });
+        if(!error || NSThread.isMainThread || CFAbsoluteTimeGetCurrent()>=deadline)return error;
+        [NSThread sleepForTimeInterval:1.0/60];
+    }
 }
 static NSDictionary *MBMove(NSDictionary *payload) {
     __block NSString *error=nil;
@@ -1240,12 +1286,13 @@ static NSDictionary *MBMove(NSDictionary *payload) {
             }
         }
         if(down)CFRelease(down);if(up)CFRelease(up);if(source)CFRelease(source);
+        if(received)error=MBConfirmMove(payload,append);
         MBMain(^id{
             if(!received)error=MBText(manager.strings,@"系统未确认移动事件，请检查辅助功能权限后重试。");
-            else error=MBVerifyMove([manager items],payload,append,manager.strings);
             manager.moving=NO;if(manager.expanded || manager.panel.presented)[manager armRehide];return nil;
         });
     }
+    if([payload[@"temporary"] boolValue])return @{@"error":error ?: @""};
     return MBMain(^id{manager.lastError=error ?: @"";return [manager state];});
 }
 char *rockshin_menubar_request(const char *request) {

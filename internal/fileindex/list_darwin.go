@@ -12,20 +12,35 @@ package fileindex
 #include <sys/vnode.h>
 #include <unistd.h>
 
-// lo_list_dir reads a directory with getattrlistbulk into a packed output buffer:
-//   [uint16 nameLen][uint8 isDir][uint32 modUnix][name bytes...]
-// Returns:
-//   >= 0: number of packed bytes written to *out_buf (caller frees *out_buf if non-NULL)
-//   -1:   open/read failed (errno saved to *out_errno)
-//   -2:   getattrlistbulk unsupported on this filesystem (caller should fall back)
-static int lo_list_dir(const char *path, void *scratch, size_t scratch_size, uint8_t **out_buf, int *out_count, int *out_errno) {
-    *out_buf = NULL;
-    *out_count = 0;
-    *out_errno = 0;
+#define LO_BULK_SCRATCH_SIZE (16 * 1024)
+#define LO_BULK_OUT_SIZE     (8 * 1024)
+#define LO_BULK_PATH_SIZE    4096
 
+typedef struct {
+    uint8_t  scratch[LO_BULK_SCRATCH_SIZE];
+    uint8_t  inline_out[LO_BULK_OUT_SIZE];
+    char     path[LO_BULK_PATH_SIZE];
+    uint8_t *heap_out;
+    int      out_count;
+    int      out_errno;
+} lo_bulk_ctx;
+
+// lo_list_dir_ctx reads a directory with getattrlistbulk into ctx->inline_out
+// (or ctx->heap_out if larger than LO_BULK_OUT_SIZE).
+// Packed record format: [uint16 nameLen][uint8 isDir][uint32 modUnix][name bytes...]
+// Returns:
+//   >= 0: number of packed bytes written
+//   -1:   open/read failed (errno saved to ctx->out_errno)
+//   -2:   getattrlistbulk unsupported on this filesystem (caller should fall back)
+static int lo_list_dir_ctx(lo_bulk_ctx *ctx, const char *override_path) {
+    ctx->heap_out = NULL;
+    ctx->out_count = 0;
+    ctx->out_errno = 0;
+
+    const char *path = override_path ? override_path : ctx->path;
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd < 0) {
-        *out_errno = errno;
+        ctx->out_errno = errno;
         return -1;
     }
 
@@ -34,14 +49,15 @@ static int lo_list_dir(const char *path, void *scratch, size_t scratch_size, uin
     al.bitmapcount = ATTR_BIT_MAP_COUNT;
     al.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_OBJTYPE | ATTR_CMN_MODTIME;
 
-    uint8_t *out = NULL;
+    uint8_t *out = ctx->inline_out;
     size_t out_len = 0;
-    size_t out_cap = 0;
+    size_t out_cap = LO_BULK_OUT_SIZE;
+    int on_heap = 0;
     int total = 0;
     int rc = 0;
 
     for (;;) {
-        int count = getattrlistbulk(fd, &al, scratch, scratch_size, 0);
+        int count = getattrlistbulk(fd, &al, ctx->scratch, LO_BULK_SCRATCH_SIZE, 0);
         if (count == 0) {
             break;
         }
@@ -50,13 +66,13 @@ static int lo_list_dir(const char *path, void *scratch, size_t scratch_size, uin
             if (err == ENOTSUP || err == ENOSYS || err == EINVAL) {
                 rc = -2;
             } else {
-                *out_errno = err;
+                ctx->out_errno = err;
                 rc = -1;
             }
             break;
         }
 
-        const uint8_t *cursor = (const uint8_t *)scratch;
+        const uint8_t *cursor = ctx->scratch;
         for (int i = 0; i < count; i++) {
             uint32_t rec_len = 0;
             memcpy(&rec_len, cursor, sizeof(rec_len));
@@ -114,14 +130,23 @@ static int lo_list_dir(const char *path, void *scratch, size_t scratch_size, uin
                 while (next_cap < out_len + need) {
                     next_cap *= 2;
                 }
-                uint8_t *grown = realloc(out, next_cap);
+                uint8_t *grown = NULL;
+                if (on_heap) {
+                    grown = realloc(out, next_cap);
+                } else {
+                    grown = malloc(next_cap);
+                    if (grown && out_len > 0) {
+                        memcpy(grown, out, out_len);
+                    }
+                }
                 if (!grown) {
-                    *out_errno = ENOMEM;
+                    ctx->out_errno = ENOMEM;
                     rc = -1;
                     break;
                 }
                 out = grown;
                 out_cap = next_cap;
+                on_heap = 1;
             }
             uint16_t nl = (uint16_t)name_len;
             uint8_t is_dir = (obj_type == VDIR) ? 1 : 0;
@@ -139,11 +164,15 @@ static int lo_list_dir(const char *path, void *scratch, size_t scratch_size, uin
 
     close(fd);
     if (rc < 0) {
-        free(out);
+        if (on_heap) {
+            free(out);
+        }
         return rc;
     }
-    *out_buf = out;
-    *out_count = total;
+    if (on_heap) {
+        ctx->heap_out = out;
+    }
+    ctx->out_count = total;
     return (int)out_len;
 }
 */
@@ -151,65 +180,86 @@ import "C"
 
 import (
 	"encoding/binary"
-	"sync"
 	"syscall"
 	"unsafe"
 )
 
-const bulkScratchSize = 32 * 1024
+var bulkCtxChan = make(chan *C.lo_bulk_ctx, 32)
 
-var bulkScratchPool = sync.Pool{
-	New: func() any {
-		buf := make([]byte, bulkScratchSize)
-		return &buf
-	},
+func acquireBulkCtx() *C.lo_bulk_ctx {
+	select {
+	case ctx := <-bulkCtxChan:
+		return ctx
+	default:
+		return (*C.lo_bulk_ctx)(C.malloc(C.sizeof_lo_bulk_ctx))
+	}
+}
+
+func releaseBulkCtx(ctx *C.lo_bulk_ctx) {
+	select {
+	case bulkCtxChan <- ctx:
+	default:
+		C.free(unsafe.Pointer(ctx))
+	}
 }
 
 // list reads a folder's regular files and subdirectories using macOS
 // getattrlistbulk to fetch names, types and mtimes in a single batched syscall.
 func list(abs string) ([]item, error) {
-	cpath := C.CString(abs)
-	defer C.free(unsafe.Pointer(cpath))
+	ctx := acquireBulkCtx()
+	defer releaseBulkCtx(ctx)
 
-	scratchPtr := bulkScratchPool.Get().(*[]byte)
-	defer bulkScratchPool.Put(scratchPtr)
-	scratch := *scratchPtr
+	var overridePath *C.char
+	if len(abs) < C.LO_BULK_PATH_SIZE {
+		dst := unsafe.Slice((*byte)(unsafe.Pointer(&ctx.path[0])), C.LO_BULK_PATH_SIZE)
+		n := copy(dst, abs)
+		dst[n] = 0
+	} else {
+		overridePath = C.CString(abs)
+		defer C.free(unsafe.Pointer(overridePath))
+	}
 
-	var outBuf *C.uint8_t
-	var outCount C.int
-	var outErrno C.int
-	n := C.lo_list_dir(cpath, unsafe.Pointer(&scratch[0]), C.size_t(len(scratch)), &outBuf, &outCount, &outErrno)
+	n := C.lo_list_dir_ctx(ctx, overridePath)
 	if n == -2 {
 		return listPortable(abs)
 	}
 	if n < 0 {
-		return nil, syscall.Errno(outErrno)
+		return nil, syscall.Errno(ctx.out_errno)
 	}
-	if outBuf == nil || outCount == 0 {
-		if outBuf != nil {
-			C.free(unsafe.Pointer(outBuf))
+	outCount := int(ctx.out_count)
+	if outCount == 0 {
+		if ctx.heap_out != nil {
+			C.free(unsafe.Pointer(ctx.heap_out))
 		}
 		return nil, nil
 	}
-	defer C.free(unsafe.Pointer(outBuf))
+	var raw []byte
+	if ctx.heap_out != nil {
+		defer C.free(unsafe.Pointer(ctx.heap_out))
+		raw = unsafe.Slice((*byte)(unsafe.Pointer(ctx.heap_out)), int(n))
+	} else {
+		raw = unsafe.Slice((*byte)(unsafe.Pointer(&ctx.inline_out[0])), int(n))
+	}
 
-	raw := unsafe.Slice((*byte)(unsafe.Pointer(outBuf)), int(n))
-	items := make([]item, 0, int(outCount))
+	items := make([]item, outCount)
 	// Copy all names into one shared string backing to avoid per-entry string allocations.
-	nameBytes := int(n) - int(outCount)*7
-	nameBuf := make([]byte, 0, nameBytes)
+	nameBytes := int(n) - outCount*7
+	nameBuf := make([]byte, nameBytes)
+	namePos := 0
+	itemIdx := 0
 	for pos := 0; pos < len(raw); {
 		nl := int(binary.LittleEndian.Uint16(raw[pos:]))
 		isDir := raw[pos+2] != 0
 		mod := binary.LittleEndian.Uint32(raw[pos+3:])
-		start := len(nameBuf)
-		nameBuf = append(nameBuf, raw[pos+7:pos+7+nl]...)
-		items = append(items, item{
-			name: unsafe.String(unsafe.SliceData(nameBuf[start:]), nl),
+		copy(nameBuf[namePos:], raw[pos+7:pos+7+nl])
+		items[itemIdx] = item{
+			name: unsafe.String(&nameBuf[namePos], nl),
 			mod:  mod,
 			dir:  isDir,
-		})
+		}
+		namePos += nl
+		itemIdx++
 		pos += 7 + nl
 	}
-	return items, nil
+	return items[:itemIdx], nil
 }

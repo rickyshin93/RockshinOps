@@ -5,7 +5,7 @@ import { sensorsView } from "./sensors-view";
 import { clipboardControls, clipboardFilters, clipboardView, type ClipboardViewState } from "./clipboard-view";
 import { listeningPorts, filterPorts, type PortScope } from "./ports";
 import { windowRows, type TableWindow } from "./table-window";
-import { trendTime } from "./history";
+import { historyRange, trendTime } from "./history";
 import { t, i18n } from "./i18n";
 import type { AppInfo, Snapshot, Trend, ProcessList, Connections, AppUsage, Process } from "./mygo";
 import { capacityParts, duration, escapeHTML as e, formatBytes, formatCapacity, formatMemory, formatRate, memoryParts, percent, rateParts, timeLabel } from "./format";
@@ -159,9 +159,11 @@ function overview(state: ViewState): string {
 }
 
 function trendStats(state: ViewState, key: TrendKey): { average: string; peak: string } {
-  const cutoff = Date.parse(state.snapshot!.updatedAt) - state.range * 1000;
+  const end = Date.parse(state.snapshot!.updatedAt);
+  const cutoff = end - state.range * 1000;
+  const [lo, hi] = historyRange(state.history, cutoff, end);
   let sum = 0, max = -Infinity, count = 0;
-  for (let i = 0; i < state.history.length; i++) {
+  for (let i = lo; i < hi; i++) {
     const p = state.history[i]!;
     if (trendTime(p) < cutoff) continue;
     const v = p[key];

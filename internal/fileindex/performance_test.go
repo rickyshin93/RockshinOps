@@ -53,3 +53,23 @@ func BenchmarkNameCompaction(b *testing.B) {
 		ix.compactNames()
 	}
 }
+
+func BenchmarkSearch(b *testing.B) {
+	ix := &Index{root: "/root", spelledAt: map[int32]spelledSpan{}}
+	ix.add(-1, "", 0, flagDir|flagHidden)
+	for i := range 200000 {
+		name := fmt.Sprintf("report-%05d.txt", i%80000)
+		if i%8 == 0 {
+			name = strings.ToUpper(name)
+		}
+		ix.add(0, name, 1700000000+uint32(i%86400), 0)
+	}
+	ix.compactNames()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		if len(ix.Search("report-00123", 20)) == 0 {
+			b.Fatal("expected matches")
+		}
+	}
+}

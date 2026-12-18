@@ -94,8 +94,47 @@ int lo_read_cpu(lo_cpu **out, int *count) {
 }
 
 static uint64_t cached_memsize = 0;
+static os_unfair_lock mib_lock = OS_UNFAIR_LOCK_INIT;
+static int mib_initialized = 0;
+static int swap_mib[4]; size_t swap_mib_len = 0;
+static int pressure_mib[4]; size_t pressure_mib_len = 0;
+static int boottime_mib[2] = {CTL_KERN, KERN_BOOTTIME};
+
+static void ensure_mibs(void) {
+    if (mib_initialized) return;
+    os_unfair_lock_lock(&mib_lock);
+    if (!mib_initialized) {
+        size_t len = 4;
+        if (sysctlnametomib("vm.swapusage", swap_mib, &len) == 0) swap_mib_len = len;
+        len = 4;
+        if (sysctlnametomib("kern.memorystatus_vm_pressure_level", pressure_mib, &len) == 0) pressure_mib_len = len;
+        if (!cached_memsize) cached_memsize = lo_sysctl_number("hw.memsize");
+        mib_initialized = 1;
+    }
+    os_unfair_lock_unlock(&mib_lock);
+}
+
+static int read_cpu_into(lo_cpu *out, int cap, int *count) {
+    natural_t cores = 0;
+    processor_info_array_t info;
+    mach_msg_type_number_t length = 0;
+    mach_port_t host = mach_host_self();
+    kern_return_t result = host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &cores, &info, &length);
+    mach_port_deallocate(mach_task_self(), host);
+    if (result != KERN_SUCCESS) return result;
+    int n = (int)cores;
+    if (n > cap) n = cap;
+    for (int i = 0; i < n; i++) {
+        out[i] = (lo_cpu){info[i * CPU_STATE_MAX + CPU_STATE_USER], info[i * CPU_STATE_MAX + CPU_STATE_SYSTEM],
+                          info[i * CPU_STATE_MAX + CPU_STATE_IDLE], info[i * CPU_STATE_MAX + CPU_STATE_NICE]};
+    }
+    vm_deallocate(mach_task_self(), (vm_address_t)info, length * sizeof(integer_t));
+    *count = n;
+    return 0;
+}
 
 lo_memory lo_read_memory(void) {
+    ensure_mibs();
     lo_memory m = {0};
     vm_statistics64_data_t v;
     mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
@@ -103,7 +142,6 @@ lo_memory lo_read_memory(void) {
     m.error = host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&v, &count);
     mach_port_deallocate(mach_task_self(), host);
     if (m.error) return m;
-    if (!cached_memsize) cached_memsize = lo_sysctl_number("hw.memsize");
     m.total = cached_memsize;
     if (!m.total) { m.error = EINVAL; return m; }
     uint64_t page = vm_kernel_page_size;
@@ -113,11 +151,17 @@ lo_memory lo_read_memory(void) {
     m.external = v.external_page_count * page;
     struct xsw_usage swap;
     size_t size = sizeof(swap);
-    if (sysctlbyname("vm.swapusage", &swap, &size, NULL, 0) == 0) {
+    int swap_res = swap_mib_len
+        ? sysctl(swap_mib, (u_int)swap_mib_len, &swap, &size, NULL, 0)
+        : sysctlbyname("vm.swapusage", &swap, &size, NULL, 0);
+    if (swap_res == 0) {
         m.swap_used = swap.xsu_used; m.swap_total = swap.xsu_total;
     } else { m.swap_error = errno; }
     size = sizeof(m.pressure);
-    if (sysctlbyname("kern.memorystatus_vm_pressure_level", &m.pressure, &size, NULL, 0)) m.pressure = 0;
+    int press_res = pressure_mib_len
+        ? sysctl(pressure_mib, (u_int)pressure_mib_len, &m.pressure, &size, NULL, 0)
+        : sysctlbyname("kern.memorystatus_vm_pressure_level", &m.pressure, &size, NULL, 0);
+    if (press_res) m.pressure = 0;
     return m;
 }
 
@@ -183,73 +227,165 @@ lo_gpu lo_read_gpu(void) {
     return gpu;
 }
 
-int lo_read_disk(lo_io **out, int *count) {
+static os_unfair_lock disk_lock = OS_UNFAIR_LOCK_INIT;
+static io_object_t cached_disk_services[LO_MAX_DISKS];
+static char cached_disk_ids[LO_MAX_DISKS][128];
+static int cached_disk_count = 0;
+static uint64_t cached_disk_tick = 0;
+
+static void release_cached_disks(void) {
+    for (int i = 0; i < cached_disk_count; i++) IOObjectRelease(cached_disk_services[i]);
+    cached_disk_count = 0;
+}
+
+static int read_disk_from_cache(lo_io *out, int cap, int *count) {
+    if (cached_disk_count <= 0) return 0;
+    int n = 0;
+    for (int i = 0; i < cached_disk_count && n < cap; i++) {
+        CFTypeRef stats = IORegistryEntryCreateCFProperty(cached_disk_services[i], CFSTR("Statistics"), kCFAllocatorDefault, 0);
+        int64_t read = 0, write = 0;
+        if (!stats || !number(stats, CFSTR("Bytes (Read)"), &read) || !number(stats, CFSTR("Bytes (Write)"), &write)) {
+            if (stats) CFRelease(stats);
+            return 0;
+        }
+        CFRelease(stats);
+        out[n] = (lo_io){.read = read, .write = write, .up = 1};
+        memcpy(out[n].id, cached_disk_ids[i], sizeof(out[n].id));
+        n++;
+    }
+    *count = n;
+    return n > 0;
+}
+
+static int read_disk_into(lo_io *out, int cap, int *count) {
+    os_unfair_lock_lock(&disk_lock);
+    // Re-enumerate block storage drivers periodically to catch hot-plugged external drives.
+    if (cached_disk_count > 0 && (++cached_disk_tick % 15) != 0 && read_disk_from_cache(out, cap, count)) {
+        os_unfair_lock_unlock(&disk_lock);
+        return 0;
+    }
+    release_cached_disks();
     io_iterator_t iterator;
     int result = IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOBlockStorageDriver"), &iterator);
-    if (result) return result;
-    lo_io *items = NULL;
-    int length = 0;
+    if (result) {
+        os_unfair_lock_unlock(&disk_lock);
+        return result;
+    }
+    int n = 0;
     io_object_t service;
     while ((service = IOIteratorNext(iterator))) {
         CFTypeRef stats = IORegistryEntryCreateCFProperty(service, CFSTR("Statistics"), kCFAllocatorDefault, 0);
-        int64_t read, write;
-        if (stats && number(stats, CFSTR("Bytes (Read)"), &read) && number(stats, CFSTR("Bytes (Write)"), &write)) {
-            lo_io *grown = realloc(items, (length + 1) * sizeof(lo_io));
-            if (!grown) { CFRelease(stats); IOObjectRelease(service); IOObjectRelease(iterator); free(items); return ENOMEM; }
-            items = grown;
+        int64_t read = 0, write = 0;
+        if (stats && number(stats, CFSTR("Bytes (Read)"), &read) && number(stats, CFSTR("Bytes (Write)"), &write) && n < cap) {
             uint64_t id = 0;
             IORegistryEntryGetRegistryEntryID(service, &id);
-            items[length] = (lo_io){.read = read, .write = write, .up = 1};
-            snprintf(items[length].id, sizeof(items[length].id), "%llu", id);
-            length++;
+            out[n] = (lo_io){.read = read, .write = write, .up = 1};
+            snprintf(out[n].id, sizeof(out[n].id), "%llu", id);
+            if (cached_disk_count < LO_MAX_DISKS) {
+                cached_disk_services[cached_disk_count] = service;
+                memcpy(cached_disk_ids[cached_disk_count], out[n].id, sizeof(out[n].id));
+                cached_disk_count++;
+                service = 0;
+            }
+            n++;
         }
         if (stats) CFRelease(stats);
-        IOObjectRelease(service);
+        if (service) IOObjectRelease(service);
     }
     IOObjectRelease(iterator);
-    *out = items; *count = length;
-    return length ? 0 : ENODEV;
+    os_unfair_lock_unlock(&disk_lock);
+    *count = n;
+    return n ? 0 : ENODEV;
 }
 
-int lo_read_network(lo_io **out, int *count) {
-    int mib[] = {CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0};
-    size_t length = 0;
-    if (sysctl(mib, 6, NULL, &length, NULL, 0)) return errno;
-    char *buffer = malloc(length);
-    if (!buffer) return ENOMEM;
-    if (sysctl(mib, 6, buffer, &length, NULL, 0)) { int err = errno; free(buffer); return err; }
-    lo_io *items = calloc(length / sizeof(struct if_msghdr2) + 1, sizeof(lo_io));
-    if (!items) { free(buffer); return ENOMEM; }
+int lo_read_disk(lo_io **out, int *count) {
+    lo_io *items = malloc(LO_MAX_DISKS * sizeof(lo_io));
+    if (!items) return ENOMEM;
     int n = 0;
-    for (char *cursor = buffer; cursor < buffer + length;) {
+    int err = read_disk_into(items, LO_MAX_DISKS, &n);
+    if (err) { free(items); *out = NULL; *count = 0; return err; }
+    *out = items; *count = n;
+    return 0;
+}
+
+static os_unfair_lock net_lock = OS_UNFAIR_LOCK_INIT;
+static char *net_scratch = NULL;
+static size_t net_scratch_cap = 0;
+
+static int read_network_into(lo_io *out, int cap, int *count) {
+    int mib[] = {CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0};
+    os_unfair_lock_lock(&net_lock);
+    size_t length = net_scratch_cap;
+    if (length == 0 || sysctl(mib, 6, net_scratch, &length, NULL, 0) != 0) {
+        if (length != 0 && errno != ENOMEM) {
+            int err = errno;
+            os_unfair_lock_unlock(&net_lock);
+            return err;
+        }
+        if (sysctl(mib, 6, NULL, &length, NULL, 0)) {
+            int err = errno;
+            os_unfair_lock_unlock(&net_lock);
+            return err;
+        }
+        size_t alloc_size = length + length / 4 + 4096;
+        char *grown = realloc(net_scratch, alloc_size);
+        if (!grown) {
+            os_unfair_lock_unlock(&net_lock);
+            return ENOMEM;
+        }
+        net_scratch = grown;
+        net_scratch_cap = alloc_size;
+        length = alloc_size;
+        if (sysctl(mib, 6, net_scratch, &length, NULL, 0)) {
+            int err = errno;
+            os_unfair_lock_unlock(&net_lock);
+            return err;
+        }
+    }
+    int n = 0;
+    for (char *cursor = net_scratch; cursor < net_scratch + length;) {
         struct if_msghdr *header = (struct if_msghdr *)cursor;
-        if (!header->ifm_msglen || cursor + header->ifm_msglen > buffer + length) { free(items); free(buffer); return EINVAL; }
-        if (header->ifm_type == RTM_IFINFO2) {
+        if (!header->ifm_msglen || cursor + header->ifm_msglen > net_scratch + length) {
+            os_unfair_lock_unlock(&net_lock);
+            return EINVAL;
+        }
+        if (header->ifm_type == RTM_IFINFO2 && n < cap) {
             struct if_msghdr2 *info = (struct if_msghdr2 *)cursor;
             if (!(info->ifm_flags & IFF_LOOPBACK)) {
                 int named = 0;
                 if ((info->ifm_addrs & RTA_IFP) && header->ifm_msglen >= sizeof(struct if_msghdr2) + sizeof(struct sockaddr_dl)) {
                     const struct sockaddr_dl *sdl = (const struct sockaddr_dl *)(info + 1);
                     const char *end = cursor + header->ifm_msglen;
-                    if (sdl->sdl_family == AF_LINK && sdl->sdl_nlen > 0 && sdl->sdl_nlen < sizeof(items[n].id) &&
+                    if (sdl->sdl_family == AF_LINK && sdl->sdl_nlen > 0 && sdl->sdl_nlen < sizeof(out[n].id) &&
                         sdl->sdl_data + sdl->sdl_nlen <= end) {
-                        memcpy(items[n].id, sdl->sdl_data, sdl->sdl_nlen);
-                        items[n].id[sdl->sdl_nlen] = '\0';
+                        memcpy(out[n].id, sdl->sdl_data, sdl->sdl_nlen);
+                        out[n].id[sdl->sdl_nlen] = '\0';
                         named = 1;
                     }
                 }
                 if (!named) {
-                    if_indextoname(info->ifm_index, items[n].id);
+                    if_indextoname(info->ifm_index, out[n].id);
                 }
-                items[n].read = info->ifm_data.ifi_ibytes;
-                items[n].write = info->ifm_data.ifi_obytes;
-                items[n].up = !!(info->ifm_flags & IFF_UP);
+                out[n].read = info->ifm_data.ifi_ibytes;
+                out[n].write = info->ifm_data.ifi_obytes;
+                out[n].up = !!(info->ifm_flags & IFF_UP);
                 n++;
             }
         }
         cursor += header->ifm_msglen;
     }
-    free(buffer); *out = items; *count = n;
+    os_unfair_lock_unlock(&net_lock);
+    *count = n;
+    return 0;
+}
+
+int lo_read_network(lo_io **out, int *count) {
+    lo_io *items = calloc(LO_MAX_NETWORKS, sizeof(lo_io));
+    if (!items) return ENOMEM;
+    int n = 0;
+    int err = read_network_into(items, LO_MAX_NETWORKS, &n);
+    if (err) { free(items); *out = NULL; *count = 0; return err; }
+    *out = items; *count = n;
     return 0;
 }
 
@@ -339,7 +475,11 @@ lo_battery lo_read_battery(void) {
 
 static mach_timebase_info_data_t cached_timebase = {0, 0};
 
-int lo_read_processes(lo_process_stat **out, int *count, int *total) {
+static os_unfair_lock pids_lock = OS_UNFAIR_LOCK_INIT;
+static int *pids_scratch = NULL;
+static int pids_scratch_cap = 0;
+
+int lo_read_processes_into(lo_process_stat *out, int cap, int *count, int *total) {
     if (!cached_timebase.denom) {
         mach_timebase_info_data_t tb;
         kern_return_t timing = mach_timebase_info(&tb);
@@ -348,34 +488,67 @@ int lo_read_processes(lo_process_stat **out, int *count, int *total) {
     }
     int estimate = proc_listallpids(NULL, 0);
     if (estimate <= 0) return errno ? errno : EIO;
-    int capacity = estimate * 2;
-    int *pids = malloc((size_t)capacity * sizeof(int));
-    lo_process_stat *items = malloc((size_t)capacity * sizeof(lo_process_stat));
-    if (!pids || !items) { free(pids); free(items); return ENOMEM; }
-    int length = proc_listallpids(pids, capacity * sizeof(int));
-    if (length <= 0) { int err = errno ? errno : EIO; free(pids); free(items); return err; }
+    int need = estimate * 2;
+    os_unfair_lock_lock(&pids_lock);
+    if (need > pids_scratch_cap) {
+        int *grown = realloc(pids_scratch, (size_t)need * sizeof(int));
+        if (!grown) { os_unfair_lock_unlock(&pids_lock); return ENOMEM; }
+        pids_scratch = grown;
+        pids_scratch_cap = need;
+    }
+    int length = proc_listallpids(pids_scratch, pids_scratch_cap * (int)sizeof(int));
+    if (length <= 0) {
+        int err = errno ? errno : EIO;
+        os_unfair_lock_unlock(&pids_lock);
+        return err;
+    }
+    if (length > cap) {
+        os_unfair_lock_unlock(&pids_lock);
+        *total = length;
+        return ENOBUFS;
+    }
     int n = 0;
     *total = 0;
+    uint32_t numer = cached_timebase.numer, denom = cached_timebase.denom;
     for (int i = 0; i < length; i++) {
-        if (pids[i] <= 0) continue;
+        int pid = pids_scratch[i];
+        if (pid <= 0) continue;
         (*total)++;
         struct rusage_info_v2 usage;
         struct proc_taskallinfo info;
-        if (proc_pid_rusage(pids[i], RUSAGE_INFO_V2, (rusage_info_t *)&usage) != 0 ||
-            proc_pidinfo(pids[i], PROC_PIDTASKALLINFO, 0, &info, sizeof(info)) != sizeof(info)) continue;
-        lo_process_stat *p = &items[n++];
-        p->pid = pids[i]; p->uid = info.pbsd.pbi_uid; p->threads = info.ptinfo.pti_threadnum;
+        if (proc_pid_rusage(pid, RUSAGE_INFO_V2, (rusage_info_t *)&usage) != 0 ||
+            proc_pidinfo(pid, PROC_PIDTASKALLINFO, 0, &info, sizeof(info)) != sizeof(info)) continue;
+        lo_process_stat *p = &out[n++];
+        p->pid = pid; p->uid = info.pbsd.pbi_uid; p->threads = info.ptinfo.pti_threadnum;
         p->start = usage.ri_proc_start_abstime;
         // proc_pid_rusage CPU counters are Mach absolute ticks on Apple Silicon.
-        p->cpu_time = (uint64_t)(((__uint128_t)usage.ri_user_time + usage.ri_system_time) * cached_timebase.numer / cached_timebase.denom);
+        p->cpu_time = (uint64_t)(((__uint128_t)usage.ri_user_time + usage.ri_system_time) * numer / denom);
         p->memory = usage.ri_phys_footprint; p->read = usage.ri_diskio_bytesread; p->write = usage.ri_diskio_byteswritten;
         const char *src = info.pbsd.pbi_name[0] ? info.pbsd.pbi_name : info.pbsd.pbi_comm;
         size_t slen = strnlen(src, sizeof(p->comm) - 1);
         memcpy(p->comm, src, slen);
         memset(p->comm + slen, 0, sizeof(p->comm) - slen);
     }
-    free(pids); *out = items; *count = n;
+    os_unfair_lock_unlock(&pids_lock);
+    *count = n;
     return 0;
+}
+
+int lo_read_processes(lo_process_stat **out, int *count, int *total) {
+    int cap = 1024;
+    for (;;) {
+        lo_process_stat *items = malloc((size_t)cap * sizeof(lo_process_stat));
+        if (!items) return ENOMEM;
+        int err = lo_read_processes_into(items, cap, count, total);
+        if (err == ENOBUFS) {
+            free(items);
+            cap = (*total > cap ? *total : cap) * 2;
+            continue;
+        }
+        if (err) { free(items); return err; }
+        *out = items;
+        return 0;
+    }
 }
 
 void lo_read_process_identity(int pid, char *name, size_t name_len, char *path, size_t path_len) {
@@ -392,6 +565,17 @@ void lo_read_process_identity(int pid, char *name, size_t name_len, char *path, 
 double lo_uptime(void) {
     struct timeval boot, now;
     size_t length = sizeof(boot);
-    if (sysctlbyname("kern.boottime", &boot, &length, NULL, 0) || gettimeofday(&now, NULL)) return -1;
+    if (sysctl(boottime_mib, 2, &boot, &length, NULL, 0) || gettimeofday(&now, NULL)) return -1;
     return (double)(now.tv_sec - boot.tv_sec) + (double)(now.tv_usec - boot.tv_usec) / 1000000;
+}
+
+void lo_read_hardware(lo_hardware *hw) {
+    memset(hw, 0, sizeof(*hw));
+    hw->cpu_error = read_cpu_into(hw->cpus, LO_MAX_CPUS, &hw->cpu_count);
+    hw->memory = lo_read_memory();
+    hw->gpu = lo_read_gpu();
+    hw->disk_error = read_disk_into(hw->disks, LO_MAX_DISKS, &hw->disk_count);
+    hw->network_error = read_network_into(hw->networks, LO_MAX_NETWORKS, &hw->network_count);
+    hw->battery = lo_read_battery();
+    hw->uptime = lo_uptime();
 }

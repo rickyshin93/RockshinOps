@@ -22,6 +22,24 @@ typedef struct {
     char comm[32];
 } lo_process_stat;
 
+#define LO_MAX_CPUS 256
+#define LO_MAX_DISKS 64
+#define LO_MAX_NETWORKS 128
+
+typedef struct {
+    lo_cpu cpus[LO_MAX_CPUS];
+    int cpu_count, cpu_error;
+    lo_memory memory;
+    lo_gpu gpu;
+    lo_io disks[LO_MAX_DISKS];
+    int disk_count, disk_error;
+    lo_io networks[LO_MAX_NETWORKS];
+    int network_count, network_error;
+    lo_battery battery;
+    double uptime;
+} lo_hardware;
+
+void lo_read_hardware(lo_hardware *hw);
 int lo_read_cpu(lo_cpu **out, int *count);
 lo_memory lo_read_memory(void);
 lo_gpu lo_read_gpu(void);
@@ -31,6 +49,7 @@ int lo_read_disk(lo_io **out, int *count);
 int lo_read_network(lo_io **out, int *count);
 lo_battery lo_read_battery(void);
 int lo_read_processes(lo_process_stat **out, int *count, int *total);
+int lo_read_processes_into(lo_process_stat *out, int cap, int *count, int *total);
 void lo_read_process_identity(int pid, char *name, size_t name_len, char *path, size_t path_len);
 double lo_uptime(void);
 int lo_sysctl_string(const char *name, char *out, size_t size);

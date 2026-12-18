@@ -21,8 +21,24 @@ let calculatorOwner: Root | null = null;
 let menuProps: { isMacOS: boolean; refreshSeconds: number } | null = null;
 let cleanupProps: { available: number; total: number; capacityError: string; isMacOS: boolean; language: string; targets: unknown } | null = null;
 let calculatorProps: { incoming: CalculatorImport | undefined; language: string } | null = null;
-let launcherKey = "";
-let settingsKey = "";
+let launcherProps: { language: string; isMacOS: boolean; launcher: unknown; busy: boolean; error: string } | null = null;
+let settingsProps: {
+  language: string; isMacOS: boolean; version: string; localUpdates: boolean;
+  hasClipboardHistory: boolean; hasPowerReading: boolean;
+  preferences: unknown; preferencesBusy: boolean; preferencesError: string;
+  alertCPU: boolean; alertDisk: boolean; alertPower: boolean; alertError: string;
+  displayKeysDraft: boolean; updateProxyDraft: boolean;
+  menuBarDraft: readonly string[]; languageDraft: string;
+  sidebarCalc: boolean; sidebarClip: boolean;
+  startup: unknown; startupBusy: boolean; startupError: string; trayPreview: unknown;
+} | null = null;
+
+function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 export type CalculatorDraft = { expression: string; rowIDs?: readonly string[]; imports: CalculatorImport[]; finishImport: (request: CalculatorImport) => boolean };
 
 export function renderReactPage(container: HTMLElement, state: ViewState, onLanguage: (language: Language) => void, openDiskAccess: () => void, onLauncherShortcut: (shortcut: string) => void, onLauncherAppearance: (appearance: LauncherAppearance) => void, calculatorDraft: CalculatorDraft, hasClipboardHistory: boolean): void {
@@ -31,8 +47,8 @@ export function renderReactPage(container: HTMLElement, state: ViewState, onLang
   if (state.page === "menubar") {
     cleanupProps = null;
     calculatorProps = null;
-    launcherKey = "";
-    settingsKey = "";
+    launcherProps = null;
+    settingsProps = null;
     const props = { isMacOS, refreshSeconds: state.info?.refreshSeconds ?? 2 };
     if (props.isMacOS !== menuProps?.isMacOS || props.refreshSeconds !== menuProps?.refreshSeconds) {
       root.render(wrap(createElement(MenuBarView, props)));
@@ -41,8 +57,8 @@ export function renderReactPage(container: HTMLElement, state: ViewState, onLang
   } else if (state.page === "cleanup") {
     menuProps = null;
     calculatorProps = null;
-    launcherKey = "";
-    settingsKey = "";
+    launcherProps = null;
+    settingsProps = null;
     const disk = state.snapshot?.disk;
     const targets = state.info?.scanTargets ?? [];
     if (disk) {
@@ -56,17 +72,17 @@ export function renderReactPage(container: HTMLElement, state: ViewState, onLang
     menuProps = null;
     cleanupProps = null;
     calculatorProps = null;
-    settingsKey = "";
-    const nextKey = JSON.stringify([i18n.language, isMacOS, state.launcher, state.launcherBusy, state.launcherError]);
-    if (nextKey !== launcherKey) {
+    settingsProps = null;
+    const next = { language: i18n.language, isMacOS, launcher: state.launcher, busy: state.launcherBusy, error: state.launcherError };
+    if (!launcherProps || launcherProps.language !== next.language || launcherProps.isMacOS !== next.isMacOS || launcherProps.launcher !== next.launcher || launcherProps.busy !== next.busy || launcherProps.error !== next.error) {
       root.render(wrap(createElement(LauncherSettingsView, { state, isMacOS, onLauncherShortcut, onLauncherAppearance })));
-      launcherKey = nextKey;
+      launcherProps = next;
     }
   } else if (state.page === "calculator") {
     menuProps = null;
     cleanupProps = null;
-    launcherKey = "";
-    settingsKey = "";
+    launcherProps = null;
+    settingsProps = null;
     const next = { incoming: calculatorDraft.imports[0], language: i18n.language };
     if (!calculatorProps || calculatorProps.incoming !== next.incoming || calculatorProps.language !== next.language) {
       const owner = root;
@@ -88,25 +104,37 @@ export function renderReactPage(container: HTMLElement, state: ViewState, onLang
     menuProps = null;
     cleanupProps = null;
     calculatorProps = null;
-    launcherKey = "";
+    launcherProps = null;
     const battery = state.snapshot?.battery;
     const hasPowerReading = !!battery?.present && !battery.error && battery.watts != null;
     const version = state.info?.version ?? "";
     const localUpdates = state.info?.localUpdates ?? false;
-    const nextKey = JSON.stringify([
-      i18n.language, isMacOS, version, localUpdates, hasClipboardHistory, hasPowerReading,
-      state.preferences, state.preferencesBusy, state.preferencesError,
-      state.alertDraft, state.alertError, state.displayKeysDraft, state.updateProxyDraft,
-      state.menuBarDraft, state.languageDraft, state.sidebarToolsDraft,
-      state.startup, state.startupBusy, state.startupError, state.trayPreview,
-    ]);
-    if (nextKey !== settingsKey) {
+    const next = {
+      language: i18n.language, isMacOS, version, localUpdates, hasClipboardHistory, hasPowerReading,
+      preferences: state.preferences, preferencesBusy: state.preferencesBusy, preferencesError: state.preferencesError,
+      alertCPU: state.alertDraft.cpu, alertDisk: state.alertDraft.disk, alertPower: state.alertDraft.power, alertError: state.alertError,
+      displayKeysDraft: state.displayKeysDraft, updateProxyDraft: state.updateProxyDraft,
+      menuBarDraft: [...state.menuBarDraft], languageDraft: state.languageDraft,
+      sidebarCalc: state.sidebarToolsDraft.calculator, sidebarClip: state.sidebarToolsDraft.clipboard,
+      startup: state.startup, startupBusy: state.startupBusy, startupError: state.startupError, trayPreview: state.trayPreview,
+    };
+    const p = settingsProps;
+    const changed = !p
+      || p.language !== next.language || p.isMacOS !== next.isMacOS || p.version !== next.version
+      || p.localUpdates !== next.localUpdates || p.hasClipboardHistory !== next.hasClipboardHistory || p.hasPowerReading !== next.hasPowerReading
+      || p.preferences !== next.preferences || p.preferencesBusy !== next.preferencesBusy || p.preferencesError !== next.preferencesError
+      || p.alertCPU !== next.alertCPU || p.alertDisk !== next.alertDisk || p.alertPower !== next.alertPower || p.alertError !== next.alertError
+      || p.displayKeysDraft !== next.displayKeysDraft || p.updateProxyDraft !== next.updateProxyDraft
+      || !sameStringArray(p.menuBarDraft, next.menuBarDraft) || p.languageDraft !== next.languageDraft
+      || p.sidebarCalc !== next.sidebarCalc || p.sidebarClip !== next.sidebarClip
+      || p.startup !== next.startup || p.startupBusy !== next.startupBusy || p.startupError !== next.startupError || p.trayPreview !== next.trayPreview;
+    if (changed) {
       root.render(wrap(createElement(SettingsView, { state, version, localUpdates, isMacOS, onLanguage, hasClipboardHistory, hasPowerReading })));
-      settingsKey = nextKey;
+      settingsProps = next;
     }
   }
 }
 
 export function unmountReactPage(): void {
-  root?.unmount(); root = null; menuProps = null; cleanupProps = null; calculatorProps = null; launcherKey = ""; settingsKey = "";
+  root?.unmount(); root = null; menuProps = null; cleanupProps = null; calculatorProps = null; launcherProps = null; settingsProps = null;
 }

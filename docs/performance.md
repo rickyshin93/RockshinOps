@@ -258,3 +258,46 @@ Local Apple M4 Pro measurements (compared against the post-P0–P2 baseline abov
 | Shared `react-pages` JS chunk | 330.1 kB | 213.8 kB (+ 5 lazy page chunks: 4.5–40.7 kB) |
 
 Verification: `sh scripts/go.sh test ./...`, `sh scripts/go.sh test -race . ./internal/metrics ./internal/fileindex ./internal/devices ./internal/appicon ./internal/trayimage`, `GOOS=windows GOARCH=amd64 CGO_ENABLED=0` and `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` builds, `bun run typecheck`, `bun run test:web` (110 pass), `bun run build:web`, and `bun run build` (macOS arm64 `.app` + `.dmg`) all passed. Live desktop tray readout, close/reopen/idle-reclaim lifecycle, and Windows/Linux interactive desktop acceptance remain unverified.
+
+
+## Production-grade native, bulk-I/O, ring-buffer, and frontend pass — 2026-12-17
+
+Sampling intervals, metric definitions, file-search scope/ranking, and uninstall safety checks are unchanged.
+
+- **macOS native collectors & Monitor (`internal/metrics`)**:
+  - Batched macOS CPU/memory/GPU/disk/network/battery/uptime reads into a single `lo_read_hardware` CGO call with cached sysctl MIBs, cached `IOBlockStorageDriver` services (periodic re-enumeration for hot-plug), reusable network/PID scratch buffers, and interned interface/disk names.
+  - Replaced `Monitor` history slice copying with an O(1) circular ring buffer (`historyBuf`/`historyHead`/`historyLen`) with binary-searched `HistorySince`, reused `GroupApps` scratch maps, and packed `Trend` float pointers into a single `[8]float64` backing array.
+  - Indexed steady-state process metadata by PID with `(start, comm)` validation and reused `lo_process_stat` buffers via `lo_read_processes_into`.
+- **Connection metrics (`internal/metrics/connection_metrics.go`)**:
+  - Added fast ASCII counter/PID parsers, unquoted CSV splitting (retaining `encoding/csv` fallback for quoted lines), stack-buffered `netip.Addr.AppendTo` endpoint normalization, and a single backing slice for attached metrics.
+- **FileIndex (`internal/fileindex`)**:
+  - Pooled macOS `getattrlistbulk` C contexts (`lo_list_ctx`) with inline output for common directories and single-buffer Go filename decoding; tightened `compactNames` hash table probing and `Search` length/score-bound pruning.
+- **Uninstall, space scan & clipboard (`uninstall_darwin.go`, `space_darwin.go`, `clipboard_history.go`)**:
+  - Replaced macOS `InstalledApps` and `scanAppRoots` directory traversal with pooled `getattrlistbulk` packed listings (retaining `WalkDir` fallback on unsupported filesystems) and explicit stack traversal.
+  - Pooled `lo_space_ctx` buffers for `ScanSpaceTree` C-side small-file aggregation.
+  - Switched clipboard text cache to `sync.RWMutex` and reused stack path buffers in `loadClipboardTextInDir` during search.
+- **Frontend hot paths (`src/`)**:
+  - Switched `trendStats` to binary-searched `historyRange`; cached `Intl.DateTimeFormat` in `timeLabel` and hoisted `escapeHTML` lookup maps; reused `<template>` and typed-array LIS bookkeeping in `live-content.ts`.
+  - Coalesced `chart-inspection.ts` `pointermove` via `requestAnimationFrame`, cached plot `DOMRect` during hover, reused tooltip DOM nodes, and skipped writes for unchanged snapped samples.
+  - Replaced per-tick `JSON.stringify` prop diffing in `react-pages.tsx` with shallow/leaf field comparison and guarded unchanged `.activity-scroll` restoration writes in `main.ts`.
+- **Menu hover & tracking responsiveness**:
+  - Disabled Core Animation's 0.25 s implicit `CATransition` on `KeepOpen` backdrop sublayers, suppressed background tray/clipboard/Keep Awake `RunOnMain` wakeups while menus are tracking (flushing on close), and restricted local/global motion monitors to hover/panel-open states.
+
+Local Apple M4 Pro measurements (3-run medians vs. pre-pass v0.4.5 baseline on the same host):
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| `BenchmarkNativeCollectors/hardware` | 136 µs / 5,928 B / 64 allocs | 111 µs / 1,601 B / 4 allocs |
+| `BenchmarkNativeCollectors/processes` | 717 µs / 102.7 KB / 5 allocs | 647 µs / 102.7 KB / 4 allocs |
+| `BenchmarkMonitorFullHistory` | 25.7 µs / 57.0 KB / 5 allocs | 18.7 µs / 49.8 KB / 3 allocs |
+| `BenchmarkProcessSampleBookkeeping` | 37.5 µs / 147.5 KB / 1 alloc | 35.1 µs / 147.5 KB / 1 alloc |
+| `BenchmarkParseAndAttachConnectionMetrics` | 433 µs / 661 KB / 2,252 allocs | 327 µs / 656 KB / 638 allocs |
+| `BenchmarkBuild` (`fileindex`, 5k files) | 1.36 ms / 990 KB / 645 allocs | 1.23 ms / 849 KB / 423 allocs |
+| `BenchmarkNameCompaction` (200k entries) | 2.96 ms / 3.38 MB / 2 allocs | 1.75 ms / 3.38 MB / 2 allocs |
+| `BenchmarkScanSpaceTree` (5k files) | 1.08 ms / 64.7 KB / 923 allocs | 1.08 ms / 42.7 KB / 520 allocs |
+| `BenchmarkInstalledApps` | 318 µs / 87.7 KB / 853 allocs | 265 µs / 12.4 KB / 118 allocs |
+| `BenchmarkSearchAppRoots/serial` | 1.87 ms / 1,041 KB / 7,245 allocs | 1.33 ms / 50.1 KB / 461 allocs |
+| `BenchmarkSearchAppRoots/parallel` | 2.67 ms / 1,039 KB / 7,195 allocs | 2.26 ms / 48.5 KB / 410 allocs |
+| `BenchmarkClipboardTextSearch` | 26.1 µs / 17.5 KB / 112 allocs | 11.2 µs / 1.46 KB / 12 allocs |
+
+Verification: `sh scripts/go.sh test ./...`, focused `-race` (`./internal/metrics`, `./internal/fileindex`, `./internal/menubar`, root `Test(Clipboard|InstalledApps|SearchAppRoots|MenuTracking|KeepAwake)`), `sh scripts/go.sh vet ./...`, `GOOS=windows GOARCH=amd64` and `GOOS=linux GOARCH=amd64` builds, `bun run typecheck`, `bun run test:web` (181 pass), `bun run build:web`, and `bun run build` (macOS arm64 `.app` + `.dmg`) passed. Installing over `/Applications/RockshinOps.app`, live menu-hover/tray/close-reopen desktop checks, and Windows/Linux interactive acceptance remain open.

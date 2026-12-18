@@ -23,20 +23,61 @@ import (
 	"rockshinops/internal/localization"
 )
 
-func readNative(timeout time.Duration) rawSample {
-	raw := rawSample{cpuWrap32: true}
-	var cpus *C.lo_cpu
-	var count C.int
-	if code := C.lo_read_cpu(&cpus, &count); code != 0 {
-		raw.cpuError = fmt.Sprintf(localization.T("CPU 采集失败（Mach %d）"), code)
-	} else {
-		raw.cpu = make([]cpuTicks, 0, int(count))
-		for _, c := range unsafe.Slice(cpus, int(count)) {
-			raw.cpu = append(raw.cpu, cpuTicks{uint64(c.user), uint64(c.system), uint64(c.idle), uint64(c.nice)})
-		}
-		C.lo_free(unsafe.Pointer(cpus))
+var (
+	hwPool = sync.Pool{New: func() any { return new(C.lo_hardware) }}
+
+	hwStrMu sync.RWMutex
+	hwStrs  = map[string]string{}
+)
+
+func internCString(ptr *C.char, maxLen int) string {
+	b := unsafe.Slice((*byte)(unsafe.Pointer(ptr)), maxLen)
+	n := 0
+	for n < maxLen && b[n] != 0 {
+		n++
 	}
-	m := C.lo_read_memory()
+	if n == 0 {
+		return ""
+	}
+	key := unsafe.String(&b[0], n)
+	hwStrMu.RLock()
+	s, ok := hwStrs[key]
+	hwStrMu.RUnlock()
+	if ok {
+		return s
+	}
+	owned := string(b[:n])
+	hwStrMu.Lock()
+	if existing, exists := hwStrs[owned]; exists {
+		owned = existing
+	} else if len(hwStrs) < 512 {
+		hwStrs[owned] = owned
+	}
+	hwStrMu.Unlock()
+	return owned
+}
+
+type batteryExtras struct {
+	health, watts, systemWatts, temperature float64
+	cycles                                  int
+}
+
+func readNative(timeout time.Duration) rawSample {
+	hw := hwPool.Get().(*C.lo_hardware)
+	defer hwPool.Put(hw)
+	C.lo_read_hardware(hw)
+
+	raw := rawSample{cpuWrap32: true}
+	if hw.cpu_error != 0 {
+		raw.cpuError = fmt.Sprintf(localization.T("CPU 采集失败（Mach %d）"), hw.cpu_error)
+	} else if count := int(hw.cpu_count); count > 0 {
+		raw.cpu = make([]cpuTicks, count)
+		for i := range count {
+			c := hw.cpus[i]
+			raw.cpu[i] = cpuTicks{uint64(c.user), uint64(c.system), uint64(c.idle), uint64(c.nice)}
+		}
+	}
+	m := hw.memory
 	if m.error != 0 {
 		raw.memory.Error = fmt.Sprintf(localization.T("内存采集失败（%d）"), m.error)
 	} else {
@@ -64,102 +105,114 @@ func readNative(timeout time.Duration) rawSample {
 			}
 		}
 	}
-	gpu := C.lo_read_gpu()
-	raw.gpu = GPU{Name: C.GoString(&gpu.name[0]), Source: "IOAccelerator", Usage: float64(gpu.usage), Memory: uint64(gpu.memory), Available: gpu.available != 0}
+	gpu := hw.gpu
+	raw.gpu = GPU{Name: internCString(&gpu.name[0], len(gpu.name)), Source: "IOAccelerator", Usage: float64(gpu.usage), Memory: uint64(gpu.memory), Available: gpu.available != 0}
 	if !raw.gpu.Available {
 		raw.gpu.Error = localization.T("当前系统未提供可读取的 GPU 性能计数")
 	}
-	var disks *C.lo_io
-	count = 0
-	if code := C.lo_read_disk(&disks, &count); code != 0 {
-		raw.diskError = fmt.Sprintf(localization.T("磁盘 I/O 采集失败（%d）"), code)
+	if hw.disk_error != 0 {
+		raw.diskError = fmt.Sprintf(localization.T("磁盘 I/O 采集失败（%d）"), hw.disk_error)
 	}
-	if count > 0 {
-		raw.disks = make([]ioCounter, 0, int(count))
-		for _, d := range unsafe.Slice(disks, int(count)) {
-			raw.disks = append(raw.disks, ioCounter{id: C.GoString(&d.id[0]), read: uint64(d.read), write: uint64(d.write), up: true})
+	if count := int(hw.disk_count); count > 0 {
+		raw.disks = make([]ioCounter, count)
+		for i := range count {
+			d := &hw.disks[i]
+			raw.disks[i] = ioCounter{id: internCString(&d.id[0], len(d.id)), read: uint64(d.read), write: uint64(d.write), up: true}
 		}
 	}
-	C.lo_free(unsafe.Pointer(disks))
-	var nets *C.lo_io
-	count = 0
-	if code := C.lo_read_network(&nets, &count); code != 0 {
-		raw.networkError = fmt.Sprintf(localization.T("网络接口采集失败（%d）"), code)
+	if hw.network_error != 0 {
+		raw.networkError = fmt.Sprintf(localization.T("网络接口采集失败（%d）"), hw.network_error)
 	}
-	if count > 0 {
-		raw.networks = make([]ioCounter, 0, int(count))
-		for _, n := range unsafe.Slice(nets, int(count)) {
-			id := C.GoString(&n.id[0])
-			raw.networks = append(raw.networks, ioCounter{id: id, read: uint64(n.read), write: uint64(n.write), up: n.up != 0, included: strings.HasPrefix(id, "en")})
+	if count := int(hw.network_count); count > 0 {
+		raw.networks = make([]ioCounter, count)
+		for i := range count {
+			n := &hw.networks[i]
+			id := internCString(&n.id[0], len(n.id))
+			raw.networks[i] = ioCounter{id: id, read: uint64(n.read), write: uint64(n.write), up: n.up != 0, included: strings.HasPrefix(id, "en")}
 		}
 	}
-	C.lo_free(unsafe.Pointer(nets))
-	b := C.lo_read_battery()
+	b := hw.battery
 	raw.battery = Battery{Present: b.present != 0, Percent: float64(b.percent), Charging: b.charging != 0, ExternalPower: b.external != 0, Minutes: int(b.minutes)}
 	if b.error != 0 {
 		raw.battery.Error = fmt.Sprintf(localization.T("电池采集失败（%d）"), b.error)
 	}
-	if b.health_valid != 0 {
-		raw.battery.Health = ptr(float64(b.health))
+	if b.health_valid != 0 || b.cycles_valid != 0 || b.watts_valid != 0 || b.system_watts_valid != 0 || b.temperature_valid != 0 {
+		ex := new(batteryExtras)
+		if b.health_valid != 0 {
+			ex.health = float64(b.health)
+			raw.battery.Health = &ex.health
+		}
+		if b.cycles_valid != 0 {
+			ex.cycles = int(b.cycles)
+			raw.battery.Cycles = &ex.cycles
+		}
+		if b.watts_valid != 0 {
+			ex.watts = float64(b.watts)
+			raw.battery.Watts = &ex.watts
+		}
+		if b.system_watts_valid != 0 {
+			ex.systemWatts = float64(b.system_watts)
+			raw.battery.SystemWatts = &ex.systemWatts
+		}
+		if b.temperature_valid != 0 {
+			ex.temperature = float64(b.temperature)
+			raw.battery.Temperature = &ex.temperature
+		}
 	}
-	if b.cycles_valid != 0 {
-		value := int(b.cycles)
-		raw.battery.Cycles = &value
-	}
-	if b.watts_valid != 0 {
-		raw.battery.Watts = ptr(float64(b.watts))
-	}
-	if b.system_watts_valid != 0 {
-		raw.battery.SystemWatts = ptr(float64(b.system_watts))
-	}
-	if b.temperature_valid != 0 {
-		raw.battery.Temperature = ptr(float64(b.temperature))
-	}
-	raw.uptime = float64(C.lo_uptime())
+	raw.uptime = float64(hw.uptime)
 	return raw
 }
 
-type procMetaKey struct {
-	pid   int
+type procMetaEntry struct {
 	start uint64
 	comm  [32]byte
-}
-
-type procMeta struct {
-	name string
-	path string
-	app  string
+	name  string
+	path  string
+	app   string
 }
 
 var (
 	procMetaMu    sync.Mutex
-	procMetaCache = map[procMetaKey]procMeta{}
-	procMetaSpare = map[procMetaKey]procMeta{}
+	procMetaCache = map[int]procMetaEntry{}
+	procMetaSpare = map[int]procMetaEntry{}
+	procStatBuf   = make([]C.lo_process_stat, 1024)
 	ownUID        = uint32(os.Getuid())
 )
 
 func readProcesses() ([]rawProcess, int, error) {
-	var items *C.lo_process_stat
+	procMetaMu.Lock()
+	defer procMetaMu.Unlock()
+
 	var count, total C.int
-	if code := C.lo_read_processes(&items, &count, &total); code != 0 {
-		return nil, 0, fmt.Errorf(localization.T("进程采集失败（%d）"), code)
+	for {
+		code := C.lo_read_processes_into(&procStatBuf[0], C.int(len(procStatBuf)), &count, &total)
+		if code == C.int(syscall.ENOBUFS) {
+			need := max(int(total), len(procStatBuf)) * 2
+			procStatBuf = make([]C.lo_process_stat, need)
+			continue
+		}
+		if code != 0 {
+			return nil, 0, fmt.Errorf(localization.T("进程采集失败（%d）"), code)
+		}
+		break
 	}
-	defer C.lo_free(unsafe.Pointer(items))
-	native := unsafe.Slice(items, int(count))
-	result := make([]rawProcess, 0, len(native))
+
+	native := procStatBuf[:int(count)]
+	result := make([]rawProcess, len(native))
 	var nameBuf [256]C.char
 	var pathBuf [4096]C.char
 
-	procMetaMu.Lock()
 	prevCache := procMetaCache
 	nextCache := procMetaSpare
 	clear(nextCache)
 
 	for i := range native {
 		p := &native[i]
-		key := procMetaKey{pid: int(p.pid), start: uint64(p.start), comm: *(*[32]byte)(unsafe.Pointer(&p.comm[0]))}
-		meta, ok := prevCache[key]
-		if !ok {
+		pid := int(p.pid)
+		start := uint64(p.start)
+		comm := *(*[32]byte)(unsafe.Pointer(&p.comm[0]))
+		meta, ok := prevCache[pid]
+		if !ok || meta.start != start || meta.comm != comm {
 			C.lo_read_process_identity(p.pid, &nameBuf[0], C.size_t(len(nameBuf)), &pathBuf[0], C.size_t(len(pathBuf)))
 			name := C.GoString(&nameBuf[0])
 			if name == "" {
@@ -167,22 +220,21 @@ func readProcesses() ([]rawProcess, int, error) {
 			}
 			path := C.GoString(&pathBuf[0])
 			app := ""
-			for i := 4; i < len(path); i++ {
-				if path[i] == '/' && strings.EqualFold(path[i-4:i], ".app") {
-					app = path[:i]
+			for j := 4; j < len(path); j++ {
+				if path[j] == '/' && strings.EqualFold(path[j-4:j], ".app") {
+					app = path[:j]
 					break
 				}
 			}
-			meta = procMeta{name: name, path: path, app: app}
+			meta = procMetaEntry{start: start, comm: comm, name: name, path: path, app: app}
 		}
-		nextCache[key] = meta
-		result = append(result, rawProcess{Process: Process{PID: int(p.pid), Name: meta.name, Path: meta.path, App: meta.app,
+		nextCache[pid] = meta
+		result[i] = rawProcess{Process: Process{PID: pid, Name: meta.name, Path: meta.path, App: meta.app,
 			Memory: uint64(p.memory), ReadBytes: uint64(p.read), WriteBytes: uint64(p.write), Threads: int(p.threads), UserID: int64(p.uid), Own: uint32(p.uid) == ownUID},
-			start: uint64(p.start), cpuTime: uint64(p.cpu_time)})
+			start: start, cpuTime: uint64(p.cpu_time)}
 	}
 
 	procMetaCache, procMetaSpare = nextCache, prevCache
-	procMetaMu.Unlock()
 	return result, int(total), nil
 }
 

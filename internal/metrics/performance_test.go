@@ -103,7 +103,7 @@ func BenchmarkMonitorBetweenProcessSamples(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		// Isolate a regular tick without resampling the process list.
-		m.history = m.history[:0]
+		m.resetHistory()
 		m.refreshAt(now.Add(time.Second), false)
 	}
 }

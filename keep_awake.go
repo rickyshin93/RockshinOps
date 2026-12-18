@@ -36,12 +36,14 @@ type keepAwake struct {
 	automatic    bool
 	watching     atomic.Bool
 	onChange     func()
-	deadline     time.Duration
-	displayAwake bool
-	lastStatus   string
-	dispatch     func(func())
-	menuOpen     func() bool
-	stopTick     chan struct{}
+	deadline      time.Duration
+	deadlineNanos atomic.Int64
+	displayAwake  bool
+	lastStatus    string
+	dispatch      func(func())
+	menuOpen      func() bool
+	menuActive    func() bool
+	stopTick      chan struct{}
 }
 
 func newKeepAwake(minutes []int, extendMinutes int) *keepAwake {
@@ -190,6 +192,7 @@ func (a *keepAwake) replace(deadline time.Duration, displayAwake, automatic bool
 		return errors.Join(err, next.release())
 	}
 	a.awakeLease, a.deadline, a.displayAwake, a.automatic = next, deadline, displayAwake, automatic
+	a.deadlineNanos.Store(int64(deadline))
 	a.syncActions()
 	a.syncTicker()
 	a.refresh()
@@ -233,17 +236,20 @@ func (a *keepAwake) stop() error {
 
 func (a *keepAwake) clearSession() {
 	a.awakeLease, a.deadline, a.displayAwake, a.automatic = awakeLease{}, 0, false, false
+	a.deadlineNanos.Store(0)
 	a.syncTicker()
 	a.setStatus("")
 	a.syncActions()
 }
 
 func (a *keepAwake) syncTicker() {
+	a.deadlineNanos.Store(int64(a.deadline))
 	need := a.assertion != 0 && a.deadline != 0 && a.dispatch != nil
 	if need && a.stopTick == nil {
 		stop := make(chan struct{})
 		a.stopTick = stop
 		dispatch := a.dispatch
+		menuActive := a.menuActive
 		go func() {
 			ticker := time.NewTicker(time.Second)
 			defer ticker.Stop()
@@ -252,6 +258,11 @@ func (a *keepAwake) syncTicker() {
 				case <-stop:
 					return
 				case <-ticker.C:
+					if menuActive != nil && menuActive() {
+						if deadline := time.Duration(a.deadlineNanos.Load()); deadline > 0 && awakeClock() < deadline {
+							continue
+						}
+					}
 					dispatch(a.tick)
 				}
 			}

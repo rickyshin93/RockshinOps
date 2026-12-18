@@ -542,6 +542,7 @@ func main() {
 			service.awake = awake
 			awake.dispatch = mygo.RunOnMain
 			awake.menuOpen = menuTracking
+			awake.menuActive = menuTrackingActive
 			awake.path = filepath.Join(configDir, "keep-awake.json")
 			awake.rules, err = readAwakeRules(awake.path, cfg.DefaultAwakeRules)
 			if err != nil {
@@ -613,17 +614,13 @@ func main() {
 				lastToolTip = toolTip
 			}
 		}
-		if awake != nil {
-			awake.onChange = func() {
-				if !quitting && latest.sequence != 0 {
-					paintIcon(latest)
-				}
-			}
-		}
-		paintMenuLabels := func(s metrics.Snapshot) {
-			if quitting || menuTracking() {
+		// Keep the status button and its menu stable throughout nested tracking.
+		paintLatest := func() {
+			if quitting || latest.sequence == 0 || menuTracking() {
 				return
 			}
+			paintIcon(latest)
+			s := latest.snapshot
 			var capacityLabel string
 			if s.Disk.CapacityError == "" {
 				title := storage.FormatCapacity(s.Disk.Volume.Available)
@@ -651,38 +648,51 @@ func main() {
 				lastUpdatedLabel = updatedLabel
 			}
 		}
-		observeMenuTracking(func() {
-			if quitting {
-				return
-			}
-			if awake != nil {
-				awake.refresh()
-			}
-			if latest.sequence != 0 {
-				paintMenuLabels(latest.snapshot)
-			}
-		})
-		publishMain := newTrayPublisher(mygo.RunOnMain, func(frame trayFrame) {
-			if language != frame.preferences.Language {
-				language = frame.preferences.Language
-				applyLanguage(language)
-			}
-			s := frame.snapshot
-			if quitting {
-				return
-			}
-			latest = frame
-			if awake != nil {
-				awake.evaluate(s.Battery)
-			}
-			paintIcon(frame)
-			paintMenuLabels(s)
-		})
+		if awake != nil {
+			awake.onChange = paintLatest
+		}
 		var dispatchMu sync.Mutex
 		var lastDispatchedTitle, lastDispatchedLang, lastDispatchedCapErr, lastDispatchedBatErr string
 		var lastDispatchedMenuBar []string
 		var lastDispatchedExternal, lastDispatchedPresent bool
 		var lastDispatchedAt time.Time
+		var pendingFrame trayFrame
+		var hasPendingFrame bool
+		applyFrame := func(frame trayFrame) {
+			if quitting || frame.sequence <= latest.sequence {
+				return
+			}
+			if language != frame.preferences.Language {
+				language = frame.preferences.Language
+				applyLanguage(language)
+			}
+			s := frame.snapshot
+			latest = frame
+			if awake != nil {
+				awake.evaluate(s.Battery)
+			}
+			paintLatest()
+		}
+		observeMenuTracking(func() {
+			if quitting {
+				return
+			}
+			var pending trayFrame
+			var hasPending bool
+			dispatchMu.Lock()
+			if hasPendingFrame {
+				pending, hasPending, hasPendingFrame = pendingFrame, true, false
+			}
+			dispatchMu.Unlock()
+			if hasPending {
+				applyFrame(pending)
+			}
+			if awake != nil {
+				awake.refresh()
+			}
+			paintLatest()
+		})
+		publishMain := newTrayPublisher(mygo.RunOnMain, applyFrame)
 		publish := func(frame trayFrame) {
 			title := menuBarTitle(frame.preferences, frame.snapshot)
 			now := time.Now()
@@ -700,6 +710,7 @@ func main() {
 				frame.snapshot.Battery.ExternalPower == lastDispatchedExternal &&
 				frame.snapshot.Battery.Present == lastDispatchedPresent &&
 				frame.snapshot.Battery.Error == lastDispatchedBatErr
+			deferred := false
 			if !skip {
 				lastDispatchedTitle = title
 				lastDispatchedMenuBar = slices.Clone(frame.preferences.MenuBarItems)
@@ -709,9 +720,16 @@ func main() {
 				lastDispatchedPresent = frame.snapshot.Battery.Present
 				lastDispatchedBatErr = frame.snapshot.Battery.Error
 				lastDispatchedAt = now
+				if menuTrackingActive() {
+					pendingFrame = frame
+					hasPendingFrame = true
+					deferred = true
+				} else {
+					hasPendingFrame = false
+				}
 			}
 			dispatchMu.Unlock()
-			if skip {
+			if skip || deferred {
 				return
 			}
 			publishMain(frame)

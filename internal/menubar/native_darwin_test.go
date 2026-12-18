@@ -42,6 +42,17 @@ func TestNativeItemsExcludeDisplayReplicas(t *testing.T) {
 	}
 }
 
+func TestNativeTemporaryMoveAndMenuTracking(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "move")
+	cmd := exec.Command("clang", "-fobjc-arc", "testdata/move_darwin.m", "-framework", "Cocoa", "-framework", "ApplicationServices", "-framework", "ScreenCaptureKit", "-o", binary)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("compile menu move regression: %v\n%s", err, output)
+	}
+	if output, err := exec.Command(binary).CombinedOutput(); err != nil {
+		t.Fatalf("menu move regression: %v\n%s", err, output)
+	}
+}
+
 func TestNativeCaptureDeliveryAndRetry(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "capture")
 	cmd := exec.Command("clang", "-fobjc-arc", "testdata/capture_darwin.m", "events_darwin.m", "-framework", "Cocoa", "-framework", "ApplicationServices", "-framework", "ScreenCaptureKit", "-o", binary)

@@ -35,9 +35,13 @@ type Monitor struct {
 	processAt            time.Time
 	processPrevious      map[int]processCounters
 	processPreviousSpare map[int]processCounters
+	appGroups            map[string]int
+	appBuf               []AppUsage
 	processes            ProcessList
-	snapshot        Snapshot
-	history         []Trend
+	snapshot             Snapshot
+	historyBuf           []Trend
+	historyHead          int
+	historyLen           int
 
 	readSensors              func() Sensors
 	readSensorsActiveSummary func() Sensors
@@ -52,7 +56,9 @@ type Monitor struct {
 
 func NewMonitor(options Options) *Monitor {
 	m := &Monitor{options: options, read: func() rawSample { return readNative(options.Interval) }, readProcesses: readProcesses, readVolume: storage.Read,
-		processPrevious: make(map[int]processCounters), processPreviousSpare: make(map[int]processCounters), history: []Trend{}, processes: ProcessList{Items: []Process{}},
+		processPrevious: make(map[int]processCounters), processPreviousSpare: make(map[int]processCounters),
+		appGroups: make(map[string]int, 32), appBuf: make([]AppUsage, 0, 32),
+		processes: ProcessList{Items: []Process{}},
 		snapshot:                 Snapshot{CPU: CPU{Cores: []float64{}}, TopCPU: []Process{}, TopMemory: []AppUsage{}, PowerAssertions: PowerAssertions{Items: []PowerAssertion{}}},
 		readSensors:              CollectSensors,
 		readSensorsActiveSummary: CollectSensorsActiveSummary,
@@ -74,10 +80,75 @@ func (m *Monitor) SetSensorsDetailed(detailed bool) { m.sensorsDetailed.Store(de
 func (m *Monitor) SetBackgroundProcesses(enabled bool) { m.backgroundProcesses.Store(enabled) }
 
 func (m *Monitor) Current() Snapshot { m.mu.RLock(); defer m.mu.RUnlock(); return m.snapshot }
+
+func (m *Monitor) resetHistory() {
+	capLen := len(m.historyBuf)
+	for i := range m.historyLen {
+		idx := m.historyHead + i
+		if idx >= capLen {
+			idx -= capLen
+		}
+		m.historyBuf[idx] = Trend{}
+	}
+	m.historyHead = 0
+	m.historyLen = 0
+}
+
+func (m *Monitor) appendHistory(t Trend, cutoff time.Time) {
+	capLen := len(m.historyBuf)
+	for m.historyLen > 0 && m.historyBuf[m.historyHead].At.Before(cutoff) {
+		m.historyBuf[m.historyHead] = Trend{}
+		m.historyHead++
+		if m.historyHead == capLen {
+			m.historyHead = 0
+		}
+		m.historyLen--
+	}
+	if m.historyLen == capLen {
+		newCap := 64
+		if capLen > 0 {
+			newCap = capLen * 2
+		}
+		grown := make([]Trend, newCap)
+		if capLen > 0 {
+			first := copy(grown, m.historyBuf[m.historyHead:])
+			copy(grown[first:], m.historyBuf[:m.historyHead])
+		}
+		m.historyBuf = grown
+		m.historyHead = 0
+		capLen = newCap
+	}
+	tail := m.historyHead + m.historyLen
+	if tail >= capLen {
+		tail -= capLen
+	}
+	m.historyBuf[tail] = t
+	m.historyLen++
+}
+
+func (m *Monitor) copyHistoryFrom(offset int) []Trend {
+	count := m.historyLen - offset
+	if count <= 0 {
+		return []Trend{}
+	}
+	out := make([]Trend, count)
+	capLen := len(m.historyBuf)
+	start := m.historyHead + offset
+	if start >= capLen {
+		start -= capLen
+	}
+	first := min(count, capLen-start)
+	copy(out, m.historyBuf[start:start+first])
+	if first < count {
+		copy(out[first:], m.historyBuf[:count-first])
+	}
+	return out
+}
+
 func (m *Monitor) History() []Trend {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return slices.Clone(m.history)
+	return m.copyHistoryFrom(0)
 }
 func (m *Monitor) Processes() ProcessList { m.mu.RLock(); defer m.mu.RUnlock(); return m.processes }
 
@@ -85,11 +156,24 @@ func (m *Monitor) Processes() ProcessList { m.mu.RLock(); defer m.mu.RUnlock(); 
 func (m *Monitor) HistorySince(after time.Time) []Trend {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	first := len(m.history)
-	for first > 0 && m.history[first-1].At.After(after) {
-		first--
+	if m.historyLen == 0 {
+		return []Trend{}
 	}
-	return slices.Clone(m.history[first:])
+	capLen := len(m.historyBuf)
+	lo, hi := 0, m.historyLen
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		idx := m.historyHead + mid
+		if idx >= capLen {
+			idx -= capLen
+		}
+		if m.historyBuf[idx].At.After(after) {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
+	return m.copyHistoryFrom(lo)
 }
 
 func ptr(value float64) *float64 { return &value }
@@ -208,8 +292,7 @@ func (m *Monitor) refreshAt(now time.Time, force bool) Snapshot {
 	s.TopCPU, s.TopMemory = m.snapshot.TopCPU, m.snapshot.TopMemory
 	if processChanged {
 		s.TopCPU = topCPUProcesses(processes.Items, 6)
-		s.TopMemory = GroupApps(processes.Items)
-		s.TopMemory = s.TopMemory[:min(6, len(s.TopMemory))]
+		s.TopMemory = m.topMemoryApps(processes.Items, 6)
 	}
 	if !active && m.readSensorsBackground != nil {
 		s.Sensors = m.readSensorsBackground()
@@ -230,24 +313,66 @@ func (m *Monitor) refreshAt(now time.Time, force bool) Snapshot {
 		CPUTemperature: s.Sensors.TemperatureSummary.CPU, GPUTemperature: s.Sensors.TemperatureSummary.GPU,
 		SSDTemperature: s.Sensors.TemperatureSummary.SSD, BatteryTemperature: s.Sensors.TemperatureSummary.Battery,
 	}
+	hasMem := s.Memory.Error == "" && s.Memory.Total > 0
+	hasBat := s.Battery.Present && s.Battery.Error == ""
+	floatCount := 0
 	if s.CPU.Ready {
-		t.CPU = ptr(s.CPU.Usage)
+		floatCount++
 	}
-	if s.Memory.Error == "" && s.Memory.Total > 0 {
-		t.Memory = ptr(float64(s.Memory.Used) / float64(s.Memory.Total) * 100)
+	if hasMem {
+		floatCount++
 	}
 	if s.GPU.Available {
-		t.GPU = ptr(s.GPU.Usage)
+		floatCount++
 	}
 	if s.Disk.Ready {
-		t.DiskRead, t.DiskWrite = ptr(s.Disk.ReadRate), ptr(s.Disk.WriteRate)
+		floatCount += 2
 	}
 	if s.Network.Ready {
-		t.Download, t.Upload = ptr(s.Network.Download), ptr(s.Network.Upload)
+		floatCount += 2
 	}
-	if s.Battery.Present && s.Battery.Error == "" {
-		t.Battery = ptr(s.Battery.Percent)
-		t.Power = s.Battery.SystemWatts
+	if hasBat {
+		floatCount++
+	}
+	if floatCount == 1 {
+		switch {
+		case s.CPU.Ready:
+			t.CPU = ptr(s.CPU.Usage)
+		case hasMem:
+			t.Memory = ptr(float64(s.Memory.Used) / float64(s.Memory.Total) * 100)
+		case s.GPU.Available:
+			t.GPU = ptr(s.GPU.Usage)
+		case hasBat:
+			t.Battery = ptr(s.Battery.Percent)
+			t.Power = s.Battery.SystemWatts
+		}
+	} else if floatCount > 1 {
+		tv := new([8]float64)
+		if s.CPU.Ready {
+			tv[0] = s.CPU.Usage
+			t.CPU = &tv[0]
+		}
+		if hasMem {
+			tv[1] = float64(s.Memory.Used) / float64(s.Memory.Total) * 100
+			t.Memory = &tv[1]
+		}
+		if s.GPU.Available {
+			tv[2] = s.GPU.Usage
+			t.GPU = &tv[2]
+		}
+		if s.Disk.Ready {
+			tv[3], tv[4] = s.Disk.ReadRate, s.Disk.WriteRate
+			t.DiskRead, t.DiskWrite = &tv[3], &tv[4]
+		}
+		if s.Network.Ready {
+			tv[5], tv[6] = s.Network.Download, s.Network.Upload
+			t.Download, t.Upload = &tv[5], &tv[6]
+		}
+		if hasBat {
+			tv[7] = s.Battery.Percent
+			t.Battery = &tv[7]
+			t.Power = s.Battery.SystemWatts
+		}
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -256,22 +381,13 @@ func (m *Monitor) refreshAt(now time.Time, force bool) Snapshot {
 	if rolledBack {
 		// Epochs keep the chart's wall-clock cursor ordered across clock changes.
 		s.HistoryGeneration++
-		clear(m.history)
-		m.history = m.history[:0]
+		m.resetHistory()
 	}
 	trendCopy := t
 	s.LatestTrend = &trendCopy
 	m.snapshot, m.processes = s, processes
-	m.history = append(m.history, t)
 	cutoff := now.Add(-time.Duration(m.options.HistorySeconds) * time.Second)
-	first := 0
-	for first < len(m.history) && m.history[first].At.Before(cutoff) {
-		first++
-	}
-	if first > 0 {
-		// Public reads clone the history, so rolling it can reuse this storage.
-		m.history = slices.Delete(m.history, 0, first)
-	}
+	m.appendHistory(t, cutoff)
 	return s
 }
 
@@ -374,6 +490,48 @@ func (m *Monitor) refreshProcesses(now time.Time) ProcessList {
 	m.processAt = now
 	m.processPrevious, m.processPreviousSpare = previous, m.processPrevious
 	return result
+}
+
+func (m *Monitor) topMemoryApps(processes []Process, limit int) []AppUsage {
+	if len(processes) == 0 || limit <= 0 {
+		return []AppUsage{}
+	}
+	clear(m.appGroups)
+	buf := m.appBuf[:0]
+	for _, p := range processes {
+		if p.App == "" {
+			continue
+		}
+		idx, ok := m.appGroups[p.App]
+		if !ok {
+			name := filepath.Base(p.App)
+			if ext := filepath.Ext(name); strings.EqualFold(ext, ".app") {
+				name = strings.TrimSuffix(name, ext)
+			}
+			idx = len(buf)
+			m.appGroups[p.App] = idx
+			buf = append(buf, AppUsage{Name: name, Path: p.App, CPUReady: true})
+		}
+		app := &buf[idx]
+		app.Processes++
+		app.CPU += p.CPU
+		app.Memory += p.Memory
+		app.CPUReady = app.CPUReady && p.CPUReady
+	}
+	m.appBuf = buf
+	slices.SortFunc(buf, func(a, b AppUsage) int {
+		if a.Memory > b.Memory {
+			return -1
+		}
+		if a.Memory < b.Memory {
+			return 1
+		}
+		return strings.Compare(a.Path, b.Path)
+	})
+	n := min(limit, len(buf))
+	out := make([]AppUsage, n)
+	copy(out, buf[:n])
+	return out
 }
 
 func GroupApps(processes []Process) []AppUsage {

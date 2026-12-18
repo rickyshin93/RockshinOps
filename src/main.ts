@@ -212,7 +212,10 @@ function renderNow(filters = false) {
   refreshChartInspection();
   if (activityPosition) {
     const scroll = el("page-body").querySelector<HTMLElement>(".activity-scroll");
-    if (scroll) { scroll.scrollLeft = activityPosition[0]!; scroll.scrollTop = activityPosition[1]!; }
+    if (scroll) {
+      if (scroll.scrollLeft !== activityPosition[0]!) scroll.scrollLeft = activityPosition[0]!;
+      if (scroll.scrollTop !== activityPosition[1]!) scroll.scrollTop = activityPosition[1]!;
+    }
   }
   const bodyBusy = String(state.busy);
   if (el("page-body").getAttribute("aria-busy") !== bodyBusy) el("page-body").setAttribute("aria-busy", bodyBusy);

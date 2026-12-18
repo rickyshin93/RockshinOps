@@ -1,14 +1,16 @@
+let sharedTemplate: HTMLTemplateElement | null = null;
+
 // Live metric pages contain generated markup only. Retain their DOM nodes so
 // updates do not restart images, replace charts or discard keyboard focus.
 // Forms and React-owned pages keep their own update paths.
 export function updateLiveContent(root: HTMLElement, html: string): void {
-  const template = document.createElement("template");
+  const template = sharedTemplate ?? (sharedTemplate = document.createElement("template"));
   template.innerHTML = html;
   patchChildren(root, template.content);
 }
 
 function key(node: Node): string | null {
-  return node instanceof Element ? node.getAttribute("data-row-key") : null;
+  return node.nodeType === 1 ? (node as Element).getAttribute("data-row-key") : null;
 }
 
 function patchChildren(current: Node, next: Node): void {
@@ -49,26 +51,32 @@ function patchNode(current: Node, next: Node): void {
     current.parentNode!.replaceChild(next, current);
     return;
   }
-  if (current instanceof Element && next instanceof Element) {
-    const isDetails = current.tagName === "DETAILS";
-    const curAttrs = current.attributes;
+  if (current.nodeType === 3) {
+    if (current.nodeValue !== next.nodeValue) current.nodeValue = next.nodeValue;
+    return;
+  }
+  if (current.nodeType === 1) {
+    const curEl = current as Element;
+    const nextEl = next as Element;
+    const isDetails = curEl.tagName === "DETAILS";
+    const curAttrs = curEl.attributes;
     for (let i = curAttrs.length - 1; i >= 0; i--) {
       const name = curAttrs[i]!.name;
       // Disclosure state belongs to the reader, not the incoming sample.
       if (isDetails && name === "open") continue;
-      if (!next.hasAttribute(name)) current.removeAttribute(name);
+      if (!nextEl.hasAttribute(name)) curEl.removeAttribute(name);
     }
-    const nextAttrs = next.attributes;
+    const nextAttrs = nextEl.attributes;
     for (let i = 0; i < nextAttrs.length; i++) {
       const attribute = nextAttrs[i]!;
       if (isDetails && attribute.name === "open") continue;
-      if (current.getAttribute(attribute.name) !== attribute.value) current.setAttribute(attribute.name, attribute.value);
+      if (curEl.getAttribute(attribute.name) !== attribute.value) curEl.setAttribute(attribute.name, attribute.value);
     }
-    if (current.childNodes.length === 1 && next.childNodes.length === 1 && current.firstChild!.nodeType === 3 && next.firstChild!.nodeType === 3) {
-      if (current.firstChild!.nodeValue !== next.firstChild!.nodeValue) current.firstChild!.nodeValue = next.firstChild!.nodeValue;
+    if (curEl.childNodes.length === 1 && nextEl.childNodes.length === 1 && curEl.firstChild!.nodeType === 3 && nextEl.firstChild!.nodeType === 3) {
+      if (curEl.firstChild!.nodeValue !== nextEl.firstChild!.nodeValue) curEl.firstChild!.nodeValue = nextEl.firstChild!.nodeValue;
       return;
     }
-    patchChildren(current, next);
+    patchChildren(curEl, nextEl);
   } else if (current.nodeValue !== next.nodeValue) {
     current.nodeValue = next.nodeValue;
   }
@@ -79,39 +87,48 @@ function patchNode(current: Node, next: Node): void {
 function patchRows(current: Node, next: Node): void {
   const old = Array.from(current.childNodes);
   const rows = Array.from(next.childNodes);
-  const byKey = new Map<string | null, { node: Node; index: number }>();
-  for (let i = 0; i < old.length; i++) byKey.set(key(old[i]!), { node: old[i]!, index: i });
-  const rowKeys = new Array<string | null>(rows.length);
-  const positions = new Array<number>(rows.length);
-  const incoming = new Set<string | null>();
-  for (let i = 0; i < rows.length; i++) {
-    const k = key(rows[i]!);
-    rowKeys[i] = k;
-    incoming.add(k);
-    positions[i] = byKey.get(k)?.index ?? -1;
+  const byKey = new Map<string | null, number>();
+  const oldKeys = new Array<string | null>(old.length);
+  for (let i = 0; i < old.length; i++) {
+    const k = key(old[i]!);
+    oldKeys[i] = k;
+    byKey.set(k, i);
   }
-  const tails: number[] = [], previous: number[] = [];
+  const positions = new Int32Array(rows.length);
+  const keptOld = new Uint8Array(old.length);
+  for (let i = 0; i < rows.length; i++) {
+    const idx = byKey.get(key(rows[i]!));
+    if (idx !== undefined) {
+      positions[i] = idx;
+      keptOld[idx] = 1;
+    } else {
+      positions[i] = -1;
+    }
+  }
+  const tails: number[] = [];
+  const previous = new Int32Array(rows.length);
   for (let i = 0; i < positions.length; i++) {
-    if (positions[i]! < 0) continue;
+    const pos = positions[i]!;
+    if (pos < 0) continue;
     let low = 0, high = tails.length;
     while (low < high) {
       const middle = (low + high) >>> 1;
-      if (positions[tails[middle]!]! < positions[i]!) low = middle + 1; else high = middle;
+      if (positions[tails[middle]!]! < pos) low = middle + 1; else high = middle;
     }
     previous[i] = low ? tails[low - 1]! : -1;
     tails[low] = i;
   }
-  const retained = new Set<number>();
-  for (let i = tails.at(-1) ?? -1; i >= 0; i = previous[i]!) retained.add(i);
+  const retained = new Uint8Array(rows.length);
+  for (let i = tails.at(-1) ?? -1; i >= 0; i = previous[i]!) retained[i] = 1;
   for (let i = 0; i < old.length; i++) {
-    const node = old[i]!;
-    if (!incoming.has(key(node))) current.removeChild(node);
+    if (!keptOld[i]) current.removeChild(old[i]!);
   }
   let anchor: Node | null = null;
   for (let i = rows.length - 1; i >= 0; i--) {
     const nextRow = rows[i]!;
-    const row = byKey.get(rowKeys[i]!)?.node ?? nextRow;
-    if (!retained.has(i)) current.insertBefore(row, anchor);
+    const oldIdx = positions[i]!;
+    const row = oldIdx >= 0 ? old[oldIdx]! : nextRow;
+    if (!retained[i]) current.insertBefore(row, anchor);
     if (row !== nextRow) patchNode(row, nextRow);
     anchor = row;
   }

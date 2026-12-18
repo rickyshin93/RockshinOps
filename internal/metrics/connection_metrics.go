@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unsafe"
 )
 
 type connectionKey struct {
@@ -89,20 +90,129 @@ func connectionEndpoint(endpoint string) string {
 	return connectionEndpointHostPort(host, port)
 }
 
-func connectionEndpointHostPort(host, port string) string {
+func appendEndpointHostPort(buf []byte, host, port string) ([]byte, string, bool) {
 	if host == "*" && port == "*" {
-		return ""
+		return buf, "", true
 	}
 	if addr, err := netip.ParseAddr(host); err == nil {
 		addr = addr.WithZone("")
-		if addr.Is6() && addr.IsLinkLocalUnicast() {
-			bytes := addr.As16()
-			bytes[2], bytes[3] = 0, 0
-			addr = netip.AddrFrom16(bytes)
+		if addr.Is6() {
+			if addr.IsLinkLocalUnicast() {
+				bytes := addr.As16()
+				bytes[2], bytes[3] = 0, 0
+				addr = netip.AddrFrom16(bytes)
+			}
+			buf = append(buf, '[')
+			buf = addr.AppendTo(buf)
+			buf = append(buf, ']', ':')
+			buf = append(buf, port...)
+			return buf, "", false
 		}
-		host = addr.String()
+		buf = addr.AppendTo(buf)
+		buf = append(buf, ':')
+		buf = append(buf, port...)
+		return buf, "", false
 	}
-	return net.JoinHostPort(host, port)
+	return buf, net.JoinHostPort(host, port), true
+}
+
+func connectionEndpointHostPort(host, port string) string {
+	var stack [96]byte
+	buf, exact, ok := appendEndpointHostPort(stack[:0], host, port)
+	if ok {
+		return exact
+	}
+	return string(buf)
+}
+
+func connectionEndpointWithBuf(endpoint string, buf []byte) (string, []byte, bool) {
+	host, port, found := strings.Cut(endpoint, "]:")
+	if found {
+		host = strings.TrimPrefix(host, "[")
+	} else {
+		i := strings.LastIndexByte(endpoint, ':')
+		if i < 0 {
+			return endpoint, buf, true
+		}
+		host, port = endpoint[:i], endpoint[i+1:]
+		if host == "*" {
+			if port == "*" {
+				return "", buf, true
+			}
+			return endpoint, buf, true
+		}
+		if isCanonicalIPv4(host) {
+			return endpoint, buf, true
+		}
+	}
+	out, exact, ok := appendEndpointHostPort(buf[:0], host, port)
+	if ok {
+		return exact, out, true
+	}
+	return "", out, false
+}
+
+func parseASCIIUint(s string) (uint64, bool) {
+	if len(s) == 0 || len(s) > 20 {
+		return 0, false
+	}
+	var n uint64
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		d := uint64(c - '0')
+		if n > (math.MaxUint64-d)/10 {
+			return 0, false
+		}
+		n = n*10 + d
+	}
+	return n, true
+}
+
+func parseNettopPID(s string) (int, bool) {
+	if len(s) == 0 || len(s) > 10 {
+		return 0, false
+	}
+	n := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n, true
+}
+
+func trimASCII(s string) string {
+	start, end := 0, len(s)
+	for start < end && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r') {
+		start++
+	}
+	for end > start && (s[end-1] == ' ' || s[end-1] == '\t' || s[end-1] == '\r') {
+		end--
+	}
+	return s[start:end]
+}
+
+func splitCSVLineFast(line string, fields []string) ([]string, error) {
+	if strings.IndexByte(line, '"') >= 0 {
+		r := csv.NewReader(strings.NewReader(line))
+		r.FieldsPerRecord = -1
+		return r.Read()
+	}
+	out := fields[:0]
+	for {
+		idx := strings.IndexByte(line, ',')
+		if idx < 0 {
+			out = append(out, line)
+			return out, nil
+		}
+		out = append(out, line[:idx])
+		line = line[idx+1:]
+	}
 }
 
 func parse2Digits(a, b byte) (int, bool) {
@@ -153,21 +263,42 @@ func keyForConnection(c Connection) connectionKey {
 }
 
 func parseConnectionMetrics(reader io.Reader, timeout time.Duration) (map[connectionKey]ConnectionMetrics, error) {
-	r := csv.NewReader(reader)
-	r.FieldsPerRecord = -1
-	r.ReuseRecord = true
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	text := unsafe.String(unsafe.SliceData(data), len(data))
 	frames := make([]map[connectionKey]connectionSample, 0, 2)
 	var duplicates map[connectionKey]bool
 	timeCol, inCol, outCol, rttCol := -1, -1, -1, -1
 	maxCol := -1
 	pid := 0
-	for {
-		row, err := r.Read()
-		if err == io.EOF {
-			break
+	var fieldBuf [16]string
+	var localBuf [96]byte
+	var remoteBuf [96]byte
+	// Avoid reading empty trailing lines, matching encoding/csv semantics.
+	for len(text) > 0 {
+		nl := strings.IndexByte(text, '\n')
+		var line string
+		if nl < 0 {
+			line = text
+			text = ""
+		} else {
+			line = text[:nl]
+			text = text[nl+1:]
 		}
+		if len(line) > 0 && line[len(line)-1] == '\r' {
+			line = line[:len(line)-1]
+		}
+		if len(line) == 0 {
+			continue
+		}
+		row, err := splitCSVLineFast(line, fieldBuf[:0])
 		if err != nil {
 			return nil, err
+		}
+		if len(row) == 0 {
+			continue
 		}
 		if row[0] == "time" {
 			timeCol, inCol, outCol, rttCol = -1, -1, -1, -1
@@ -195,9 +326,11 @@ func parseConnectionMetrics(reader io.Reader, timeout time.Duration) (map[connec
 				return nil, fmt.Errorf("nettop: missing socket column")
 			}
 			maxCol = max(timeCol, max(inCol, max(outCol, rttCol)))
-			capHint := 0
+			capHint := 64
 			if len(frames) > 0 {
 				capHint = len(frames[len(frames)-1])
+			} else if est := len(data) / 140; est > capHint {
+				capHint = est
 			}
 			frames = append(frames, make(map[connectionKey]connectionSample, capHint))
 			duplicates = nil
@@ -218,9 +351,13 @@ func parseConnectionMetrics(reader io.Reader, timeout time.Duration) (map[connec
 			if i < 0 {
 				return nil, fmt.Errorf("nettop: invalid process %q", label)
 			}
-			pid, err = strconv.Atoi(label[i+1:])
-			if err != nil {
-				return nil, fmt.Errorf("nettop: invalid process label %q: %w", label, err)
+			if parsed, ok := parseNettopPID(label[i+1:]); ok {
+				pid = parsed
+			} else {
+				pid, err = strconv.Atoi(label[i+1:])
+				if err != nil {
+					return nil, fmt.Errorf("nettop: invalid process label %q: %w", label, err)
+				}
 			}
 			continue // Never apply per-process totals to individual sockets.
 		}
@@ -241,11 +378,29 @@ func parseConnectionMetrics(reader io.Reader, timeout time.Duration) (map[connec
 			if ri < 0 {
 				return nil, fmt.Errorf("nettop: invalid IPv6 endpoint %q", remote)
 			}
-			normLocal = connectionEndpointHostPort(local[:li], local[li+1:])
-			normRemote = connectionEndpointHostPort(remote[:ri], remote[ri+1:])
+			lb, exactL, okL := appendEndpointHostPort(localBuf[:0], local[:li], local[li+1:])
+			if okL {
+				normLocal = exactL
+			} else {
+				normLocal = string(lb)
+			}
+			rb, exactR, okR := appendEndpointHostPort(remoteBuf[:0], remote[:ri], remote[ri+1:])
+			if okR {
+				normRemote = exactR
+			} else {
+				normRemote = string(rb)
+			}
 		} else {
-			normLocal = connectionEndpoint(local)
-			normRemote = connectionEndpoint(remote)
+			if exactL, lb, okL := connectionEndpointWithBuf(local, localBuf[:0]); okL {
+				normLocal = exactL
+			} else {
+				normLocal = string(lb)
+			}
+			if exactR, rb, okR := connectionEndpointWithBuf(remote, remoteBuf[:0]); okR {
+				normRemote = exactR
+			} else {
+				normRemote = string(rb)
+			}
 		}
 		proto := "TCP"
 		if kind[0] == 'u' {
@@ -268,33 +423,39 @@ func parseConnectionMetrics(reader io.Reader, timeout time.Duration) (map[connec
 			return nil, fmt.Errorf("nettop: truncated row")
 		}
 		var sample connectionSample
-		stamp := strings.TrimSpace(row[timeCol])
+		stamp := trimASCII(row[timeCol])
 		if sample.at, err = parseNettopTime(stamp); err != nil {
 			return nil, err
 		}
-		if text := strings.TrimSpace(row[inCol]); text != "" {
-			n, err := strconv.ParseUint(text, 10, 64)
-			if err != nil {
-				return nil, fmt.Errorf("nettop: invalid bytes_in: %w", err)
+		if field := trimASCII(row[inCol]); field != "" {
+			n, ok := parseASCIIUint(field)
+			if !ok {
+				n, err = strconv.ParseUint(field, 10, 64)
+				if err != nil {
+					return nil, fmt.Errorf("nettop: invalid bytes_in: %w", err)
+				}
 			}
 			sample.received, sample.hasReceived = n, true
 		}
-		if text := strings.TrimSpace(row[outCol]); text != "" {
-			n, err := strconv.ParseUint(text, 10, 64)
-			if err != nil {
-				return nil, fmt.Errorf("nettop: invalid bytes_out: %w", err)
+		if field := trimASCII(row[outCol]); field != "" {
+			n, ok := parseASCIIUint(field)
+			if !ok {
+				n, err = strconv.ParseUint(field, 10, 64)
+				if err != nil {
+					return nil, fmt.Errorf("nettop: invalid bytes_out: %w", err)
+				}
 			}
 			sample.sent, sample.hasSent = n, true
 		}
-		if text := strings.TrimSpace(row[rttCol]); text != "" {
-			number, unitOK := strings.CutSuffix(text, " ms")
+		if field := trimASCII(row[rttCol]); field != "" {
+			number, unitOK := strings.CutSuffix(field, " ms")
 			// nettop truncates the RTT field to nine characters, even in CSV mode.
-			if !unitOK && len(text) == 9 {
-				number, unitOK = strings.CutSuffix(text, " m")
+			if !unitOK && len(field) == 9 {
+				number, unitOK = strings.CutSuffix(field, " m")
 			}
 			ms, err := strconv.ParseFloat(number, 64)
 			if !unitOK || err != nil || math.IsNaN(ms) || math.IsInf(ms, 0) || ms < 0 {
-				return nil, fmt.Errorf("nettop: invalid RTT %q", text)
+				return nil, fmt.Errorf("nettop: invalid RTT %q", field)
 			}
 			// A zero RTT can mean no RTT sample in this interval.
 			if ms > 0 && key.protocol == "TCP" && key.remote != "" {
@@ -354,15 +515,32 @@ func attachConnectionMetrics(items []Connection, samples map[connectionKey]Conne
 		return
 	}
 	matched := make(map[connectionKey]int, min(len(items), len(samples)))
+	var localBuf [96]byte
+	var remoteBuf [96]byte
 	for i := range items {
-		key := keyForConnection(items[i])
-		if _, ok := samples[key]; !ok {
+		c := &items[i]
+		local, lb, okL := connectionEndpointWithBuf(c.Local, localBuf[:0])
+		if !okL {
+			local = unsafe.String(unsafe.SliceData(lb), len(lb))
+		}
+		remote, rb, okR := connectionEndpointWithBuf(c.Remote, remoteBuf[:0])
+		if !okR {
+			remote = unsafe.String(unsafe.SliceData(rb), len(rb))
+		}
+		probeKey := connectionKey{c.PID, c.Protocol, local, remote}
+		if _, ok := samples[probeKey]; !ok {
 			continue
 		}
-		if _, dup := matched[key]; dup {
-			matched[key] = -1
+		if _, dup := matched[probeKey]; dup {
+			matched[probeKey] = -1
 		} else {
-			matched[key] = i
+			if !okL {
+				local = string(lb)
+			}
+			if !okR {
+				remote = string(rb)
+			}
+			matched[connectionKey{c.PID, c.Protocol, local, remote}] = i
 		}
 	}
 	attached := make([]ConnectionMetrics, 0, len(matched))

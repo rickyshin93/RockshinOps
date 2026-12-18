@@ -12,33 +12,43 @@ package metrics
 #include <sys/vnode.h>
 #include <unistd.h>
 
+#define LO_SPACE_SCRATCH_SIZE (16 * 1024)
+#define LO_SPACE_OUT_SIZE     (8 * 1024)
+#define LO_SPACE_PATH_SIZE    4096
+
+typedef struct {
+    uint8_t  scratch[LO_SPACE_SCRATCH_SIZE];
+    uint8_t  inline_out[LO_SPACE_OUT_SIZE];
+    char     path[LO_SPACE_PATH_SIZE];
+    uint8_t *heap_out;
+    int      out_count;
+    int64_t  small_bytes;
+    int64_t  small_count;
+    int      out_errno;
+} lo_space_ctx;
+
 // Packed record format for entries that need Go-side handling (dirs, large files, hard links):
 //   [uint16 nameLen][uint8 isDir][uint8 multiLink][uint64 dev][uint64 ino][int64 allocBytes][name...]
 // Fixed header = 28 bytes.
 // Regular single-link files smaller than detail_bytes on the matching device are
-// aggregated directly into *small_bytes and *small_count without copying names.
-static int lo_space_list(
-    const char *path,
-    void *scratch,
-    size_t scratch_size,
+// aggregated directly into ctx->small_bytes and ctx->small_count without copying names.
+static int lo_space_list_ctx(
+    lo_space_ctx *ctx,
+    const char *override_path,
     uint64_t expected_dev,
     int restrict_dev,
-    int64_t detail_bytes,
-    uint8_t **out_buf,
-    int *out_count,
-    int64_t *small_bytes,
-    int64_t *small_count,
-    int *out_errno
+    int64_t detail_bytes
 ) {
-    *out_buf = NULL;
-    *out_count = 0;
-    *small_bytes = 0;
-    *small_count = 0;
-    *out_errno = 0;
+    ctx->heap_out = NULL;
+    ctx->out_count = 0;
+    ctx->small_bytes = 0;
+    ctx->small_count = 0;
+    ctx->out_errno = 0;
 
+    const char *path = override_path ? override_path : ctx->path;
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd < 0) {
-        *out_errno = errno;
+        ctx->out_errno = errno;
         return -1;
     }
 
@@ -48,16 +58,17 @@ static int lo_space_list(
     al.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_DEVID | ATTR_CMN_OBJTYPE | ATTR_CMN_FILEID;
     al.fileattr = ATTR_FILE_LINKCOUNT | ATTR_FILE_ALLOCSIZE;
 
-    uint8_t *out = NULL;
+    uint8_t *out = ctx->inline_out;
     size_t out_len = 0;
-    size_t out_cap = 0;
+    size_t out_cap = LO_SPACE_OUT_SIZE;
+    int on_heap = 0;
     int total = 0;
     int64_t sbytes = 0;
     int64_t scount = 0;
     int rc = 0;
 
     for (;;) {
-        int count = getattrlistbulk(fd, &al, scratch, scratch_size, 0);
+        int count = getattrlistbulk(fd, &al, ctx->scratch, LO_SPACE_SCRATCH_SIZE, 0);
         if (count == 0) {
             break;
         }
@@ -66,13 +77,13 @@ static int lo_space_list(
             if (err == ENOTSUP || err == ENOSYS || err == EINVAL) {
                 rc = -2;
             } else {
-                *out_errno = err;
+                ctx->out_errno = err;
                 rc = -1;
             }
             break;
         }
 
-        const uint8_t *cursor = (const uint8_t *)scratch;
+        const uint8_t *cursor = ctx->scratch;
         for (int i = 0; i < count; i++) {
             uint32_t rec_len = 0;
             memcpy(&rec_len, cursor, sizeof(rec_len));
@@ -165,14 +176,23 @@ static int lo_space_list(
                 while (next_cap < out_len + need) {
                     next_cap *= 2;
                 }
-                uint8_t *grown = realloc(out, next_cap);
+                uint8_t *grown = NULL;
+                if (on_heap) {
+                    grown = realloc(out, next_cap);
+                } else {
+                    grown = malloc(next_cap);
+                    if (grown && out_len > 0) {
+                        memcpy(grown, out, out_len);
+                    }
+                }
                 if (!grown) {
-                    *out_errno = ENOMEM;
+                    ctx->out_errno = ENOMEM;
                     rc = -1;
                     break;
                 }
                 out = grown;
                 out_cap = next_cap;
+                on_heap = 1;
             }
             uint16_t nl = (uint16_t)name_len;
             uint8_t is_dir = (obj_type == VDIR) ? 1 : 0;
@@ -194,13 +214,17 @@ static int lo_space_list(
 
     close(fd);
     if (rc < 0) {
-        free(out);
+        if (on_heap) {
+            free(out);
+        }
         return rc;
     }
-    *out_buf = out;
-    *out_count = total;
-    *small_bytes = sbytes;
-    *small_count = scount;
+    if (on_heap) {
+        ctx->heap_out = out;
+    }
+    ctx->out_count = total;
+    ctx->small_bytes = sbytes;
+    ctx->small_count = scount;
     return (int)out_len;
 }
 */
@@ -209,50 +233,55 @@ import "C"
 import (
 	"encoding/binary"
 	"path/filepath"
-	"sync"
 	"unsafe"
 )
 
-const spaceBulkScratchSize = 32 * 1024
+var spaceCtxChan = make(chan *C.lo_space_ctx, 32)
 
-var spaceBulkScratchPool = sync.Pool{
-	New: func() any {
-		buf := make([]byte, spaceBulkScratchSize)
-		return &buf
-	},
+func acquireSpaceCtx() *C.lo_space_ctx {
+	select {
+	case ctx := <-spaceCtxChan:
+		return ctx
+	default:
+		return (*C.lo_space_ctx)(C.malloc(C.sizeof_lo_space_ctx))
+	}
+}
+
+func releaseSpaceCtx(ctx *C.lo_space_ctx) {
+	select {
+	case spaceCtxChan <- ctx:
+	default:
+		C.free(unsafe.Pointer(ctx))
+	}
 }
 
 // visitDir reads path with macOS getattrlistbulk, aggregating small single-link
 // files in C and falling back to the portable path on unsupported filesystems.
 func (w *spaceWalker) visitDir(node *spaceNode, path string) ([]*spaceNode, bool) {
-	cpath := C.CString(path)
-	defer C.free(unsafe.Pointer(cpath))
+	ctx := acquireSpaceCtx()
+	defer releaseSpaceCtx(ctx)
 
-	scratchPtr := spaceBulkScratchPool.Get().(*[]byte)
-	defer spaceBulkScratchPool.Put(scratchPtr)
-	scratch := *scratchPtr
+	var overridePath *C.char
+	if len(path) < C.LO_SPACE_PATH_SIZE {
+		dst := unsafe.Slice((*byte)(unsafe.Pointer(&ctx.path[0])), C.LO_SPACE_PATH_SIZE)
+		n := copy(dst, path)
+		dst[n] = 0
+	} else {
+		overridePath = C.CString(path)
+		defer C.free(unsafe.Pointer(overridePath))
+	}
 
 	restrictDev := C.int(0)
 	if w.restrictDevice {
 		restrictDev = 1
 	}
 
-	var outBuf *C.uint8_t
-	var outCount C.int
-	var smallBytes, smallCount C.int64_t
-	var outErrno C.int
-	n := C.lo_space_list(
-		cpath,
-		unsafe.Pointer(&scratch[0]),
-		C.size_t(len(scratch)),
+	n := C.lo_space_list_ctx(
+		ctx,
+		overridePath,
 		C.uint64_t(w.device),
 		restrictDev,
 		C.int64_t(spaceDetailBytes),
-		&outBuf,
-		&outCount,
-		&smallBytes,
-		&smallCount,
-		&outErrno,
 	)
 	if n == -2 {
 		return nil, false
@@ -262,13 +291,10 @@ func (w *spaceWalker) visitDir(node *spaceNode, path string) ([]*spaceNode, bool
 		w.progress.Skipped.Add(1)
 		return nil, true
 	}
-	if outBuf != nil {
-		defer C.free(unsafe.Pointer(outBuf))
-	}
 
-	if smallCount > 0 {
-		sb := int64(smallBytes)
-		sc := int64(smallCount)
+	if ctx.small_count > 0 {
+		sb := int64(ctx.small_bytes)
+		sc := int64(ctx.small_count)
 		w.progress.Files.Add(sc)
 		w.progress.Bytes.Add(sb)
 		node.files += sc
@@ -276,11 +302,27 @@ func (w *spaceWalker) visitDir(node *spaceNode, path string) ([]*spaceNode, bool
 		node.otherCount += sc
 	}
 
-	if outBuf == nil || outCount == 0 {
+	outCount := int(ctx.out_count)
+	if outCount == 0 {
+		if ctx.heap_out != nil {
+			C.free(unsafe.Pointer(ctx.heap_out))
+		}
 		return nil, true
 	}
+	var raw []byte
+	if ctx.heap_out != nil {
+		defer C.free(unsafe.Pointer(ctx.heap_out))
+		raw = unsafe.Slice((*byte)(unsafe.Pointer(ctx.heap_out)), int(n))
+	} else {
+		raw = unsafe.Slice((*byte)(unsafe.Pointer(&ctx.inline_out[0])), int(n))
+	}
 
-	raw := unsafe.Slice((*byte)(unsafe.Pointer(outBuf)), int(n))
+	nameBytes := int(n) - outCount*28
+	var nameBuf []byte
+	if nameBytes > 0 {
+		nameBuf = make([]byte, nameBytes)
+	}
+	namePos := 0
 	var folders []*spaceNode
 	for pos := 0; pos < len(raw); {
 		if w.ctx.Err() != nil {
@@ -292,7 +334,9 @@ func (w *spaceWalker) visitDir(node *spaceNode, path string) ([]*spaceNode, bool
 		dev := binary.LittleEndian.Uint64(raw[pos+4:])
 		ino := binary.LittleEndian.Uint64(raw[pos+12:])
 		size := int64(binary.LittleEndian.Uint64(raw[pos+20:]))
-		name := string(raw[pos+28 : pos+28+nl])
+		copy(nameBuf[namePos:], raw[pos+28:pos+28+nl])
+		name := unsafe.String(&nameBuf[namePos], nl)
+		namePos += nl
 		pos += 28 + nl
 
 		id := FileID{Device: dev, Inode: ino}

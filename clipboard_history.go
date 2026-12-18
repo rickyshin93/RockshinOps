@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/egoist/mygo"
 	"rockshinops/internal/localization"
@@ -33,7 +34,7 @@ const (
 )
 
 var clipboardCache = struct {
-	mu           sync.Mutex
+	mu           sync.RWMutex
 	text         map[string]clipboardTextEntry
 	textOrder    []string
 	preview      map[clipboardPreviewKey][]byte
@@ -46,12 +47,35 @@ var clipboardCache = struct {
 }
 
 func loadClipboardText(path string, file clipboardFile) (clipboardTextEntry, error) {
-	clipboardCache.mu.Lock()
+	clipboardCache.mu.RLock()
 	entry, ok := clipboardCache.text[path]
-	clipboardCache.mu.Unlock()
+	clipboardCache.mu.RUnlock()
 	if ok {
 		return entry, nil
 	}
+	return loadClipboardTextMiss(path, file)
+}
+
+func loadClipboardTextInDir(dir string, file clipboardFile, scratch []byte) (clipboardTextEntry, error) {
+	need := len(dir) + 1 + len(file.name)
+	if need <= len(scratch) {
+		n := copy(scratch, dir)
+		scratch[n] = filepath.Separator
+		n++
+		n += copy(scratch[n:], file.name)
+		key := unsafe.String(&scratch[0], n)
+		clipboardCache.mu.RLock()
+		entry, ok := clipboardCache.text[key]
+		clipboardCache.mu.RUnlock()
+		if ok {
+			return entry, nil
+		}
+		return loadClipboardTextMiss(string(scratch[:n]), file)
+	}
+	return loadClipboardText(filepath.Join(dir, file.name), file)
+}
+
+func loadClipboardTextMiss(path string, file clipboardFile) (clipboardTextEntry, error) {
 	// Only the text prefix is searchable. A paired image may be many MiB.
 	f, err := os.Open(path)
 	if err != nil {
@@ -78,7 +102,7 @@ func loadClipboardText(path string, file clipboardFile) (clipboardTextEntry, err
 		return clipboardTextEntry{}, err
 	}
 	text := string(plain)
-	entry = clipboardTextEntry{preview: clipboardPreview(text), lower: strings.ToLower(text)}
+	entry := clipboardTextEntry{preview: clipboardPreview(text), lower: strings.ToLower(text)}
 	clipboardCache.mu.Lock()
 	if _, exists := clipboardCache.text[path]; !exists {
 		for len(clipboardCache.textOrder) >= clipboardTextCacheMax {
@@ -243,6 +267,9 @@ func (h *clipboardHistory) syncNow() {
 }
 
 func (h *clipboardHistory) capture(stop chan struct{}) bool {
+	if menuTrackingActive() {
+		return false
+	}
 	h.captureMu.Lock()
 	defer h.captureMu.Unlock()
 	var changed bool
@@ -317,6 +344,7 @@ func (s clipboardStore) search(query string, limit int, includeSnippets bool, re
 	searchFiles := func(files []clipboardFile, total int64) error {
 		result.ClipboardCount, result.ClipboardBytes = len(files), total
 		result.ClipboardPinnedCount = clipboardPinnedCount(files)
+		var pathScratch [512]byte
 		for _, file := range files {
 			if limit > 0 && len(result.Items) == limit {
 				break
@@ -331,7 +359,7 @@ func (s clipboardStore) search(query string, limit int, includeSnippets bool, re
 				if isImage && !paired {
 					continue
 				}
-				entry, err := loadClipboardText(filepath.Join(s.dir, file.name), file)
+				entry, err := loadClipboardTextInDir(s.dir, file, pathScratch[:])
 				if err != nil {
 					return err
 				}

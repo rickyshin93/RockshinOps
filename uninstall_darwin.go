@@ -3,7 +3,164 @@ package main
 /*
 #cgo LDFLAGS: -framework CoreFoundation
 #include <CoreFoundation/CoreFoundation.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/attr.h>
+#include <sys/vnode.h>
+#include <unistd.h>
+
+#define LO_UNINSTALL_SCRATCH_SIZE (16 * 1024)
+#define LO_UNINSTALL_OUT_SIZE     (8 * 1024)
+#define LO_UNINSTALL_PATH_SIZE    4096
+
+typedef struct {
+	uint8_t  scratch[LO_UNINSTALL_SCRATCH_SIZE];
+	uint8_t  inline_out[LO_UNINSTALL_OUT_SIZE];
+	char     path[LO_UNINSTALL_PATH_SIZE];
+	uint8_t *heap_out;
+	int      out_count;
+	int      out_errno;
+} lo_uninstall_ctx;
+
+// Packed record format: [uint16 nameLen][uint8 isDir][name bytes...]
+// Skips '.', '..' and symlinks (VLNK), matching WalkDir/ReadDir traversal semantics.
+// Returns >= 0 packed byte length, -1 on open/read error (errno in ctx->out_errno),
+// or -2 when getattrlistbulk is unsupported on this filesystem.
+static int lo_uninstall_list_ctx(lo_uninstall_ctx *ctx, const char *override_path) {
+	ctx->heap_out = NULL;
+	ctx->out_count = 0;
+	ctx->out_errno = 0;
+
+	const char *path = override_path ? override_path : ctx->path;
+	int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0) {
+		ctx->out_errno = errno;
+		return -1;
+	}
+
+	struct attrlist al;
+	memset(&al, 0, sizeof(al));
+	al.bitmapcount = ATTR_BIT_MAP_COUNT;
+	al.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_OBJTYPE;
+
+	uint8_t *out = ctx->inline_out;
+	size_t out_len = 0;
+	size_t out_cap = LO_UNINSTALL_OUT_SIZE;
+	int on_heap = 0;
+	int total = 0;
+	int rc = 0;
+
+	for (;;) {
+		int count = getattrlistbulk(fd, &al, ctx->scratch, LO_UNINSTALL_SCRATCH_SIZE, 0);
+		if (count == 0) {
+			break;
+		}
+		if (count < 0) {
+			int err = errno;
+			if (err == ENOTSUP || err == ENOSYS || err == EINVAL) {
+				rc = -2;
+			} else {
+				ctx->out_errno = err;
+				rc = -1;
+			}
+			break;
+		}
+
+		const uint8_t *cursor = ctx->scratch;
+		for (int i = 0; i < count; i++) {
+			uint32_t rec_len = 0;
+			memcpy(&rec_len, cursor, sizeof(rec_len));
+			if (rec_len < sizeof(rec_len) + sizeof(attribute_set_t)) {
+				break;
+			}
+			const uint8_t *p = cursor + sizeof(rec_len);
+			attribute_set_t returned;
+			memcpy(&returned, p, sizeof(returned));
+			p += sizeof(returned);
+
+			const char *name = NULL;
+			size_t name_len = 0;
+			if (returned.commonattr & ATTR_CMN_NAME) {
+				attrreference_t ref;
+				memcpy(&ref, p, sizeof(ref));
+				if (ref.attr_length > 0 && ref.attr_dataoffset >= 0) {
+					name = (const char *)(p + ref.attr_dataoffset);
+					name_len = strnlen(name, (size_t)ref.attr_length);
+				}
+				p += sizeof(ref);
+			}
+
+			fsobj_type_t obj_type = VNON;
+			if (returned.commonattr & ATTR_CMN_OBJTYPE) {
+				memcpy(&obj_type, p, sizeof(obj_type));
+				p += sizeof(obj_type);
+			}
+
+			cursor += rec_len;
+
+			if (!name || name_len == 0 || name_len > 0xffff) {
+				continue;
+			}
+			if ((name_len == 1 && name[0] == '.') || (name_len == 2 && name[0] == '.' && name[1] == '.')) {
+				continue;
+			}
+			if (obj_type == VLNK) {
+				continue;
+			}
+
+			size_t need = 3 + name_len;
+			if (out_len + need > out_cap) {
+				size_t next_cap = out_cap ? out_cap * 2 : 1024;
+				while (next_cap < out_len + need) {
+					next_cap *= 2;
+				}
+				uint8_t *grown = NULL;
+				if (on_heap) {
+					grown = realloc(out, next_cap);
+				} else {
+					grown = malloc(next_cap);
+					if (grown && out_len > 0) {
+						memcpy(grown, out, out_len);
+					}
+				}
+				if (!grown) {
+					ctx->out_errno = ENOMEM;
+					rc = -1;
+					break;
+				}
+				out = grown;
+				out_cap = next_cap;
+				on_heap = 1;
+			}
+			uint16_t nl = (uint16_t)name_len;
+			uint8_t is_dir = (obj_type == VDIR) ? 1 : 0;
+			memcpy(out + out_len, &nl, 2);
+			out[out_len + 2] = is_dir;
+			memcpy(out + out_len + 3, name, name_len);
+			out_len += need;
+			total++;
+		}
+		if (rc < 0) {
+			break;
+		}
+	}
+
+	close(fd);
+	if (rc < 0) {
+		if (on_heap) {
+			free(out);
+		}
+		return rc;
+	}
+	if (on_heap) {
+		ctx->heap_out = out;
+	}
+	ctx->out_count = total;
+	return (int)out_len;
+}
 
 static char *rockshin_normalize_nfc(const char *src, CFIndex len, CFIndex *outLen) {
 	CFStringRef s = CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8 *)src, len, kCFStringEncodingUTF8, false);
@@ -80,6 +237,7 @@ import "C"
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -88,11 +246,70 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"unsafe"
 
 	"github.com/egoist/mygo"
 	"rockshinops/internal/metrics"
 )
+
+var uninstallCtxChan = make(chan *C.lo_uninstall_ctx, 32)
+
+func acquireUninstallCtx() *C.lo_uninstall_ctx {
+	select {
+	case ctx := <-uninstallCtxChan:
+		return ctx
+	default:
+		return (*C.lo_uninstall_ctx)(C.malloc(C.sizeof_lo_uninstall_ctx))
+	}
+}
+
+func releaseUninstallCtx(ctx *C.lo_uninstall_ctx) {
+	select {
+	case uninstallCtxChan <- ctx:
+	default:
+		C.free(unsafe.Pointer(ctx))
+	}
+}
+
+func uninstallListDirBulk(ctx *C.lo_uninstall_ctx, dir string) (raw []byte, heapOut *C.uint8_t, fallback bool, err error) {
+	var overridePath *C.char
+	if len(dir) < C.LO_UNINSTALL_PATH_SIZE {
+		dst := unsafe.Slice((*byte)(unsafe.Pointer(&ctx.path[0])), C.LO_UNINSTALL_PATH_SIZE)
+		n := copy(dst, dir)
+		dst[n] = 0
+	} else {
+		overridePath = C.CString(dir)
+		defer C.free(unsafe.Pointer(overridePath))
+	}
+	n := C.lo_uninstall_list_ctx(ctx, overridePath)
+	if n == -2 {
+		return nil, nil, true, nil
+	}
+	if n < 0 {
+		return nil, nil, false, &os.PathError{Op: "open", Path: dir, Err: syscall.Errno(ctx.out_errno)}
+	}
+	if ctx.out_count == 0 {
+		if ctx.heap_out != nil {
+			C.free(unsafe.Pointer(ctx.heap_out))
+		}
+		return nil, nil, false, nil
+	}
+	if ctx.heap_out != nil {
+		return unsafe.Slice((*byte)(unsafe.Pointer(ctx.heap_out)), int(n)), ctx.heap_out, false, nil
+	}
+	return unsafe.Slice((*byte)(unsafe.Pointer(&ctx.inline_out[0])), int(n)), nil, false, nil
+}
+
+func joinDirChild(dir, name string) string {
+	if len(dir) == 0 {
+		return name
+	}
+	if dir[len(dir)-1] == '/' {
+		return dir + name
+	}
+	return dir + "/" + name
+}
 
 func readAppInfoPlist(path string) (bundleID, bundleName string, err error) {
 	raw, err := os.ReadFile(path)
@@ -179,26 +396,63 @@ func (s *System) InstalledApps() ([]InstalledApp, error) {
 		return nil, err
 	}
 	apps := make([]InstalledApp, 0, 64)
+	ctx := acquireUninstallCtx()
+	defer releaseUninstallCtx(ctx)
+
 	for _, root := range []string{"/Applications", filepath.Join(home, "Applications")} {
-		if _, err := os.Stat(root); os.IsNotExist(err) {
+		info, err := os.Stat(root)
+		if os.IsNotExist(err) {
 			continue
 		} else if err != nil {
 			return nil, err
 		}
-		err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
+		if !info.IsDir() {
+			continue
+		}
+		stack := []string{root}
+		for len(stack) > 0 {
+			dir := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			raw, heapOut, fallback, err := uninstallListDirBulk(ctx, dir)
+			if err != nil {
+				return nil, err
 			}
-			if entry.IsDir() {
-				if name := entry.Name(); hasAppSuffix(name) {
-					apps = append(apps, InstalledApp{Name: name[:len(name)-4], Path: path})
-					return filepath.SkipDir
+			if fallback {
+				walkErr := filepath.WalkDir(dir, func(path string, entry os.DirEntry, walkErr error) error {
+					if walkErr != nil {
+						return walkErr
+					}
+					if entry.IsDir() {
+						if name := entry.Name(); hasAppSuffix(name) {
+							apps = append(apps, InstalledApp{Name: name[:len(name)-4], Path: path})
+							return filepath.SkipDir
+						}
+					}
+					return nil
+				})
+				if walkErr != nil {
+					return nil, walkErr
 				}
+				continue
 			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
+			for pos := 0; pos < len(raw); {
+				nl := int(binary.LittleEndian.Uint16(raw[pos:]))
+				isDir := raw[pos+2] != 0
+				if isDir {
+					name := unsafe.String(&raw[pos+3], nl)
+					if hasAppSuffix(name) {
+						full := joinDirChild(dir, name)
+						appName := full[len(full)-nl : len(full)-4]
+						apps = append(apps, InstalledApp{Name: appName, Path: full})
+					} else {
+						stack = append(stack, joinDirChild(dir, name))
+					}
+				}
+				pos += 3 + nl
+			}
+			if heapOut != nil {
+				C.free(unsafe.Pointer(heapOut))
+			}
 		}
 	}
 	slices.SortFunc(apps, func(a, b InstalledApp) int { return compareLower(a.Name, b.Name) })
@@ -362,12 +616,16 @@ func appFileReason(name, id string, appNames []string) string {
 	return m.reason(name)
 }
 
+func isAppBundlePath(path string) bool {
+	info, err := os.Lstat(path + "/Contents")
+	return err == nil && info.IsDir()
+}
+
 func isAppBundle(path string, entry os.DirEntry) bool {
 	if !entry.IsDir() || !hasAppSuffix(entry.Name()) {
 		return false
 	}
-	info, err := os.Lstat(filepath.Join(path, "Contents"))
-	return err == nil && info.IsDir()
+	return isAppBundlePath(path)
 }
 
 func appSearchNames(names ...string) []string {
@@ -489,6 +747,8 @@ func scanAppRoots(ctx context.Context, roots []string, home, path, id string, ap
 			for range workers {
 				go func() {
 					part := searchResult{}
+					bulkCtx := acquireUninstallCtx()
+					defer releaseUninstallCtx(bulkCtx)
 					for first := range jobs {
 						dirs := []string{first}
 						for len(dirs) > 0 {
@@ -498,13 +758,74 @@ func scanAppRoots(ctx context.Context, roots []string, home, path, id string, ap
 								pending.Done()
 								continue
 							}
+							skipHomeChildren := root == home && dir == home
+							raw, heapOut, fallback, err := uninstallListDirBulk(bulkCtx, dir)
+							if err != nil {
+								part.issues = append(part.issues, appScanIssue(dir, err))
+								pending.Done()
+								continue
+							}
+							if !fallback {
+								for pos := 0; pos < len(raw); {
+									if ctx.Err() != nil {
+										break
+									}
+									nl := int(binary.LittleEndian.Uint16(raw[pos:]))
+									isDir := raw[pos+2] != 0
+									name := unsafe.String(&raw[pos+3], nl)
+									pos += 3 + nl
+
+									if skipHomeChildren && (name == "Library" || name == ".Trash") {
+										continue
+									}
+									var candidate string
+									if pathBase != "" && name == pathBase {
+										candidate = joinDirChild(dir, name)
+										if candidate == path {
+											continue
+										}
+									}
+									if isDir && hasAppSuffix(name) {
+										if candidate == "" {
+											candidate = joinDirChild(dir, name)
+										}
+										if isAppBundlePath(candidate) {
+											continue
+										}
+									}
+									if reason := matcher.reason(name); reason != "" {
+										if candidate == "" {
+											candidate = joinDirChild(dir, name)
+										}
+										part.files = append(part.files, AppFile{Path: candidate, Reason: reason})
+										if isDir {
+											continue
+										}
+									}
+									if isDir {
+										if candidate == "" {
+											candidate = joinDirChild(dir, name)
+										}
+										pending.Add(1)
+										select {
+										case jobs <- candidate:
+										default:
+											dirs = append(dirs, candidate)
+										}
+									}
+								}
+								if heapOut != nil {
+									C.free(unsafe.Pointer(heapOut))
+								}
+								pending.Done()
+								continue
+							}
 							file, err := os.Open(dir)
 							if err != nil {
 								part.issues = append(part.issues, appScanIssue(dir, err))
 								pending.Done()
 								continue
 							}
-							skipHomeChildren := root == home && dir == home
 							for ctx.Err() == nil {
 								entries, err := file.ReadDir(256)
 								for _, entry := range entries {

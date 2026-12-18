@@ -1,9 +1,10 @@
 package main
 
 /*
-#cgo LDFLAGS: -framework AppKit
+#cgo LDFLAGS: -framework AppKit -framework QuartzCore
 void rockshin_observe_menu_tracking(void);
 int rockshin_is_menu_tracking(void);
+int rockshin_is_menu_tracking_atomic(void);
 */
 import "C"
 
@@ -23,4 +24,8 @@ func observeMenuTracking(onEnd func()) {
 
 func menuTracking() bool {
 	return C.rockshin_is_menu_tracking() != 0
+}
+
+func menuTrackingActive() bool {
+	return C.rockshin_is_menu_tracking_atomic() != 0
 }

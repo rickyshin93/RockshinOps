@@ -42,7 +42,20 @@ export function duration(seconds: number): string {
   if (seconds >= 3600) return `${Math.floor(seconds / 3600)} ${t("小时")} ${Math.floor(seconds % 3600 / 60)} ${t("分钟")}`;
   return `${Math.floor(seconds / 60)} ${t("分钟")}`;
 }
-export function timeLabel(time: string): string { return new Date(time).toLocaleTimeString(i18n.language, { hour12: false }); }
+let timeFormatterLang = "";
+let timeFormatter: Intl.DateTimeFormat | null = null;
+export function timeLabel(time: string): string {
+  const lang = i18n.language || "en";
+  if (!timeFormatter || timeFormatterLang !== lang) {
+    timeFormatterLang = lang;
+    timeFormatter = new Intl.DateTimeFormat(lang, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+  }
+  return timeFormatter.format(Date.parse(time));
+}
+const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const HTML_ESCAPE_RE = /[&<>"']/g;
 export function escapeHTML(value: string | number): string {
-  return String(value).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+  const text = String(value);
+  if (!/[&<>"']/.test(text)) return text;
+  return text.replace(HTML_ESCAPE_RE, c => HTML_ESCAPES[c]!);
 }
