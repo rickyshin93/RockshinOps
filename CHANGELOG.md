@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.8
+
+- Strip the opaque frosted menu bar backdrop from macOS 27 layer-24 `MenuBarAgent` captures, adapt the menu bar layout strip and fallback icons to light and dark menu bars, and replace the menu bar toggle icon with native SF Symbol chevrons (`chevron.left` / `chevron.right`).
+- Filter macOS 27's built-in overflow indicator (`«`) and avoid capturing overflowed apps as repeated chevrons, using 2x Retina app icons / SF Symbols until space frees up and automatically recapturing after hiding or expanding.
+- Exclude RockshinOps' own toggle button from the visible menu bar item list, match camelCase system item identifiers such as `screenMirroring` and `primaryBentoBox`, and keep `Spotlight` on the visibility allowlist.
+
+### 中文
+
+- 去除 macOS 27 layer-24 `MenuBarAgent` 菜单栏截图自带的不透明灰底方块，使布局条与回退图标自动适配浅色／深色系统菜单栏，并将菜单栏切换图标更换为原生 SF Symbol 箭头（`chevron.left` ／ `chevron.right`）。
+- 过滤 macOS 27 原生刘海溢出按钮 `«` 并跳过折叠区错误裁剪，溢出期间显示 2x Retina 应用图标／SF Symbol，隐藏或展开腾出空间后自动补采真实菜单栏图标。
+- 从「可见」列表中排除 RockshinOps 自身切换按钮，大小写不敏感匹配驼峰系统项标识（如 `screenMirroring`、`primaryBentoBox`），并将 `Spotlight` 纳入白名单防止误隐藏。
+
 ## 0.4.7
 
 - Support macOS 15–27 in a single package: pin the minimum macOS deployment target to 15.0 and dispatch the menu bar manager backend by OS version at runtime.

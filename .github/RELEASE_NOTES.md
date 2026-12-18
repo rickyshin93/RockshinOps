@@ -1,16 +1,16 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.4.7
+### Changes in v0.4.8
 
-- Support macOS 15–27 in a single package: pin the minimum macOS deployment target to 15.0 and dispatch the menu bar manager backend by OS version at runtime.
-- Add an Accessibility (`AXExtrasMenuBar`) owner-attribution fallback for macOS 26 when Control Center reports placeholder names for third-party menu bar items.
-- Add a macOS 27 `MenuBarAgent` menu bar backend using Accessibility discovery, dynamically loaded `MenuBarClientCore` allowlist hiding with explicit rejection errors, layer-24 icon cropping, and app icon / SF Symbol fallbacks.
+- Strip the opaque frosted menu bar backdrop from macOS 27 layer-24 `MenuBarAgent` captures, adapt the menu bar layout strip and fallback icons to light and dark menu bars, and replace the menu bar toggle icon with native SF Symbol chevrons (`chevron.left` / `chevron.right`).
+- Filter macOS 27's built-in overflow indicator (`«`) and avoid capturing overflowed apps as repeated chevrons, using 2x Retina app icons / SF Symbols until space frees up and automatically recapturing after hiding or expanding.
+- Exclude RockshinOps' own toggle button from the visible menu bar item list, match camelCase system item identifiers such as `screenMirroring` and `primaryBentoBox`, and keep `Spotlight` on the visibility allowlist.
 
 ### 中文
 
-- 单安装包兼容 macOS 15–27：显式固定最低部署版本为 macOS 15.0，并在运行时按系统版本分流菜单栏管理后端。
-- 为 macOS 26 增加辅助功能（`AXExtrasMenuBar`）归属回退，恢复被控制中心报告为占位名的第三方菜单栏图标归属。
-- 为 macOS 27 新增 `MenuBarAgent` 菜单栏后端，支持通过辅助功能发现图标、按需动态加载 `MenuBarClientCore` 执行隐藏并在被拒时显式报错、layer-24 图标裁剪以及应用图标／SF Symbol 回退。
+- 去除 macOS 27 layer-24 `MenuBarAgent` 菜单栏截图自带的不透明灰底方块，使布局条与回退图标自动适配浅色／深色系统菜单栏，并将菜单栏切换图标更换为原生 SF Symbol 箭头（`chevron.left` ／ `chevron.right`）。
+- 过滤 macOS 27 原生刘海溢出按钮 `«` 并跳过折叠区错误裁剪，溢出期间显示 2x Retina 应用图标／SF Symbol，隐藏或展开腾出空间后自动补采真实菜单栏图标。
+- 从「可见」列表中排除 RockshinOps 自身切换按钮，大小写不敏感匹配驼峰系统项标识（如 `screenMirroring`、`primaryBentoBox`），并将 `Spotlight` 纳入白名单防止误隐藏。
 
 ### Upgrade notice / 升级说明
 
@@ -26,7 +26,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.4.7-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.4.8-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 
