@@ -56,11 +56,11 @@ RockshinOps v0.2.12 界面，使用演示数据。功能与读数因平台和硬
 
 版本 0.4.9
 
-- [Apple Silicon](https://github.com/rickyshin93/RockshinOps/releases/download/v0.4.9/rockshinops-0.4.9-arm64.dmg)
-- [Intel](https://github.com/rickyshin93/RockshinOps/releases/download/v0.4.9/rockshinops-0.4.9-amd64.dmg)
-- [安装程序 .exe](https://github.com/rickyshin93/RockshinOps/releases/download/v0.4.9/rockshinops-setup-0.4.9-amd64.exe)
-- [Debian / Ubuntu .deb](https://github.com/rickyshin93/RockshinOps/releases/download/v0.4.9/rockshinops_0.4.9_amd64.deb)
-- [压缩包 .tar.gz](https://github.com/rickyshin93/RockshinOps/releases/download/v0.4.9/rockshinops-0.4.9-linux-amd64.tar.gz)
+- [Apple Silicon](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.0/rockshinops-0.5.0-arm64.dmg)
+- [Intel](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.0/rockshinops-0.5.0-amd64.dmg)
+- [安装程序 .exe](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.0/rockshinops-setup-0.5.0-amd64.exe)
+- [Debian / Ubuntu .deb](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.0/rockshinops_0.5.0_amd64.deb)
+- [压缩包 .tar.gz](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.0/rockshinops-0.5.0-linux-amd64.tar.gz)
 
 使用项目证书签名，尚未公证。
 
