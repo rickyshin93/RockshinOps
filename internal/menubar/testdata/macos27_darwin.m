@@ -419,6 +419,37 @@ int main(void) {
             CGColorSpaceRelease(cs);
         }
 
+        // 12. Verify uniform macOS 27 capture rect height, fallback icon bar-height matching, and restored filled arrow icon.
+        {
+            CGRect bar33 = CGRectMake(0, 0, 1728, 33);
+            CGRect tight = MBAgentCaptureRect(CGRectMake(1680, 8, 24, 17), bar33);
+            CGRect standard = MBAgentCaptureRect(CGRectMake(1120, 5, 26, 22), bar33);
+            CGRect clamped = MBAgentCaptureRect(CGRectMake(1710, 6, 40, 20), bar33);
+            if (!CGRectEqualToRect(tight, CGRectMake(1680, 0, 24, 33))
+                || !CGRectEqualToRect(standard, CGRectMake(1120, 0, 26, 33))
+                || !CGRectEqualToRect(clamped, CGRectMake(1710, 0, 18, 33))) {
+                fprintf(stderr, "MBAgentCaptureRect normalization failed: tight=%s std=%s clamped=%s\n",
+                    NSStringFromRect(tight).UTF8String, NSStringFromRect(standard).UTF8String, NSStringFromRect(clamped).UTF8String);
+                return 26;
+            }
+
+            NSImage *fb33 = MBFallbackIconForEntry(nil, 6, @"Wi-Fi", NO, 33.0);
+            NSImage *fb24 = MBFallbackIconForEntry(nil, 6, @"Wi-Fi", YES, 24.0);
+            if (!fb33 || !fb24 || fb33.isTemplate || fb24.isTemplate
+                || fabs(fb33.size.height - 33.0) > 0.5 || fabs(fb24.size.height - 24.0) > 0.5) {
+                fprintf(stderr, "MBFallbackIconForEntry sizing failed: fb33=%s tpl=%d fb24=%s tpl=%d\n",
+                    NSStringFromSize(fb33.size).UTF8String, fb33.isTemplate, NSStringFromSize(fb24.size).UTF8String, fb24.isTemplate);
+                return 27;
+            }
+
+            NSImage *ctrl = MBControlImage();
+            if (!ctrl || !ctrl.isTemplate || fabs(ctrl.size.width - 20.0) > 0.5 || fabs(ctrl.size.height - 18.0) > 0.5) {
+                fprintf(stderr, "MBControlImage must be the 20x18 filled template arrow: size=%s tpl=%d\n",
+                    NSStringFromSize(ctrl.size).UTF8String, ctrl.isTemplate);
+                return 28;
+            }
+        }
+
         // Clean up test keys from UserDefaults
         [NSUserDefaults.standardUserDefaults removeObjectForKey:@"RockshinOps.MenuBar.Sections27"];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:@"RockshinOps.MenuBar.Order27"];
