@@ -26,6 +26,8 @@
 
 ## Done
 
+- 2026-12-19 — Published [v0.5.7](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.7) with hardware-native macOS update selection and package architecture checks. [Four-platform release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/50471272811) passed. Installed upgrade and Intel hardware verification remain in Doing.
+
 - 2026-12-19 — Published [v0.5.6](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.6) with menu bar temporary placement and preview fixes. [Four-platform release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/50467329897) passed. Physical third-party placement, restart persistence and macOS 15/26 verification remain in Doing.
 
 - 2026-12-19 — Published [v0.5.5](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.5) with charge session handoff across updates and menu bar overflow fixes. [Four-platform release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/50462829104) passed. Installed hardware update and other desktop lifecycle verification remain in Doing.
