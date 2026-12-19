@@ -1,16 +1,16 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.5.1
+### Changes in v0.5.2
 
-- Give RockshinOps battery and disk items independent menu bar visibility controls on macOS 27 and keep the expand button available.
-- Filter duplicate accessibility representations and stale Input Sources host entries in the overflow panel. Saved panel order remains independent of the macOS 27 physical menu bar order.
-- Use an independently registered, certificate-scoped charge helper for new approvals while reusing an existing enabled helper. Fix registration failures when upgrading from a differently signed local build.
+- Improve macOS menu bar icon discovery, separate battery and disk controls, preview sizing, and recovery of hidden items after restart.
+- Keep the expand control available and preserve the previous layout if macOS rejects a hiding request.
+- Check the current icon before opening its menu, keep temporary icons visible while their popover is open, refresh dynamic previews, and restrict the blank-space context menu.
 
 ### 中文
 
-- macOS 27 支持独立调整电池和磁盘图标的可见性，保留菜单栏展开按钮。
-- 过滤重复辅助功能图标及输入法宿主残留项。macOS 27 弹窗排列可独立保存。
-- 新授权使用按签名证书独立登记的限充助手，已启用的助手继续复用，修复从不同证书签名的本地版升级后助手无法注册的问题。
+- 改进 macOS 菜单栏图标识别，支持独立调整电池和磁盘图标，修复预览大小和重启后的隐藏图标恢复。
+- 保持展开按钮可用，并在系统拒绝隐藏请求时保留原有布局。
+- 打开菜单前检查当前图标，弹窗打开期间保持图标可见，更新动态预览，并修复空白处右键菜单误触。
 
 ### Upgrade notice / 升级说明
 
@@ -30,7 +30,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.5.1-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.5.2-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

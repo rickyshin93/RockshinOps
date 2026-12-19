@@ -346,6 +346,7 @@ export interface Item {
   x: number;
   width: number;
   movable: boolean;
+  own?: boolean;
 }
 
 export interface LauncherAppearance {
@@ -668,7 +669,7 @@ export interface State {
   panelVisible: boolean;
   iceRunning: boolean;
   barDark: boolean;
-  layoutOrderOnly: boolean;
+  agentLayout: boolean;
   items: Item[];
   error: string;
 }

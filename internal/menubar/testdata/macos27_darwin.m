@@ -16,6 +16,9 @@ static BOOL mockAXTrusted = YES;
 static BOOL mockScreenRecording = NO;
 static NSArray<NSDictionary *> *mockSlots;
 static BOOL mockRejectAssessment = NO;
+static BOOL deferAssessment;
+static void (^finishAssessment)(id,NSError *);
+static NSArray *mockPopupWindows;
 static int mockActivateCount = 0;
 static int mockInvalidateCount = 0;
 static NSArray<NSNumber *> *lastAllowedSystem = nil;
@@ -153,13 +156,22 @@ static AXError mockAXPerformAction(AXUIElementRef element, CFStringRef action) {
 }
 
 #define MB_CUSTOM_AGENT_SLOTS 1
-static NSArray<NSDictionary *> *MBScanAgentSlots(void) { return mockSlots; }
+static NSArray *nextSlots;
+static NSArray<NSDictionary *> *MBScanAgentSlots(void) {
+    NSArray *slots=mockSlots;
+    if(nextSlots){mockSlots=nextSlots;nextSlots=nil;}
+    return slots;
+}
 
 #define MB_CUSTOM_ASSESSMENT 1
 static void MBActivateAssessment(NSArray<NSNumber *> *allowedSystemItems, NSArray<NSString *> *allowedBundles, void (^completion)(id assertion, NSError *error)) {
     mockActivateCount++;
     lastAllowedSystem = allowedSystemItems.copy;
     lastAllowedBundles = allowedBundles.copy;
+    if(deferAssessment){
+        finishAssessment=completion;
+        return;
+    }
     if (mockRejectAssessment) {
         completion(nil, [NSError errorWithDomain:@"MockAssessment" code:403 userInfo:@{NSLocalizedDescriptionKey: @"entitlement required"}]);
         return;
@@ -172,6 +184,7 @@ static void MBInvalidateAssessment(id assertion) {
 }
 
 @interface MockOwnButton27 : NSObject
+@property NSString *accessibilityIdentifier;
 @property NSString *toolTip;
 @property NSImage *image;
 @property NSWindow *window;
@@ -191,6 +204,31 @@ static NSMutableArray *mockOwnItems;
 #define MB_CUSTOM_OWN_ITEMS 1
 static NSArray *MBOwnItems(void) { return mockOwnItems ?: @[]; }
 
+#define MB_CUSTOM_AGENT_DRAG 1
+static int mockDrags;
+static BOOL mockIgnoreDrag;
+static BOOL MBDragAgentItem(CGRect frame, pid_t pid, CGPoint to) {
+    mockDrags++;
+    if(pid!=getpid() || CGRectGetMidY(frame)!=16 || to.y!=16)return NO;
+    NSMutableDictionary *disk=[mockSlots[0] mutableCopy], *charge=[mockSlots[1] mutableCopy];
+    if(CGRectGetMidX(frame)==900 && to.x>=780 && to.x<817){
+        disk[@"x"]=@780; charge[@"x"]=@865;
+    }else if(CGRectGetMidX(frame)==820 && to.x>903 && to.x<940){
+        disk[@"x"]=@860; charge[@"x"]=@780;
+    }else return NO;
+    if(mockIgnoreDrag)return YES;
+    mockSlots=@[disk,charge];
+    return YES;
+}
+
+static NSUInteger mockButtons;
+@interface NSEvent (MacOS27Fixture)
++ (NSUInteger)fixture27Buttons;
+@end
+@implementation NSEvent (MacOS27Fixture)
++ (NSUInteger)fixture27Buttons { return mockButtons; }
+@end
+#define pressedMouseButtons fixture27Buttons
 #define sharedWorkspace fixture27Workspace
 #define runningApplicationsWithBundleIdentifier fixture27AppsWithBundleID
 #define mainBundle fixture27MainBundle
@@ -200,7 +238,10 @@ static NSArray *MBOwnItems(void) { return mockOwnItems ?: @[]; }
 #define AXIsProcessTrusted() mockAXTrusted
 #define CGPreflightScreenCaptureAccess() mockScreenRecording
 #define AXUIElementPerformAction(el, act) mockAXPerformAction((el), (act))
-#define CGWindowListCopyWindowInfo(a, b) ((__bridge_retained CFArrayRef)@[@{(__bridge NSString *)kCGWindowNumber:@999,(__bridge NSString *)kCGWindowOwnerName:@"MenuBarAgent",(__bridge NSString *)kCGWindowName:@"Menubar",(__bridge NSString *)kCGWindowLayer:@24}])
+#define CGWindowListCopyWindowInfo(a, b) ((__bridge_retained CFArrayRef)(mockPopupWindows ?: @[@{(__bridge NSString *)kCGWindowNumber:@999,(__bridge NSString *)kCGWindowOwnerName:@"MenuBarAgent",(__bridge NSString *)kCGWindowName:@"Menubar",(__bridge NSString *)kCGWindowLayer:@24}]))
+static int postedClicks;
+#define CGEventPost(t,e) ((void)postedClicks++)
+#define CGWarpMouseCursorPosition(point) ((void)0)
 #import "../native_darwin.m"
 
 void rockshin_menubar_action(char *s) {}
@@ -217,6 +258,118 @@ static MockRunningApp27 *makeApp(NSString *bundle, NSString *name, pid_t pid) {
 static NSDictionary *findItem(NSArray *items, NSString *name) {
     for (NSDictionary *i in items) if ([i[@"name"] isEqualToString:name]) return i;
     return nil;
+}
+
+static NSDictionary *moveTo(NSDictionary *item, NSString *section, NSDictionary *before) {
+    return MBMove(@{@"id":item[@"id"],@"pid":item[@"pid"],@"section":section,
+                    @"before":before[@"id"] ?: @0,@"beforePID":before[@"pid"] ?: @0});
+}
+
+static int checkRestoration(NSArray *slots, NSDictionary *settings) {
+    NSDictionary *wifi=nil,*battery=nil;
+    for(NSDictionary *slot in slots){
+        if([slot[@"desc"] isEqual:@"Battery"])battery=slot;
+        if([slot[@"desc"] isEqual:@"Wi-Fi"])wifi=slot;
+    }
+    NSMutableDictionary *chat=[slots[0] mutableCopy];
+    chat[@"identifier"]=@"StableIcon";chat[@"x"]=@995;
+    manager=[MBManager new];
+    mockSlots=@[wifi];
+    [manager apply:@{@"settings":settings,@"strings":@{}}];
+    NSDictionary *cold=findItem([manager agentItems],@"WeChat");
+    int presses=mockAXPressCount;
+    NSString *error=[manager showItem:cold[@"id"] pid:cold[@"pid"] click:YES];
+    if(!error.length || postedClicks || mockAXPressCount!=presses || manager.temporaryItem){
+        fprintf(stderr,"missing button sent %d clicks or reported success\n",postedClicks);return 100;
+    }
+    nextSlots=@[wifi,chat];
+    if([manager showItem:cold[@"id"] pid:cold[@"pid"] click:YES].length || mockAXPressCount!=presses+1 ||
+       CGRectGetMinX(manager.temporaryFrame)!=995 || [manager.temporaryItem[@"pid"] intValue]!=301){
+        fprintf(stderr,"temporary press must resolve the named button and its popup anchor\n");return 101;
+    }
+    mockPopupWindows=@[@{(__bridge NSString *)kCGWindowOwnerPID:@301,(__bridge NSString *)kCGWindowNumber:@123,
+        (__bridge NSString *)kCGWindowLayer:@(NSFloatingWindowLevel),
+        (__bridge NSString *)kCGWindowBounds:CFBridgingRelease(CGRectCreateDictionaryRepresentation(CGRectMake(910,26,200,180)))}];
+    if(![manager temporaryInterfaceVisible]){fprintf(stderr,"anchored popover must delay re-hiding\n");return 109;}
+    mockPopupWindows=nil;
+    if([manager temporaryInterfaceVisible])return 110;
+    NSUInteger count=0;
+    for(NSDictionary *row in [manager agentItems])if([row[@"pid"] intValue]==301)count++;
+    if(count!=1){fprintf(stderr,"placeholder duplicated the real icon\n");return 102;}
+    [manager restoreTemporaryItem];
+    [manager.agentCache removeAllObjects];
+    mockSlots=@[wifi];
+    NSArray *items=[manager agentItems];
+    NSDictionary *wifiButton=findItem(items,@"Wi-Fi");
+    nextSlots=@[wifi,battery];
+    NSDictionary *returned=moveTo(findItem(items,@"Battery"),@"visible",wifiButton);
+    if([returned[@"error"] length] || ![findItem(returned[@"items"],@"Battery")[@"section"] isEqual:@"visible"]){
+        fprintf(stderr,"failed to restore system item with new PID\n");return 103;
+    }
+    nextSlots=@[chat,battery,wifi];
+    returned=moveTo(findItem(returned[@"items"],@"WeChat"),@"visible",findItem(returned[@"items"],@"Battery"));
+    if([returned[@"error"] length] || ![findItem(returned[@"items"],@"WeChat")[@"section"] isEqual:@"visible"]){
+        fprintf(stderr,"failed to restore app with newly available identifier\n");return 104;
+    }
+    NSDictionary *real=findItem(returned[@"items"],@"WeChat");
+    // Real requests wait off the AppKit queue and must not persist a pending edit.
+    deferAssessment=YES;
+    __block NSDictionary *applied=nil;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        NSDictionary *result=moveTo(real,@"hidden",nil);
+        dispatch_async(dispatch_get_main_queue(),^{applied=result;});
+    });
+    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:2];
+    while(!applied && deadline.timeIntervalSinceNow>0){
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        if(finishAssessment){
+            if([NSUserDefaults.standardUserDefaults dictionaryForKey:@"RockshinOps.MenuBar.Sections27"][@"app:com.tencent.xinWeChat"])return 115;
+            finishAssessment([MockAssertion27 new],nil);
+            finishAssessment=nil;
+        }
+    }
+    deferAssessment=NO;
+    if(!applied || [applied[@"error"] length] || ![findItem(applied[@"items"],@"WeChat")[@"section"] isEqual:@"hidden"])return 105;
+    MockAssertion27 *prior=manager.assessmentAssertion;
+    NSArray *order=manager.order27.copy;
+    mockRejectAssessment=YES;
+    NSDictionary *rejected=moveTo(wifiButton,@"hidden",nil);
+    if(![rejected[@"error"] length] || !prior || prior.invalidated || manager.assessmentAssertion!=prior ||
+       ![findItem(rejected[@"items"],@"Wi-Fi")[@"section"] isEqual:@"visible"] ||
+       ![manager.order27 isEqual:order] || [NSUserDefaults.standardUserDefaults dictionaryForKey:@"RockshinOps.MenuBar.Sections27"][@"sys:6"]){
+        fprintf(stderr,"rejected filter must retain previous assertion, layout and saved order\n");return 106;
+    }
+    mockRejectAssessment=NO;
+    // A response delivered after a timed-out edit must never replace the older working filter.
+    deferAssessment=YES;
+    NSDictionary *timeout=moveTo(wifiButton,@"hidden",nil);
+    if(![timeout[@"error"] length] || !finishAssessment || manager.sections27[@"sys:6"])return 111;
+    MockAssertion27 *late=[MockAssertion27 new];
+    finishAssessment(late,nil);
+    finishAssessment=nil;
+    deferAssessment=NO;
+    if(!late.invalidated || prior.invalidated || manager.assessmentAssertion!=prior)return 112;
+    if([moveTo(real,@"visible",nil)[@"error"] length] || manager.assertionError || manager.assessmentAssertion)return 107;
+    chat[@"identifier"]=@"WiFi";
+    NSMutableDictionary *second=chat.mutableCopy;second[@"x"]=@1030;
+    mockSlots=@[chat,second,wifi];
+    items=[manager agentItems];
+    NSMutableSet *ids=[NSMutableSet new];
+    for(NSDictionary *item in items)if([item[@"pid"] intValue]==301)[ids addObject:item[@"id"]];
+    if(ids.count!=2 || ![findItem(items,@"Wi-Fi")[@"id"] isEqual:wifiButton[@"id"]]){
+        fprintf(stderr,"similarly named app and system buttons must remain distinct\n");return 108;
+    }
+    [manager.agentCache removeAllObjects];
+    manager.sections27[@"app:com.tencent.xinWeChat"]=@"hidden";
+    mockSlots=@[wifi];
+    cold=findItem([manager agentItems],@"WeChat");
+    nextSlots=@[chat,second,wifi];
+    presses=mockAXPressCount;
+    if(![manager showItem:cold[@"id"] pid:cold[@"pid"] click:YES].length || mockAXPressCount!=presses || postedClicks){
+        fprintf(stderr,"a placeholder cannot select between two different buttons\n");return 113;
+    }
+    [manager stop];
+    return 0;
 }
 
 int main(void) {
@@ -254,7 +407,7 @@ int main(void) {
             @{@"pid": @204, @"bundle": @"com.apple.TextInputMenuAgent", @"owner": @"Input Sources", @"identifier": @"", @"title": @"Input Sources", @"desc": @"", @"x": @1070, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
             @{@"pid": @101, @"bundle": @"dev.rockshinops.desktop.dev", @"owner": @"RockshinOps Dev", @"identifier": @"RockshinOps.MenuBar.Toggle", @"title": @"Other toggle", @"desc": @"", @"x": @1010, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
             @{@"pid": @101, @"bundle": @"dev.rockshinops.desktop.dev", @"owner": @"RockshinOps Dev", @"identifier": @"rockshinops.storage", @"title": @"Other disk", @"desc": @"", @"x": @1040, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
-            // RockshinOps own toggle arrow (must be excluded) & metric item (must stay fixed)
+            // RockshinOps toggle is excluded, while metrics retain their own identity.
             @{@"pid": @100, @"bundle": @"dev.rockshinops.desktop", @"owner": @"RockshinOps", @"identifier": @"RockshinOps.MenuBar.Toggle", @"title": @"", @"desc": @"", @"x": @1020, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
             @{@"pid": @100, @"bundle": @"dev.rockshinops.desktop", @"owner": @"RockshinOps", @"identifier": @"rockshinops.storage", @"title": @"113.8 GB", @"desc": @"113.8 GB", @"x": @1050, @"y": @0, @"width": @72, @"height": @24, @"element": fakeElement},
             // Controllable Apple system items (including camelCase screenMirroring)
@@ -291,7 +444,7 @@ int main(void) {
         }
 
         NSDictionary *st = [manager state];
-        if (![st[@"layoutOrderOnly"] boolValue]) {fprintf(stderr,"macOS 27 must describe layout-only ordering\n");return 87;}
+        if (![st[@"agentLayout"] boolValue]) {fprintf(stderr,"macOS 27 must report agent layout\n");return 87;}
         NSArray *items = st[@"items"];
         if (items.count != 12) { fprintf(stderr, "expected 12 items, got %lu\n", (unsigned long)items.count); return 4; }
         NSDictionary *wechat = findItem(items, @"WeChat");
@@ -324,13 +477,69 @@ int main(void) {
         }
 
         NSDictionary *ownCharge=findItem(items,@"Own Battery");
-        if (!ownCharge || ![ownCharge[@"movable"] boolValue]) { fprintf(stderr,"battery item must be independently movable\n"); return 71; }
+        if (![ownCharge[@"own"] boolValue] || ![storage[@"own"] boolValue] || [wifi[@"own"] boolValue] || ![ownCharge[@"movable"] boolValue]) { fprintf(stderr,"battery item must be independently movable\n"); return 71; }
+        // Simulate stale saved panel order and the opposite order on the actual bar.
+        mockSlots=@[
+            @{@"pid":@(getpid()),@"bundle":@"dev.rockshinops.desktop",@"identifier":@"rockshinops.storage",@"x":@860,@"y":@4,@"width":@80,@"height":@24},
+            @{@"pid":@(getpid()),@"bundle":@"dev.rockshinops.desktop",@"identifier":@"rockshinops.charge",@"x":@780,@"y":@4,@"width":@75,@"height":@24}
+        ];
+        manager.order27=[@[@"own:rockshinops.storage",@"own:rockshinops.charge"] mutableCopy];
+        NSArray *physical=[manager agentItems];
+        if(![physical.firstObject[@"id"] isEqual:ownCharge[@"id"]] || [physical.firstObject[@"x"] intValue]!=780) {
+            fprintf(stderr,"saved order must not override the actual battery and disk positions\n");return 88;
+        }
+        NSDictionary *moveDisk=@{@"id":storage[@"id"],@"pid":storage[@"pid"],@"section":@"visible",@"before":ownCharge[@"id"],@"beforePID":ownCharge[@"pid"]};
+        mockButtons=1;
+        if(![MBMove(moveDisk)[@"error"] isEqual:@"移动菜单栏图标前请松开鼠标。"] || mockDrags)return 97;
+        mockButtons=0;
+        NSDictionary *moved=MBMove(moveDisk);
+        if([moved[@"error"] length] || mockDrags!=1 || ![moved[@"items"][0][@"id"] isEqual:storage[@"id"]]) {
+            fprintf(stderr,"disk move failed, drags=%d error=%s\n",mockDrags,[moved[@"error"] UTF8String]);return 89;
+        }
+        mockIgnoreDrag=YES;
+        NSDictionary *appendDisk=@{@"id":storage[@"id"],@"pid":storage[@"pid"],@"section":@"visible",@"before":@0,@"beforePID":@0,@"atEnd":@YES};
+        NSDictionary *denied=MBMove(appendDisk);
+        if(![denied[@"error"] length] || mockDrags!=2 || ![denied[@"items"][0][@"id"] isEqual:storage[@"id"]] || manager.moving) {
+            fprintf(stderr,"unconfirmed drop must report the unchanged physical order\n");return 90;
+        }
+        mockIgnoreDrag=NO;
+        NSArray *pair=mockSlots;
+        mockSlots=@[mockSlots[0]];
+        if(![MBMove(appendDisk)[@"error"] length] || mockDrags!=2) {
+            fprintf(stderr,"must not drag toward a missing AX slot\n");return 91;
+        }
+        mockSlots=[pair arrayByAddingObject:@{@"pid":@200,@"bundle":@"com.apple.MenuBarAgent",@"identifier":@"menu-bar-overflow-indicator",@"x":@780,@"y":@4,@"width":@22,@"height":@24}];
+        if(![MBMove(appendDisk)[@"error"] length] || mockDrags!=2) {
+            fprintf(stderr,"must not drag a metric behind the overflow indicator\n");return 92;
+        }
+        mockSlots=pair;
+        NSDictionary *appended=MBMove(appendDisk);
+        if([appended[@"error"] length] || mockDrags!=3 || ![appended[@"items"][0][@"id"] isEqual:ownCharge[@"id"]]) {
+            fprintf(stderr,"appending must move the disk to the right of the battery\n");return 93;
+        }
+        NSDictionary *hideDisk=@{@"id":storage[@"id"],@"pid":storage[@"pid"],@"section":@"hidden",@"before":@0,@"beforePID":@0};
+        if([MBMove(hideDisk)[@"error"] length] || ownStorage.visible || mockDrags!=3)return 94;
+        mockIgnoreDrag=YES;
+        if(![MBMove(moveDisk)[@"error"] length] || ownStorage.visible || !ownBattery.visible || mockDrags!=4) {
+            fprintf(stderr,"failed reveal and reorder must restore only the original hidden item\n");return 95;
+        }
+        mockIgnoreDrag=NO;
+        if([MBMove(moveDisk)[@"error"] length] || !ownStorage.visible || mockDrags!=5 || !manager.control) {
+            fprintf(stderr,"restoring at a specific position must move the icon and retain the toggle\n");return 96;
+        }
+        mockSlots=allLiveSlots;
+        manager.order27=[NSMutableArray new];
         NSDictionary *hideOwn=MBMove(@{@"id":storage[@"id"],@"pid":storage[@"pid"],@"section":@"hidden",@"before":@0,@"beforePID":@0});
         if ([hideOwn[@"error"] length] || ownStorage.visible || !ownBattery.visible || !manager.control ||
             ![findItem(hideOwn[@"items"],@"113.8 GB")[@"section"] isEqualToString:@"hidden"]) {
             fprintf(stderr,"own storage must hide independently and retain the toggle\n"); return 72;
         }
+        NSArray *otherSlots=mockSlots;
+        mockSlots=@[@{@"pid":@(getpid()),@"bundle":@"dev.rockshinops.desktop",@"identifier":@"rockshinops.storage",
+                      @"x":@860,@"y":@4,@"width":@80,@"height":@24}];
         NSString *ownReveal=[manager showItem:storage[@"id"] pid:storage[@"pid"] click:YES];
+        if(CGRectGetMinX(manager.temporaryFrame)!=860)return 114;
+        mockSlots=otherSlots;
         if(ownReveal.length || !ownStorage.visible || mockOwnClickCount!=1) {fprintf(stderr,"own hidden item must reveal and open\n");return 76;}
         [manager restoreTemporaryItem];
         if(ownStorage.visible || !ownBattery.visible){fprintf(stderr,"temporary own item must re-hide\n");return 77;}
@@ -485,6 +694,9 @@ int main(void) {
         }
         [otherCopy stop];
         runningBundlePath = @"/Applications/RockshinOps.app";
+
+        int result=checkRestoration(allLiveSlots,settings);
+        if(result)return result;
 
         // 11. Verify MBStripMenuBarBackground strips opaque light-grey menu bar backdrop
         // for both monochrome glyphs and colorful icons with white interiors.

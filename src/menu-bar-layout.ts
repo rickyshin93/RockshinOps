@@ -26,12 +26,12 @@ export function sameMenuBarState(a: State, b: State): boolean {
     && a.screenRecording === b.screenRecording && a.capturing === b.capturing
     && a.expanded === b.expanded && a.panelVisible === b.panelVisible
     && a.iceRunning === b.iceRunning && Boolean(a.barDark) === Boolean(b.barDark)
-    && Boolean(a.layoutOrderOnly) === Boolean(b.layoutOrderOnly) && a.error === b.error
+    && Boolean(a.agentLayout) === Boolean(b.agentLayout) && a.error === b.error
     && a.items.length === b.items.length && a.items.every((item, index) => {
       const next = b.items[index]!;
       return item.id === next.id && item.pid === next.pid && item.section === next.section
         && item.name === next.name && item.owner === next.owner && item.image === next.image
-        && item.width === next.width && item.movable === next.movable;
+        && item.own === next.own && item.width === next.width && item.movable === next.movable;
     });
 }
 

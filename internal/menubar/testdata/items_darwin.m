@@ -77,9 +77,12 @@ static NSDictionary *window(NSInteger wid, NSString *title, CGFloat x, BOOL onSc
 }
 
 @interface FixtureStatusItem : NSObject
+@property BOOL hasWindow;
 @end
 @implementation FixtureStatusItem
-- (NSStatusBarButton *)button { return nil; }
+- (NSStatusBarButton *)button { return self.hasWindow ? (id)self : nil; }
+- (NSWindow *)window { return (id)self; }
+- (NSInteger)windowNumber { return 7; }
 @end
 
 int main(int argc, const char **argv) { @autoreleasepool {
@@ -111,7 +114,13 @@ int main(int argc, const char **argv) { @autoreleasepool {
         return 1;
     }
     MBManager *subject=[MBManager new];
-    subject.control=(id)[FixtureStatusItem new];
+    FixtureStatusItem *toggle=[FixtureStatusItem new];
+    subject.control=(id)toggle;
+    toggle.hasWindow=YES;
+    if([subject itemsFromWindows:@[window(7,@"RockshinOps.MenuBar.Toggle",250,YES),window(7,nil,250,YES)]].count){
+        puts("FAIL: the expand button must never enter the layout, even with redacted titles");return 1;
+    }
+    toggle.hasWindow=NO;
     NSNumber *pid=@(getpid());
     NSString *error=[subject showItem:@1 pid:@(getpid()+1) click:YES];
     if(![error isEqual:@"此图标已不在当前菜单栏中，请重新选择。"]) {

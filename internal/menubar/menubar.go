@@ -65,6 +65,7 @@ type Item struct {
 	X       float64 `json:"x"`
 	Width   float64 `json:"width"`
 	Movable bool    `json:"movable"`
+	Own     bool    `json:"own,omitempty"`
 }
 type State struct {
 	Capturing       bool   `json:"capturing"`
@@ -75,7 +76,7 @@ type State struct {
 	PanelVisible    bool   `json:"panelVisible"`
 	IceRunning      bool   `json:"iceRunning"`
 	BarDark         bool   `json:"barDark"`
-	LayoutOrderOnly bool   `json:"layoutOrderOnly"`
+	AgentLayout     bool   `json:"agentLayout"`
 	Items           []Item `json:"items"`
 	Error           string `json:"error"`
 }

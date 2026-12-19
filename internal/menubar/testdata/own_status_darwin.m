@@ -16,10 +16,16 @@ int main(void) {
         other.autosaveName=@"RockshinOps.MenuBar.Toggle";
         NSArray *items=MBOwnItems();
         int status=items.count==2 && [items containsObject:storage] && [items containsObject:charge] && ![items containsObject:other] ? 0 : 1;
+        MBManager *manager=[MBManager new];
+        manager.control=other;
+        manager.sections27=[@{@"own:rockshinops.storage":@"hidden",@"own:rockshinops.charge":@"hidden"} mutableCopy];
+        [manager syncOwnItems];
+        if(storage.visible || charge.visible || ![storage.button.accessibilityIdentifier isEqual:storage.autosaveName] ||
+           ![charge.button.accessibilityIdentifier isEqual:charge.autosaveName])status=2;
         [NSStatusBar.systemStatusBar removeStatusItem:storage];
         [NSStatusBar.systemStatusBar removeStatusItem:charge];
         [NSStatusBar.systemStatusBar removeStatusItem:other];
-        if(status)fprintf(stderr,"status-window lookup did not identify the two managed items\\n");
+        if(status)fprintf(stderr,"expected two individually identified hidden status buttons (failure %d)\n",status);
         return status;
     }
 }

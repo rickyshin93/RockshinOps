@@ -13,5 +13,11 @@ test("successful captures render the real menu-bar image with its accessible nam
   const html = renderToStaticMarkup(<MenuBarIcon image="data:image/png;base64,captured" name="Flux" />);
   expect(html).toContain('src="data:image/png;base64,captured"');
   expect(html).toContain('alt="Flux"');
+  expect(html).toContain('height:34px');
   expect(html).not.toContain("<svg");
+});
+
+test("own tray images keep their 18pt height without the menu-bar capture padding", () => {
+  const html = renderToStaticMarkup(<MenuBarIcon image="data:image/png;base64,tray" name="98%" own />);
+  expect(html).toContain('height:18px');
 });

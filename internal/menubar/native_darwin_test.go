@@ -97,6 +97,17 @@ func TestNativeMacOS27MenuBarAgentBackend(t *testing.T) {
 	}
 }
 
+func TestNativeMacOS27ApplicationSlots(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "application-slots")
+	cmd := exec.Command("clang", "-fobjc-arc", "-DMB_FORCE_OS_MAJOR=27", "testdata/application_slots_darwin.m", "events_darwin.m", "-framework", "Cocoa", "-framework", "ApplicationServices", "-framework", "ScreenCaptureKit", "-o", binary)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("compile application slot regression: %v\n%s", err, output)
+	}
+	if output, err := exec.Command(binary).CombinedOutput(); err != nil {
+		t.Fatalf("application slot regression: %v\n%s", err, output)
+	}
+}
+
 func TestNativeStateReadPreservesActionErrorWithoutBlockingLayout(t *testing.T) {
 	response := `{"supported":true,"error":"move failed","items":[{"id":7,"name":"Flux"}]}`
 	state, err := decodeNativeState("state", response)

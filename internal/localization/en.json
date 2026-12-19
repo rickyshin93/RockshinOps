@@ -779,7 +779,7 @@
   "应用设置…": "App Settings…",
   "刷新图标": "Refresh Icons",
   "取消选择": "Deselect",
-  "此处调整展开栏的顺序和分区。系统菜单栏的左右顺序请按住 Command 直接拖动图标。": "Change sections and the order in the expanded panel here. To change the order in the system menu bar, hold Command and drag the icons directly.",
+  "在「可见」区拖动可调整顶部菜单栏顺序。在隐藏分区拖动可调整展开栏顺序。": "Drag in Visible to reorder the system menu bar. Drag in a hidden section to reorder the expanded panel.",
   "点击图标选择，拖动调整位置": "Click to select, drag to rearrange",
   "系统固定位置": "Fixed system position",
   "此系统图标位置固定，无法移动。": "This system icon has a fixed position and cannot be moved.",

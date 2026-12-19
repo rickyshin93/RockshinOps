@@ -1,0 +1,79 @@
+#import <Cocoa/Cocoa.h>
+#import <ApplicationServices/ApplicationServices.h>
+
+// Exercise the AX tree reader, before the manager's parsed-slot fixture.
+static NSDictionary *fixtureAgent,*fixtureHit;
+static NSDictionary *node(int pid, NSString *role, CGRect rect, NSDictionary *attributes) {
+    NSMutableDictionary *value=attributes.mutableCopy;
+    value[@"pid"]=@(pid);
+    value[@"AXRole"]=role;
+    if(!CGRectIsNull(rect)){
+        value[@"AXPosition"]=CFBridgingRelease(AXValueCreate(kAXValueCGPointType,&rect.origin));
+        value[@"AXSize"]=CFBridgingRelease(AXValueCreate(kAXValueCGSizeType,&rect.size));
+    }
+    return value;
+}
+static AXError attribute(AXUIElementRef el,CFStringRef name,CFTypeRef *out){
+    id value=((__bridge NSDictionary *)el)[(__bridge NSString *)name];
+    *out=CFBridgingRetain(value);
+    return value?kAXErrorSuccess:kAXErrorAttributeUnsupported;
+}
+@interface NSRunningApplication (Fixture)
++ (NSArray *)fixtureApps:(NSString *)bundle;
+@end
+@implementation NSRunningApplication (Fixture)
++ (NSArray *)fixtureApps:(NSString *)bundle {return @[NSRunningApplication.currentApplication];}
+@end
+#define runningApplicationsWithBundleIdentifier fixtureApps
+#define AXIsProcessTrusted() YES
+#define AXUIElementCreateApplication(pid) ((__bridge_retained AXUIElementRef)fixtureAgent)
+#define AXUIElementCreateSystemWide() ((__bridge_retained AXUIElementRef)fixtureAgent)
+#define AXUIElementSetMessagingTimeout(el,seconds) ((void)0)
+#define AXUIElementGetPid(el,out) (*(out)=[((__bridge NSDictionary *)(el))[@"pid"] intValue])
+#define AXUIElementCopyAttributeValue attribute
+#define AXUIElementCopyElementAtPosition(system,x,y,out) (*(out)=(__bridge_retained AXUIElementRef)fixtureHit,kAXErrorSuccess)
+#import "../native_darwin.m"
+void rockshin_menubar_action(char *s) {}
+void rockshin_menubar_image(unsigned int wid, int pid, const char *s) {}
+
+static NSDictionary *appSlot(int pid, CGRect slot, CGRect extra) {
+    NSDictionary *button=node(pid,@"AXMenuBarItem",extra,@{});
+    NSDictionary *app=node(pid,@"AXApplication",CGRectNull,@{@"AXExtrasMenuBar":@{@"AXChildren":@[button]}});
+    return node(getpid(),@"AXGroup",slot,@{@"AXChildren":@[app]});
+}
+int main(void){@autoreleasepool{
+    CGRect download=CGRectMake(1106,5.5,22,22),network=CGRectMake(1240,0,88,33);
+    NSArray *groups=@[appSlot(900001,CGRectMake(1098,0,38,33),download),
+                      appSlot(900002,network,CGRectMake(1178,4.5,68,24))];
+    fixtureAgent=@{@"AXWindows":@[@{@"AXChildren":groups}]};
+    NSArray *slots=MBFilterAndTagAgentSlots(MBScanAgentSlots());
+    if(slots.count!=2){fprintf(stderr,"two app-backed items expected, saw %lu\n",slots.count);return 1;}
+    if(!CGRectEqualToRect(MBAgentRect(slots[0]),download) || !CGRectEqualToRect(MBAgentRect(slots[1]),network))return 2;
+    for(NSDictionary *slot in slots){
+        if(![slot[@"element"][@"AXRole"] isEqual:@"AXMenuBarItem"] || [slot[@"overflowed"] boolValue])return 3;
+    }
+    fixtureHit=node(900002,@"AXMenuBar",CGRectMake(0,0,1728,33),@{});
+    CGPoint point=CGPointMake(1284,16.5);
+    if(!MBAgentHitMatches(point,900002,network))return 4;
+    if(MBAgentHitMatches(point,900001,network) || MBAgentHitMatches(point,900002,CGRectOffset(network,3,0)))return 5;
+    // When window enumeration is empty the agent's extras bar still wraps apps.
+    fixtureAgent=@{@"AXExtrasMenuBar":@{@"AXChildren":groups}};
+    NSArray *extras=MBScanAgentSlots();
+    if(extras.count!=2 || ![extras[1][@"element"][@"AXRole"] isEqual:@"AXMenuBarItem"])return 6;
+    fixtureHit=node(900001,@"AXMenuBarItem",download,@{});
+    if(!CGRectEqualToRect(MBAgentRect(extras[0]),download) || !CGRectEqualToRect(MBAgentRect(extras[1]),network)
+       || !MBAgentHitMatches(CGPointMake(1117,16.5),900001,MBAgentRect(extras[0]))){
+        fprintf(stderr,"fallback must preserve actual button geometry for drag validation\n");return 8;
+    }
+    if(MBAgentPointIsBlank(point,extras) || MBAgentPointIsBlank(CGPointMake(1101,1),extras)
+       || MBAgentPointIsBlank(point,nil) || !MBAgentPointIsBlank(CGPointMake(1150,16),extras)){
+        fprintf(stderr,"only verified gaps may open the secondary menu\n");return 9;
+    }
+    fixtureHit=node(900001,@"AXWindow",download,@{});
+    if(MBAgentHitMatches(CGPointMake(1117,16.5),900001,download))return 10;
+    NSDictionary *other=node(900003,@"AXMenuBarItem",network,@{});
+    NSDictionary *wrong=node(900002,@"AXApplication",CGRectNull,@{@"AXExtrasMenuBar":@{@"AXChildren":@[other]}});
+    fixtureAgent=@{@"AXWindows":@[@{@"AXChildren":@[node(getpid(),@"AXGroup",network,@{@"AXChildren":@[wrong]})]}]};
+    if(MBScanAgentSlots().count)return 7;
+    return 0;
+}}

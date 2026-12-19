@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.2
+
+- Improve macOS menu bar icon discovery, separate battery and disk controls, preview sizing, and recovery of hidden items after restart.
+- Keep the expand control available and preserve the previous layout when the system rejects a hiding request.
+- Check the current icon before opening its menu, keep temporary icons visible while their popover is open, refresh dynamic previews, and restrict the blank-space context menu.
+
+### 中文
+
+- 改进 macOS 菜单栏图标识别，支持独立调整电池和磁盘图标，修复预览大小和重启后的隐藏图标恢复。
+- 保持展开按钮可用，并在系统拒绝隐藏请求时保留原有布局。
+- 打开菜单前检查当前图标，弹窗打开期间保持图标可见，更新动态预览，并修复空白处右键菜单误触。
+
 ## 0.5.1
 
 - Give RockshinOps battery and disk items independent menu bar visibility controls on macOS 27 and keep the expand button available.

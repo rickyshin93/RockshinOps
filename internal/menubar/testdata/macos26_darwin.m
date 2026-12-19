@@ -72,10 +72,20 @@ static NSArray<NSDictionary *> *MBAXExtrasList(void) {
 void rockshin_menubar_action(char *s) {}
 void rockshin_menubar_image(unsigned int wid, int pid, const char *s) {}
 
+@interface Toggle26 : NSObject
+@end
+@implementation Toggle26
+- (id)button { return self; }
+- (id)window { return self; }
+- (NSInteger)windowNumber { return 6; }
+@end
+
 int main(void) {
     @autoreleasepool {
         MBManager *subject = [MBManager new];
+        subject.control=(id)[Toggle26 new];
         NSArray *windows = @[
+            window26(6, getpid(), @"RockshinOps", nil, 100),
             // Third-party items misattributed to Control Center on macOS 26 (Tahoe)
             window26(1, 500, @"Control Center", @"Item-0", 200),
             window26(2, 500, @"Control Center", nil, 240),

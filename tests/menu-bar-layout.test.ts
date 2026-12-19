@@ -40,11 +40,11 @@ test("unchanged polling retains the rendered state, while visible changes are de
   const { sameMenuBarState } = await import("../src/menu-bar-layout");
   const original = { supported: true, accessibility: true, screenRecording: true, capturing: false, expanded: false, panelVisible: false, iceRunning: false, barDark: false, error: "", items: [item(1, "visible"), item(2, "hidden")] };
   expect(sameMenuBarState(original, structuredClone(original))).toBe(true);
-  expect(sameMenuBarState(original, { ...original, layoutOrderOnly: true })).toBe(false);
+  expect(sameMenuBarState(original, { ...original, agentLayout: true })).toBe(false);
   // Absolute native coordinates can change when the system bar expands; the UI uses order/section.
   expect(sameMenuBarState(original, { ...original, items: original.items.map(i => ({ ...i, x: i.x + 100 })) })).toBe(true);
   expect(sameMenuBarState(original, { ...original, items: [...original.items].reverse() })).toBe(false);
-  for (const patch of [{ section: "visible" }, { image: "new image" }, { name: "new name" }, { movable: false }]) {
+  for (const patch of [{ section: "visible" }, { own: true }, { image: "new image" }, { name: "new name" }, { movable: false }]) {
     expect(sameMenuBarState(original, { ...original, items: [original.items[0]!, { ...original.items[1]!, ...patch }] })).toBe(false);
   }
   expect(sameMenuBarState(original, { ...original, error: "Permission lost" })).toBe(false);

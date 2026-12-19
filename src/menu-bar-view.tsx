@@ -106,6 +106,9 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     }).catch(reason => { if (active && version === revision.current) setError(errorMessage(reason)); });
     return () => { active = false; off(); };
   }, [isMacOS]);
+  // A state read fills missing images only. Refresh dynamic labels on the existing layout poll.
+  const refreshPreviews = tab === "layout" && config?.settings.enabled && config.state.screenRecording
+    && !config.state.capturing && !config.state.error && !config.state.iceRunning;
   useEffect(() => {
     if ((!config?.settings.enabled && !config?.state.capturing && !config?.state.iceRunning) || blocked || drag) return;
     let active = true;
@@ -116,7 +119,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
       if (!document.hidden && !reading.current && !operation.current && !pointer.current) {
         reading.current = true;
         try {
-          const snapshot = await System.menuBarAction("state");
+          const snapshot = await System.menuBarAction(refreshPreviews ? "refresh" : "state");
           if (active && version === revision.current && !operation.current && !pointer.current) {
             updateState(snapshot);
             if (!snapshot.error) setError("");
@@ -128,7 +131,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     }
     timer = window.setTimeout(poll, refreshSeconds * 1000);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [config?.settings.enabled, config?.state.capturing, config?.state.iceRunning, blocked, drag, refreshSeconds]);
+  }, [config?.settings.enabled, config?.state.capturing, config?.state.iceRunning, blocked, drag, refreshSeconds, refreshPreviews]);
   function updateState(snapshot: MenuBarState) {
     setConfig(old => {
       if (!old) return old;
@@ -362,14 +365,14 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
         </div>
         {!state?.accessibility && <div className="menu-help"><p>{t("需要辅助功能权限以操作菜单栏图标。")}</p><ActionButton blocked={blocked} className="secondary-button" onClick={() => void run(() => System.menuBarPermission("accessibility"))}>{t("打开辅助功能设置")}</ActionButton><p>{t("如果系统开关已开启但仍无法拖动，请退出 RockshinOps，在辅助功能列表中移除旧条目，重新添加当前安装的 RockshinOps 并开启权限，再打开应用。本地临时签名版本更新后可能需要重新授权。")}</p></div>}
         {!state?.screenRecording && <p className="menu-help">{t("授权屏幕录制后可显示真实图标；当前显示应用名称。")}</p>}
-        {state?.layoutOrderOnly && <p className="menu-help">{t("此处调整展开栏的顺序和分区。系统菜单栏的左右顺序请按住 Command 直接拖动图标。")}</p>}
+        {state?.agentLayout && <p className="menu-help">{t("在「可见」区拖动可调整顶部菜单栏顺序。在隐藏分区拖动可调整展开栏顺序。")}</p>}
         {itemGroups.filter(({ id }) => id !== "alwaysHidden" || settings?.alwaysHidden).map(({ id, title, items }) => {
           const fixedStart = trailingFixedIndex(items);
           return <section className="menu-section" key={id} aria-labelledby={`section-${id}`}><div className="menu-section-heading"><h2 id={`section-${id}`}>{t(title)}<span>{items.length}</span></h2>{selected && selected.movable && <ActionButton blocked={blocked} className="secondary-button" disabled={!editable || selected.section === id} onClick={() => move(selected, id)}>{t("移到此分区")}</ActionButton>}</div>
             <div className="menu-strip" data-section={id} data-bar-theme={state?.barDark ? "dark" : "light"}>
               {items.length ? items.map((item, index) => {
                 const label = item.owner === item.name ? item.name : `${item.owner} · ${item.name}`;
-                return <Fragment key={item.id}>{fixedStart > 0 && index === fixedStart && <span className="menu-fixed-divider" aria-hidden="true" />}<button type="button" data-menu-id={item.id} data-section={id} data-movable={editable && item.movable || undefined} data-fixed={!item.movable || undefined} className={`menu-item${!item.movable ? " fixed" : ""}${selected?.id === item.id ? " selected" : ""}${drag?.id === item.id ? " dragging" : ""}${moving === item.id ? " moving" : ""}`} aria-pressed={selected?.id === item.id} aria-label={item.name} title={item.movable ? label : `${label} · ${t("系统固定位置")}`} onKeyDown={e => { delete e.currentTarget.dataset.pointerSelected; }} onBlur={e => { delete e.currentTarget.dataset.pointerSelected; }} onPointerDown={e => { if (e.button === 0) { e.currentTarget.dataset.pointerSelected = "true"; e.currentTarget.focus({ preventScroll: true }); setSelected(selected?.id === item.id ? null : item); startPointer(e, item); } }} onClick={e => { if (e.detail === 0) setSelected(selected?.id === item.id ? null : item); }}>{!state?.screenRecording && !item.image ? <span>{item.name}</span> : <MenuBarIcon image={item.image} name={item.name} />}</button></Fragment>;
+                return <Fragment key={item.id}>{fixedStart > 0 && index === fixedStart && <span className="menu-fixed-divider" aria-hidden="true" />}<button type="button" data-menu-id={item.id} data-section={id} data-movable={editable && item.movable || undefined} data-fixed={!item.movable || undefined} className={`menu-item${!item.movable ? " fixed" : ""}${selected?.id === item.id ? " selected" : ""}${drag?.id === item.id ? " dragging" : ""}${moving === item.id ? " moving" : ""}`} aria-pressed={selected?.id === item.id} aria-label={item.name} title={item.movable ? label : `${label} · ${t("系统固定位置")}`} onKeyDown={e => { delete e.currentTarget.dataset.pointerSelected; }} onBlur={e => { delete e.currentTarget.dataset.pointerSelected; }} onPointerDown={e => { if (e.button === 0) { e.currentTarget.dataset.pointerSelected = "true"; e.currentTarget.focus({ preventScroll: true }); setSelected(selected?.id === item.id ? null : item); startPointer(e, item); } }} onClick={e => { if (e.detail === 0) setSelected(selected?.id === item.id ? null : item); }}>{!state?.screenRecording && !item.image ? <span>{item.name}</span> : <MenuBarIcon image={item.image} name={item.name} own={item.own} />}</button></Fragment>;
               }) : <span className="menu-empty">{query ? t("没有匹配图标") : t("此分区没有图标")}</span>}
             </div>
           </section>;
