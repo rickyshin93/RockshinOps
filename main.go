@@ -357,7 +357,7 @@ func main() {
 		service.mu.Unlock()
 		close(machineReady)
 	}()
-	configureUpdateProxy(service, systemUpdateProxy)
+	configureUpdateClient(service)
 	service.displays = displays.New(cfg.DisplayStepPercent, time.Duration(cfg.DeviceRefreshSeconds)*time.Second)
 	service.startup = newStartupSettings(configDir)
 	service.launcher, err = newLauncher(filepath.Join(configDir, "launcher.json"),

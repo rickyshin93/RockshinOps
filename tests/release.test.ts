@@ -5,6 +5,16 @@ import { join } from "node:path";
 import { collectRelease, verifyUpdate } from "../scripts/collect-release";
 import config from "../mygo.config";
 import { checkRelease } from "../scripts/check-release";
+import { macHardwareArch } from "../scripts/local-macos";
+
+test("local macOS builds and upgrades select the hardware architecture", () => {
+  expect(macHardwareArch("arm64", () => { throw new Error("unneeded probe"); })).toBe("arm64");
+  expect(macHardwareArch("x64", () => "1")).toBe("arm64");
+  expect(macHardwareArch("x64", () => "0")).toBe("amd64");
+  expect(macHardwareArch("x64", () => "")).toBe("amd64");
+  expect(() => macHardwareArch("x64", () => "unknown")).toThrow("hw.optional.arm64");
+  expect(() => macHardwareArch("x64", () => { throw new Error("probe failed"); })).toThrow("probe failed");
+});
 
 test("release preflight rejects absent or empty update notes", () => {
   expect(() => checkRelease("v0.2.4", "0.2.4", "# Changelog\n\n## 0.2.3\n\nOld notes")).toThrow("no notes");

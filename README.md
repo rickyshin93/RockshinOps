@@ -79,6 +79,8 @@ Download the package for your architecture from [Releases](https://github.com/ri
 
 Each release includes `SHA256SUMS.txt`. Starting with v0.2.1, RockshinOps checks GitHub Releases after launch and daily while running. Use **Settings → Check for Updates…**, the app menu or the tray menu to check manually. The update window shows release notes, downloads with progress, verifies the signature and lets you choose when to relaunch. Installation requires confirmation unless you explicitly opt into automatic installation.
 
+On macOS, the in-app updater and `bun run upgrade:local` select the package for the Mac’s hardware. On Apple silicon, even an Intel build running under Rosetta selects `arm64` for the next newer release. Intel Macs use `amd64`. To switch architectures on the same version, install the matching DMG.
+
 Install v0.2.1 manually once if you currently use v0.2.0. Updates require a writable install location; Linux system packages must be upgraded with the package manager. On macOS, **Settings → Use system proxy for updates** uses the system network proxy after saving; PAC scripts and authenticated proxies are not supported. GitHub must be reachable. Update signing does not change the OS signing/notarization status above.
 
 ### macOS local signing

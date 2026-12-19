@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.7
+
+- Select the macOS update package for the Mac's hardware architecture, including Intel builds running under Rosetta on Apple silicon.
+- Verify that macOS release packages contain the expected executable architecture.
+
+### 中文
+
+- macOS 更新根据硬件架构选择安装包，包括通过 Rosetta 运行的 Intel 版本。
+- 增加 macOS 发布包可执行文件的架构校验。
+
 ## 0.5.6
 
 - Improve temporary menu bar icon placement on macOS 27 and preserve the hidden panel layout.

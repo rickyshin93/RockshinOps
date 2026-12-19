@@ -16,6 +16,16 @@ function capture(program: string, args: string[]): string {
   return execFileSync(program, args, { encoding: "utf8" }).trim();
 }
 
+export function macHardwareArch(processArch: string, arm64Flag = () => capture("/usr/sbin/sysctl", ["-in", "hw.optional.arm64"])) {
+  if (processArch === "arm64") return "arm64";
+  if (processArch !== "x64") throw new Error(`Unsupported macOS architecture: ${processArch}`);
+  // Under Rosetta, Bun reports x64. Intel Macs can omit the optional hardware flag.
+  const flag = arm64Flag();
+  if (flag === "1") return "arm64";
+  if (flag === "0" || flag === "") return "amd64";
+  throw new Error(`Unexpected hw.optional.arm64 value: ${flag}`);
+}
+
 function run(program: string, args: string[]) {
   const result = spawnSync(program, args, { stdio: "inherit" });
   if (result.error) throw result.error;
@@ -180,7 +190,7 @@ async function upgrade(platform: string, fingerprint: string, tag?: string) {
 if (import.meta.main) {
   try {
     if (process.platform !== "darwin") throw new Error("Local signing is available only on macOS.");
-    const arch = process.arch === "arm64" ? "arm64" : "amd64";
+    const arch = macHardwareArch(process.arch);
     const platform = `darwin-${arch}`;
     const output = resolve("build/local-signed");
     const app = join(output, platform, appName);

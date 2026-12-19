@@ -4,6 +4,11 @@ set -euo pipefail
 directory=${1:?Pass the release files directory}
 target=${2:?Pass the macOS build target}
 version=${3:?Pass the release version}
+case "$target" in
+  darwin/arm64) expected_arch=arm64 ;;
+  darwin/amd64) expected_arch=x86_64 ;;
+  *) printf 'Unsupported macOS target %s\n' "$target" >&2; exit 1 ;;
+esac
 fingerprint=${4:-$(cat scripts/macos-release-fingerprint.txt)}
 requirement="identifier \"dev.rockshinops.desktop\" and certificate leaf = H\"$fingerprint\""
 work=$(mktemp -d)
@@ -23,7 +28,12 @@ mounted=1
 /usr/bin/tar -xf "$directory/rockshinops-$version-${target//\//-}.tar.gz" -C "$work/archive"
 
 verify_bundle() {
-  local app="$1"
+  local app="$1" actual_arch
+  actual_arch=$(/usr/bin/lipo -archs "$app/Contents/MacOS/RockshinOps") || return
+  if [[ "$actual_arch" != "$expected_arch" ]]; then
+    printf 'Expected %s for %s, got %s in %s\n' "$expected_arch" "$target" "$actual_arch" "$app" >&2
+    return 1
+  fi
   if [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" != "$version" ]]; then
     printf 'Unexpected bundle version in %s\n' "$app" >&2
     return 1
