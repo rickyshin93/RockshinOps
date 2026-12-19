@@ -12,7 +12,7 @@ The main WebView uses `#navigation [data-page]` to select a page. `src/main.ts` 
 | Wi-Fi, Bluetooth, sound | `devices` | `src/devices-view.ts`, `device_connectivity.go` |
 | External displays (macOS) | `devices` → `[data-display-keys]`, `[data-display-control]` | `src/devices-view.ts`, `src/main.ts`, `device_connectivity.go`, `internal/displays/` |
 | Quick Cleanup, space and trash | `cleanup` | `src/cleanup-view.tsx`, `src/space-view.tsx`, `cleanup.go`, `space.go` |
-| Menu bar and native tray | `menubar`, native status item | `src/menu-bar-view.tsx`, `menu_bar.go`, `tray_publisher.go`, `main.go` |
+| Menu bar and native tray | `menubar`, `.menu-strip[data-section="visible"] [data-toggle]` for the expand arrow, native status item | `src/menu-bar-view.tsx`, `src/menu-bar-layout.ts`, `internal/menubar/native_darwin.m`, `menu_bar.go`, `tray_publisher.go`, `main.go` |
 | Keep Awake (macOS) | Tray → Keep Awake → Automatic Sessions… or Keep Awake with Lid Closed… during a session. End Current Session in either menu. | `keep_awake.go`, `keep_awake_rules.go`, `keep_awake_darwin.go`, `keep_awake_darwin.m`, `keep_awake_lid*.go` |
 | Launcher | `launcher` settings, shortcut opens `launcher.html`, `#launcher-input`, `[data-kind]`, Enter confirms, Esc cancels | `src/launcher.ts`, `launcher.go`, `launcher_actions.go`, `launcher_conversion.go`, `launcher_usage.go`, `internal/fileindex/` |
 | Clipboard and calculator | `clipboard`, Launcher ⌘4, `[data-clipboard-paste]`, `[data-clipboard-plain]`, `calculator` | `src/clipboard-view.ts`, `src/main.ts`, `src/calculator-view.tsx`, `clipboard_history.go`, `clipboard_paste*.go`, `clipboard_paste_darwin.m`, `calculator.go` |

@@ -85,7 +85,7 @@ int main(void) {
         MBManager *subject = [MBManager new];
         subject.control=(id)[Toggle26 new];
         NSArray *windows = @[
-            window26(6, getpid(), @"RockshinOps", nil, 100),
+            window26(6, getpid(), @"RockshinOps", nil, 320),
             // Third-party items misattributed to Control Center on macOS 26 (Tahoe)
             window26(1, 500, @"Control Center", @"Item-0", 200),
             window26(2, 500, @"Control Center", nil, 240),
@@ -95,7 +95,10 @@ int main(void) {
             window26(5, 500, @"Control Center", @"Clock", 380),
         ];
         NSArray *items = [subject itemsFromWindows:windows];
-        if (items.count != 5) { fprintf(stderr, "expected 5 items, got %lu\n", (unsigned long)items.count); return 1; }
+        if (items.count != 6 || ![items[3][@"toggle"] boolValue] || ![items[3][@"movable"] boolValue]
+            || ![items[3][@"section"] isEqual:@"visible"]) {
+            fprintf(stderr, "expected the movable toggle between Wi-Fi and Control Center\n"); return 1;
+        }
         // Lazily scanned only once per itemsFromWindows call
         if (axScanCalls != 1) { fprintf(stderr, "expected 1 lazy AX scan, got %d\n", axScanCalls); return 2; }
         if (![items[0][@"owner"] isEqual:@"WeChat"] || ![items[0][@"name"] isEqual:@"WeChat"] || ![items[0][@"movable"] boolValue]) {
@@ -107,11 +110,11 @@ int main(void) {
         if (![items[2][@"owner"] isEqual:@"Control Center"] || ![items[2][@"name"] isEqual:@"WiFi"] || ![items[2][@"movable"] boolValue]) {
             fprintf(stderr, "WiFi item altered: %s\n", [items[2] description].UTF8String); return 5;
         }
-        if (![items[3][@"owner"] isEqual:@"Control Center"] || [items[3][@"movable"] boolValue]) {
-            fprintf(stderr, "BentoBox should stay fixed: %s\n", [items[3] description].UTF8String); return 6;
+        if (![items[4][@"owner"] isEqual:@"Control Center"] || [items[4][@"movable"] boolValue]) {
+            fprintf(stderr, "BentoBox should stay fixed: %s\n", [items[4] description].UTF8String); return 6;
         }
-        if (![items[4][@"name"] isEqual:@"Clock"] || [items[4][@"movable"] boolValue]) {
-            fprintf(stderr, "Clock should stay fixed: %s\n", [items[4] description].UTF8String); return 7;
+        if (![items[5][@"name"] isEqual:@"Clock"] || [items[5][@"movable"] boolValue]) {
+            fprintf(stderr, "Clock should stay fixed: %s\n", [items[5] description].UTF8String); return 7;
         }
     }
     return 0;

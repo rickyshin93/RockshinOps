@@ -66,6 +66,7 @@ type Item struct {
 	Width   float64 `json:"width"`
 	Movable bool    `json:"movable"`
 	Own     bool    `json:"own,omitempty"`
+	Toggle  bool    `json:"toggle,omitempty"`
 }
 type State struct {
 	Capturing       bool   `json:"capturing"`

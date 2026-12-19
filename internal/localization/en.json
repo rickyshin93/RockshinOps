@@ -1,4 +1,6 @@
 {
+  "仅可左右移动": "Move left or right only",
+  "展开按钮只能在可见区内移动。": "The expand button can only move within Visible.",
   "此版本未包含限充助手。": "This build does not include the charge helper.",
   "请先在充电管理中启用限充助手。": "Enable the charge helper in Charging first.",
   "限充助手不可用，请检查系统授权或重新启用助手。": "Charge helper unavailable. Check system approval or re-enable the helper.",

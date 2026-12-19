@@ -71,6 +71,12 @@ void rockshin_menubar_image(unsigned int wid,int pid,const char *s) {abort();}
 - (NSScreen *)screen {return NSScreen.screens.firstObject;}
 @end
 
+@interface Toggle : Divider
+@end
+@implementation Toggle
+- (NSInteger)windowNumber {return 1;}
+@end
+
 @interface MoveFixture : MBManager
 @end
 @implementation MoveFixture
@@ -104,7 +110,16 @@ int main(void) {@autoreleasepool{
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
     manager=[MoveFixture new];
-    manager.control=manager.divider=(id)[Divider new];
+    manager.control=(id)[Toggle new];
+    manager.always=manager.divider=(id)[Divider new];
+    for(NSString *section in @[@"hidden",@"alwaysHidden"]){
+        NSDictionary *response=MBMove(@{@"id":@1,@"pid":@(getpid()),@"section":section,@"before":@0});
+        if(![response[@"error"] isEqual:@"展开按钮只能在可见区内移动。"] || deliveries){
+            fprintf(stderr,"a hidden drop must not start a gesture on the expand control\n");return 1;
+        }
+    }
+    manager.control=manager.divider;
+    manager.always=nil;
     manager.settings=@{@"temporaryRevealSeconds":@15,@"revealCheckInterval":@0.005,@"showOnHover":@NO};
     NSString *(^reveal)(void)=^NSString *{return [manager showItem:@1 pid:@(getpid()) click:NO];};
     NSString *error=onWorker(reveal);

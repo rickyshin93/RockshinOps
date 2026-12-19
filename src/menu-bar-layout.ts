@@ -31,7 +31,7 @@ export function sameMenuBarState(a: State, b: State): boolean {
       const next = b.items[index]!;
       return item.id === next.id && item.pid === next.pid && item.section === next.section
         && item.name === next.name && item.owner === next.owner && item.image === next.image
-        && item.own === next.own && item.width === next.width && item.movable === next.movable;
+        && item.own === next.own && item.toggle === next.toggle && item.width === next.width && item.movable === next.movable;
     });
 }
 
@@ -48,10 +48,14 @@ export function trailingFixedIndex(items: readonly Pick<Item, "movable">[]): num
   return index;
 }
 
+export function canMoveToSection(item: Item, section: string): boolean {
+  return item.movable && (!item.toggle || section === "visible");
+}
+
 // Preview the exact move requested from macOS; the native result confirms it.
 export function moveMenuBarItem(items: Item[], identity: MenuBarIdentity, section: string, before = 0, atEnd = false): Item[] {
   const original = currentMenuBarItem(items, identity);
-  if (!original || !original.movable) return items;
+  if (!original || !canMoveToSection(original, section)) return items;
   const moving = { ...original, section };
   const remaining = items.filter(item => item.id !== original.id);
   const sectionIndices: number[] = [];

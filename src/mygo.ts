@@ -347,6 +347,7 @@ export interface Item {
   width: number;
   movable: boolean;
   own?: boolean;
+  toggle?: boolean;
 }
 
 export interface LauncherAppearance {

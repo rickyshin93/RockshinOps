@@ -44,7 +44,7 @@ test("unchanged polling retains the rendered state, while visible changes are de
   // Absolute native coordinates can change when the system bar expands; the UI uses order/section.
   expect(sameMenuBarState(original, { ...original, items: original.items.map(i => ({ ...i, x: i.x + 100 })) })).toBe(true);
   expect(sameMenuBarState(original, { ...original, items: [...original.items].reverse() })).toBe(false);
-  for (const patch of [{ section: "visible" }, { own: true }, { image: "new image" }, { name: "new name" }, { movable: false }]) {
+  for (const patch of [{ section: "visible" }, { own: true }, { toggle: true }, { image: "new image" }, { name: "new name" }, { movable: false }]) {
     expect(sameMenuBarState(original, { ...original, items: [original.items[0]!, { ...original.items[1]!, ...patch }] })).toBe(false);
   }
   expect(sameMenuBarState(original, { ...original, error: "Permission lost" })).toBe(false);
@@ -90,4 +90,16 @@ test("fixed macOS system icons stay pinned at the right edge and cannot be moved
 
   const onlyFixed = [bento, clock, item(3, "hidden")];
   expect(moveMenuBarItem(onlyFixed, item(3, "hidden"), "visible", 0, true).filter(i => i.section === "visible").map(i => i.id)).toEqual([3, 10, 11]);
+});
+
+test("the expand arrow can move within Visible but cannot enter either hidden section", () => {
+  const toggle = { ...item(4, "visible"), own: true, toggle: true };
+  const disk = { ...item(1, "visible"), own: true };
+  const items = [disk, toggle, item(2, "visible"), item(3, "visible", false), item(5, "hidden")];
+  expect(moveMenuBarItem(items, toggle, "visible", disk.id).map(i => i.id)).toEqual([4, 1, 2, 3, 5]);
+  expect(moveMenuBarItem(items, toggle, "visible", 0, true).map(i => i.id)).toEqual([1, 2, 4, 3, 5]);
+  for (const section of ["hidden", "alwaysHidden"]) {
+    expect(moveMenuBarItem(items, { id: 4, pid: 42 }, section, 0, true)).toBe(items);
+    expect(moveMenuBarItem(items, disk, section).find(i => i.id === disk.id)?.section).toBe(section);
+  }
 });

@@ -128,6 +128,7 @@ static NSString *runningBundlePath = @"/Applications/RockshinOps.app";
 @implementation MockControlItem27 { MockControlButton27 *_btn; }
 - (instancetype)init { if ((self = [super init])) { _btn = [MockControlButton27 new]; _autosaveName = @"RockshinOps.MenuBar.Toggle"; } return self; }
 - (id)button { return _btn; }
+- (BOOL)isVisible { return YES; }
 @end
 
 @interface NSStatusBar (MacOS27Fixture)
@@ -213,6 +214,8 @@ static BOOL MBDragAgentItem(CGRect frame, pid_t pid, CGPoint to) {
     NSMutableDictionary *disk=[mockSlots[0] mutableCopy], *charge=[mockSlots[1] mutableCopy];
     if(CGRectGetMidX(frame)==900 && to.x>=780 && to.x<817){
         disk[@"x"]=@780; charge[@"x"]=@865;
+    }else if(CGRectGetMidX(frame)==794 && to.x>903 && to.x<940){
+        disk[@"x"]=@886; charge[@"x"]=@780;
     }else if(CGRectGetMidX(frame)==820 && to.x>903 && to.x<940){
         disk[@"x"]=@860; charge[@"x"]=@780;
     }else return NO;
@@ -407,8 +410,8 @@ int main(void) {
             @{@"pid": @204, @"bundle": @"com.apple.TextInputMenuAgent", @"owner": @"Input Sources", @"identifier": @"", @"title": @"Input Sources", @"desc": @"", @"x": @1070, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
             @{@"pid": @101, @"bundle": @"dev.rockshinops.desktop.dev", @"owner": @"RockshinOps Dev", @"identifier": @"RockshinOps.MenuBar.Toggle", @"title": @"Other toggle", @"desc": @"", @"x": @1010, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
             @{@"pid": @101, @"bundle": @"dev.rockshinops.desktop.dev", @"owner": @"RockshinOps Dev", @"identifier": @"rockshinops.storage", @"title": @"Other disk", @"desc": @"", @"x": @1040, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
-            // RockshinOps toggle is excluded, while metrics retain their own identity.
-            @{@"pid": @100, @"bundle": @"dev.rockshinops.desktop", @"owner": @"RockshinOps", @"identifier": @"RockshinOps.MenuBar.Toggle", @"title": @"", @"desc": @"", @"x": @1020, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
+            // The local toggle is an independent visible item. Ignore the other copy above.
+            @{@"pid": @(getpid()), @"bundle": @"dev.rockshinops.desktop", @"owner": @"RockshinOps", @"identifier": @"RockshinOps.MenuBar.Toggle", @"title": @"", @"desc": @"", @"x": @1020, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
             @{@"pid": @100, @"bundle": @"dev.rockshinops.desktop", @"owner": @"RockshinOps", @"identifier": @"rockshinops.storage", @"title": @"113.8 GB", @"desc": @"113.8 GB", @"x": @1050, @"y": @0, @"width": @72, @"height": @24, @"element": fakeElement},
             // Controllable Apple system items (including camelCase screenMirroring)
             @{@"pid": @200, @"bundle": @"com.apple.MenuBarAgent", @"owner": @"Control Center", @"identifier": @"com.apple.menuextra.battery", @"title": @"", @"desc": @"Battery", @"x": @1100, @"y": @0, @"width": @30, @"height": @24, @"element": fakeElement},
@@ -446,7 +449,7 @@ int main(void) {
         NSDictionary *st = [manager state];
         if (![st[@"agentLayout"] boolValue]) {fprintf(stderr,"macOS 27 must report agent layout\n");return 87;}
         NSArray *items = st[@"items"];
-        if (items.count != 12) { fprintf(stderr, "expected 12 items, got %lu\n", (unsigned long)items.count); return 4; }
+        if (items.count != 13) { fprintf(stderr, "expected 13 items, got %lu\n", (unsigned long)items.count); return 4; }
         NSDictionary *wechat = findItem(items, @"WeChat");
         NSDictionary *aldente = findItem(items, @"AlDente");
         NSDictionary *zerotier = findItem(items, @"ZeroTier");
@@ -460,8 +463,18 @@ int main(void) {
         if (!wechat || !aldente || !zerotier || !battery || !wifi || !mirroring || !clock || !cc || !siri || !storage) {
             fprintf(stderr, "missing expected items in state\n"); return 5;
         }
-        if (findItem(items, @"Other toggle") || findItem(items, @"Other disk") || findItem(items, @"展开或收起隐藏图标") || findItem(items, @"Show Hidden Menu Bar Items") || findItem(items, @"«")) {
-            fprintf(stderr, "own toggle and overflow chevron must be excluded\n"); return 5;
+        if (findItem(items, @"Other toggle") || findItem(items, @"Other disk") || findItem(items, @"Show Hidden Menu Bar Items") || findItem(items, @"«")) {
+            fprintf(stderr, "other copies and the overflow chevron must be excluded\n"); return 5;
+        }
+        NSDictionary *toggle=findItem(items,@"展开或收起隐藏图标");
+        if(![toggle[@"toggle"] boolValue] || ![toggle[@"own"] boolValue] || ![toggle[@"movable"] boolValue] ||
+           ![toggle[@"section"] isEqual:@"visible"] || [toggle[@"x"] intValue]!=1020 || ![toggle[@"image"] length]){
+            fprintf(stderr,"toggle must be rendered at the native position\n");return 116;
+        }
+        for(NSString *section in @[@"hidden",@"alwaysHidden"]){
+            NSDictionary *refused=moveTo(toggle,section,nil);
+            if(![refused[@"error"] isEqual:@"展开按钮只能在可见区内移动。"] || manager.sections27.count || manager.order27.count || mockActivateCount || mockDrags ||
+               ![findItem(refused[@"items"],@"展开或收起隐藏图标")[@"section"] isEqual:@"visible"])return 117;
         }
         // WeChat overlapped the overflow chevron at x=905 so it must be flagged overflowed; AlDente at x=940 is clear.
         NSDictionary *wechatCache = manager.agentCache[@"app:com.tencent.xinWeChat::0"];
@@ -478,6 +491,18 @@ int main(void) {
 
         NSDictionary *ownCharge=findItem(items,@"Own Battery");
         if (![ownCharge[@"own"] boolValue] || ![storage[@"own"] boolValue] || [wifi[@"own"] boolValue] || ![ownCharge[@"movable"] boolValue]) { fprintf(stderr,"battery item must be independently movable\n"); return 71; }
+        // Exercise the same native drag and readback as for the disk, using a 28pt toggle.
+        mockSlots=@[
+            @{@"pid":@(getpid()),@"bundle":@"dev.rockshinops.desktop",@"identifier":@"RockshinOps.MenuBar.Toggle",@"x":@886,@"y":@4,@"width":@28,@"height":@24},
+            @{@"pid":@(getpid()),@"bundle":@"dev.rockshinops.desktop",@"identifier":@"rockshinops.charge",@"x":@780,@"y":@4,@"width":@75,@"height":@24}
+        ];
+        NSDictionary *reordered=moveTo(toggle,@"visible",ownCharge);
+        if([reordered[@"error"] length] || mockDrags!=1 || [findItem(reordered[@"items"],toggle[@"name"])[@"x"] intValue]!=780 ||
+           !manager.control || manager.sections27.count || mockActivateCount)return 118;
+        NSDictionary *right=moveTo(toggle,@"visible",nil);
+        if([right[@"error"] length] || mockDrags!=2 || [findItem(right[@"items"],toggle[@"name"])[@"x"] intValue]!=886 ||
+           !manager.control || manager.sections27.count || mockActivateCount)return 119;
+        mockDrags=0;
         // Simulate stale saved panel order and the opposite order on the actual bar.
         mockSlots=@[
             @{@"pid":@(getpid()),@"bundle":@"dev.rockshinops.desktop",@"identifier":@"rockshinops.storage",@"x":@860,@"y":@4,@"width":@80,@"height":@24},

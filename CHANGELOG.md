@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.3
+
+- Allow the menu bar expand arrow to be reordered within the visible section while keeping it available for expanding hidden items.
+- Reject attempts to move the arrow into hidden sections on supported macOS versions.
+
+### 中文
+
+- 支持在菜单栏可见区调整展开箭头的位置，并保持展开隐藏图标的入口可用。
+- 在受支持的 macOS 版本上阻止将展开箭头移入隐藏分区。
+
 ## 0.5.2
 
 - Improve macOS menu bar icon discovery, separate battery and disk controls, preview sizing, and recovery of hidden items after restart.

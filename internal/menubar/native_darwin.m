@@ -693,12 +693,19 @@ static BOOL MBItemMovable(NSString *bundle, NSString *rawName) {
     if([bundle isEqualToString:@"com.apple.systemuiserver"] && [rawName isEqualToString:@"Siri"]) return NO;
     return YES;
 }
+static NSString *MBText(NSDictionary *strings, NSString *key) { return strings[key] ?: key; }
+static NSString *MBMoveRestriction(NSDictionary *item, NSString *section, NSDictionary *strings) {
+    if(!item)return MBText(strings,@"此图标已不在当前菜单栏中，请重新选择。");
+    if(![item[@"movable"] boolValue])return MBText(strings,@"此系统图标位置固定，无法移动。");
+    if([item[@"toggle"] boolValue] && ![section isEqual:@"visible"])
+        return MBText(strings,@"展开按钮只能在可见区内移动。");
+    return nil;
+}
 static NSUInteger MBTrailingFixedIndex(NSArray *items) {
     NSUInteger index=items.count;
     while(index>0 && ![items[index-1][@"movable"] boolValue])index--;
     return index;
 }
-static NSString *MBText(NSDictionary *strings, NSString *key) { return strings[key] ?: key; }
 static NSDictionary *MBMove(NSDictionary *payload);
 static BOOL MBAgentHitMatches(CGPoint point, pid_t pid, CGRect frame);
 static void MBRestoreCursor(CGPoint previous, CGPoint target) {
@@ -728,6 +735,19 @@ static NSImage *MBControlImage(void) {
         image.template=YES;
     });
     return image;
+}
+static NSString *MBControlPNG(void) {
+    static NSString *png;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSImage *arrow=MBControlImage();
+        NSSize pixels=NSMakeSize(arrow.size.width*2,arrow.size.height*2);
+        png=MBPNG([NSImage imageWithSize:pixels flipped:NO drawingHandler:^BOOL(NSRect rect){
+            [arrow drawInRect:rect];
+            return YES;
+        }]);
+    });
+    return png;
 }
 static NSSet *MBVisibleWindowIDs(pid_t pid) {
     NSMutableSet *ids=[NSMutableSet new];
@@ -1462,13 +1482,17 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     }
     NSMutableSet<NSString *> *seenKeys=[NSMutableSet new];
     NSMutableDictionary<NSString *,NSNumber *> *groupCounts=[NSMutableDictionary new];
-    NSArray<NSStatusItem *> *ownItems=MBOwnItems();
+    // Include the control for ordering only. syncOwnItems manages visibility of metrics.
+    NSArray<NSStatusItem *> *metrics=MBOwnItems();
+    NSArray<NSStatusItem *> *ownItems=self.control ? [metrics arrayByAddingObject:self.control] : metrics;
     for(NSStatusItem *item in ownItems) {
+        BOOL toggle=item==self.control;
         NSString *key=[@"own:" stringByAppendingString:item.autosaveName];
-        [seenKeys addObject:key];
         NSStatusBarButton *button=item.button;
         NSDictionary *slot=MBOwnSlot(item,slots);
         NSRect frame=slot ? MBAgentRect(slot) : button.window.frame;
+        if(toggle && NSIsEmptyRect(frame))continue;
+        [seenKeys addObject:key];
         NSMutableDictionary *entry=self.agentCache[key] ?: [NSMutableDictionary new];
         entry[@"id"]=@(MBHashID(key));
         entry[@"pid"]=@(getpid());
@@ -1476,7 +1500,8 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         entry[@"groupKey"]=key;
         entry[@"itemKey"]=key;
         entry[@"sysID"]=@(-1);
-        entry[@"name"]=button.toolTip.length ? button.toolTip : item.autosaveName;
+        entry[@"toggle"]=@(toggle);
+        entry[@"name"]=toggle ? toggleLabel : (button.toolTip.length ? button.toolTip : item.autosaveName);
         entry[@"owner"]=@"RockshinOps";
         entry[@"x"]=@(frame.origin.x);
         entry[@"y"]=slot[@"y"] ?: @0;
@@ -1489,7 +1514,8 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         [entry removeObjectForKey:@"element"];
         self.agentCache[key]=entry;
         NSArray *identity=@[entry[@"id"],entry[@"pid"]];
-        if(button.image && self.images[identity]!=button.image) {
+        if(toggle)self.imageURLs[identity]=MBControlPNG();
+        else if(button.image && self.images[identity]!=button.image) {
             NSString *url=MBPNG(button.image);
             if(url.length) {
                 self.images[identity]=button.image;
@@ -1504,11 +1530,11 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         NSString *ident=slot[@"identifier"] ?: @"";
         NSString *desc=slot[@"desc"] ?: @"";
         NSString *title=slot[@"title"] ?: @"";
-        BOOL isOwn=ownBundle.length && [bundle isEqualToString:ownBundle];
+        BOOL isOwn=pid==getpid() || (ownBundle.length && [bundle isEqualToString:ownBundle]);
         BOOL otherCopy=!isOwn && ([bundle isEqualToString:@"dev.rockshinops.desktop"] ||
                                   [bundle isEqualToString:@"dev.rockshinops.desktop.dev"]);
         if(otherCopy)continue;
-        if(isOwn && ownItems.count)continue;
+        if(isOwn && metrics.count)continue;
         BOOL isOwnToggle=isOwn && ([ident isEqualToString:@"RockshinOps.MenuBar.Toggle"]
             || (toggleLabel.length && ([desc containsString:toggleLabel] || [title containsString:toggleLabel]))
             || (controlWin && fabs([slot[@"x"] doubleValue]-controlX)<=2.0));
@@ -1638,7 +1664,8 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     NSMutableArray *items=[NSMutableArray arrayWithCapacity:sortedEntries.count];
     for(NSDictionary *entry in sortedEntries){
         BOOL movable=[entry[@"movable"] boolValue];
-        NSString *saved=movable ? (self.sections27[entry[@"groupKey"]] ?: @"visible") : @"visible";
+        BOOL toggle=[entry[@"toggle"] boolValue];
+        NSString *saved=movable && !toggle ? (self.sections27[entry[@"groupKey"]] ?: @"visible") : @"visible";
         NSString *section=(!alwaysEnabled && [saved isEqualToString:@"alwaysHidden"]) ? @"hidden" : saved;
         NSString *bundle=entry[@"bundle"] ?: @"";
         NSRunningApplication *app=bundle.length ? runningByBundle[bundle] : nil;
@@ -1646,7 +1673,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         NSArray *identity=@[entry[@"id"],entry[@"pid"]];
         [items addObject:@{
             @"id":entry[@"id"],@"pid":entry[@"pid"],@"name":entry[@"name"],@"owner":entry[@"owner"],
-            @"section":section,@"image":self.imageURLs[identity] ?: @"",@"own":MBJSONBool(entry[@"ownID"]!=nil),
+            @"section":section,@"image":self.imageURLs[identity] ?: @"",@"own":MBJSONBool(entry[@"ownID"]!=nil),@"toggle":MBJSONBool(toggle),
             @"x":entry[@"x"],@"width":entry[@"width"],@"movable":MBJSONBool(movable)
         }];
     }
@@ -1663,8 +1690,8 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         if(wid==self.divider.button.window.windowNumber)hiddenEdge=CGRectGetMaxX(MBRect(w));
         if(self.always && wid==self.always.button.window.windowNumber)alwaysEdge=CGRectGetMaxX(MBRect(w));
     }
-    NSSet *boundaries=[NSSet setWithArray:@[@(self.control.button.window.windowNumber),
-        @(self.divider.button.window.windowNumber),@(self.always.button.window.windowNumber)]];
+    NSInteger toggleWindow=self.control.button.window.windowNumber;
+    NSSet *boundaries=[NSSet setWithArray:@[@(self.divider.button.window.windowNumber),@(self.always.button.window.windowNumber)]];
     CGFloat screenWidth=0;for(NSScreen *s in NSScreen.screens) screenWidth=MAX(screenWidth,s.frame.size.width);
     NSArray<NSDictionary *> *axExtras=nil;
     for(NSDictionary *w in windows) {
@@ -1680,6 +1707,12 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         // WindowServer gives secondary-display replicas an explicitly empty title.
         // A missing title is permission-redacted; keep it, and keep offscreen real items.
         if([rawName isEqualToString:@""])continue;
+        if(wid.integerValue==toggleWindow && pid==getpid()){
+            [items addObject:@{@"id":wid,@"pid":@(pid),@"name":MBText(self.strings,@"展开或收起隐藏图标"),
+                @"owner":@"RockshinOps",@"section":@"visible",@"image":MBControlPNG(),
+                @"x":@(r.origin.x),@"width":@(r.size.width),@"movable":@YES,@"own":@YES,@"toggle":@YES}];
+            continue;
+        }
         NSString *name=rawName;
         if([name hasPrefix:@"RockshinOps.MenuBar."])continue;
         NSString *owner=w[(__bridge NSString *)kCGWindowOwnerName] ?: app.localizedName ?: @"";
@@ -1858,6 +1891,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     if(!CGPreflightScreenCaptureAccess()){[self.captureAttempts removeAllObjects];return;}
     NSMutableDictionary *requested=[NSMutableDictionary new];
     for(NSDictionary *item in items) {
+        if([item[@"toggle"] boolValue])continue;
         NSNumber *wid=item[@"id"];
         // Retry unavailable windows when their placement changes, or on explicit refresh.
         // A successful image remains usable while its window is offscreen.
@@ -2008,6 +2042,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     NSScreen *screen=self.control.button.window.screen ?: NSScreen.mainScreen;
     NSMutableArray *items=[NSMutableArray new];CGFloat naturalWidth=16;
     for(NSDictionary *item in self.panelItems) {
+        if([item[@"toggle"] boolValue])continue;
         if(!self.searchMode && ![item[@"section"] isEqual:@"hidden"])continue;
         if(query.length && [item[@"name"] rangeOfString:query options:NSCaseInsensitiveSearch].location==NSNotFound && [item[@"owner"] rangeOfString:query options:NSCaseInsensitiveSearch].location==NSNotFound)continue;
         [items addObject:item];naturalWidth+=MAX(32,MIN(160,[item[@"width"] doubleValue]+8))+2;
@@ -2752,9 +2787,9 @@ static NSDictionary *MBMove27(NSDictionary *payload) {
             if([item[@"id"] isEqual:payload[@"before"]] && [item[@"pid"] isEqual:payload[@"beforePID"]])before=item;
             if([item[@"id"] unsignedIntValue]!=wid)[sectionItems addObject:item];
         }
-        if(!selected)error=MBText(manager.strings,@"此图标已不在当前菜单栏中，请重新选择。");
-        else if(![selected[@"movable"] boolValue])error=MBText(manager.strings,@"此系统图标位置固定，无法移动。");
-        else if([payload[@"before"] unsignedIntValue] && !before)error=MBText(manager.strings,@"目标位置已变化，请重新选择。");
+        error=MBMoveRestriction(selected,section,manager.strings);
+        if(error){manager.lastError=error;return [manager state];}
+        if([payload[@"before"] unsignedIntValue] && !before)error=MBText(manager.strings,@"目标位置已变化，请重新选择。");
         else if(before && [sectionItems indexOfObjectIdenticalTo:before]>MBTrailingFixedIndex(sectionItems))
             error=MBText(manager.strings,@"无法将图标移动到固定系统图标之后。");
         if(error){manager.lastError=error;return [manager state];}
@@ -2871,8 +2906,8 @@ static NSDictionary *MBMove(NSDictionary *payload) {
             if([item[@"id"] isEqual:payload[@"before"]] && [item[@"pid"] isEqual:payload[@"beforePID"]])before=item;
             if([item[@"id"] unsignedIntValue]!=wid)[sectionItems addObject:item];
         }
-        if(!selected){error=MBText(manager.strings,@"此图标已不在当前菜单栏中，请重新选择。");return nil;}
-        if(![selected[@"movable"] boolValue]){error=MBText(manager.strings,@"此系统图标位置固定，无法移动。");return nil;}
+        error=MBMoveRestriction(selected,section,manager.strings);
+        if(error)return nil;
         if([payload[@"before"] unsignedIntValue] && !before){error=MBText(manager.strings,@"目标位置已变化，请重新选择。");return nil;}
         NSUInteger fixedStart=MBTrailingFixedIndex(sectionItems);
         if(before && [sectionItems indexOfObjectIdenticalTo:before]>fixedStart){error=MBText(manager.strings,@"无法将图标移动到固定系统图标之后。");return nil;}

@@ -117,8 +117,13 @@ int main(int argc, const char **argv) { @autoreleasepool {
     FixtureStatusItem *toggle=[FixtureStatusItem new];
     subject.control=(id)toggle;
     toggle.hasWindow=YES;
-    if([subject itemsFromWindows:@[window(7,@"RockshinOps.MenuBar.Toggle",250,YES),window(7,nil,250,YES)]].count){
-        puts("FAIL: the expand button must never enter the layout, even with redacted titles");return 1;
+    for(NSDictionary *w in @[window(7,@"RockshinOps.MenuBar.Toggle",250,YES),window(7,nil,250,YES)]){
+        NSArray *buttons=[subject itemsFromWindows:@[w]];
+        NSDictionary *arrow=buttons.firstObject;
+        if(buttons.count!=1 || ![arrow[@"toggle"] boolValue] || ![arrow[@"movable"] boolValue] ||
+            ![arrow[@"section"] isEqual:@"visible"] || ![arrow[@"image"] length]){
+            puts("FAIL: the expand arrow must be visible and reorderable even with redacted titles");return 1;
+        }
     }
     toggle.hasWindow=NO;
     NSNumber *pid=@(getpid());
