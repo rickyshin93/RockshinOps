@@ -26,6 +26,8 @@
 
 ## Done
 
+- 2026-12-19 — Published [v0.5.8](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.8) with animated macOS power flow and high-energy app detection. [Four-platform release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/50501772933) passed. Verified all 13 public assets and four signed updates. Visible popover and hardware transitions remain in Doing.
+
 - 2026-12-19 — Published [v0.5.7](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.7) with hardware-native macOS update selection and package architecture checks. [Four-platform release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/50471272811) passed. Installed upgrade and Intel hardware verification remain in Doing.
 
 - 2026-12-19 — Published [v0.5.6](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.6) with menu bar temporary placement and preview fixes. [Four-platform release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/50467329897) passed. Physical third-party placement, restart persistence and macOS 15/26 verification remain in Doing.
