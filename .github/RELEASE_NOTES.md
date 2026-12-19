@@ -1,14 +1,14 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.5.8
+### Changes in v0.5.9
 
-- See how power flows between the adapter, battery and Mac in the menu bar panel and Energy. Animated paths change width with measured wattage and respect Reduce Motion.
-- See which apps use significant energy over the last 30 seconds. Choose a Low, Medium or High threshold in Energy → Power management. On supported Macs, this uses macOS energy impact and excludes background services.
+- The macOS battery panel and Energy page now hide paths that round to 0.00 W. When the adapter powers only the Mac, the diagram shows a single path. If all paths read zero, the diagram disappears.
+- Refined the power plug, battery and laptop icons to make the power flow easier to read.
 
 ### 中文
 
-- 菜单栏电池浮窗和能耗页新增动态功率图。连接电源时可查看适配器、电池与 Mac 之间的供电方向，路径粗细随实测功率变化，并支持「减少动态效果」。
-- 支持的 Mac 可根据系统最近 30 秒的能耗影响列出高功耗应用和图标，过滤后台服务。在「能耗 → 电源管理」可选择低、中、高三档阈值，默认中档。
+- macOS 电池浮窗和能耗页自动收起显示为 0.00 W 的支路。电源只给 Mac 供电时，功率图只显示一条路径。所有支路都为零时，整张功率图自动隐藏。
+- 更新电源插头、电池和电脑图标，让供电方向更容易辨认。
 
 ### Upgrade notice / 升级说明
 
@@ -28,7 +28,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.5.8-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.5.9-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

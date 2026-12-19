@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.9
+
+- The macOS battery panel and Energy page now hide paths that round to 0.00 W. When the adapter powers only the Mac, the diagram shows a single path. If all paths read zero, the diagram disappears.
+- Refined the power plug, battery and laptop icons to make the power flow easier to read.
+
+### 中文
+
+- macOS 电池浮窗和能耗页自动收起显示为 0.00 W 的支路。电源只给 Mac 供电时，功率图只显示一条路径。所有支路都为零时，整张功率图自动隐藏。
+- 更新电源插头、电池和电脑图标，让供电方向更容易辨认。
+
 ## 0.5.8
 
 - See how power flows between the adapter, battery and Mac in the menu bar panel and Energy. Animated paths change width with measured wattage and respect Reduce Motion.
