@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"log"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -31,10 +30,18 @@ const (
 )
 
 type updateState struct {
-	AutomaticChecks    *bool     `json:"automaticChecks,omitempty"`
-	AutomaticDownloads bool      `json:"automaticDownloads,omitzero"`
-	SkippedVersion     string    `json:"skippedVersion,omitzero"`
-	LastCheck          time.Time `json:"lastCheck,omitzero"`
+	AutomaticChecks    *bool          `json:"automaticChecks,omitempty"`
+	AutomaticDownloads bool           `json:"automaticDownloads,omitzero"`
+	SkippedVersion     string         `json:"skippedVersion,omitzero"`
+	LastCheck          time.Time      `json:"lastCheck,omitzero"`
+	Charge             *chargeHandoff `json:"charge,omitempty"`
+}
+
+type chargeHandoff struct {
+	Version   string `json:"version"`
+	Original  int    `json:"original"`
+	Applied   int    `json:"applied"`
+	TopUpFrom int    `json:"topUpFrom,omitempty"`
 }
 
 type availableUpdate struct {
@@ -171,26 +178,42 @@ func (u *updateManager) load() {
 	})
 }
 
-func (u *updateManager) updateState(fn func(*updateState)) {
+func (u *updateManager) updateState(fn func(*updateState)) error {
 	u.mu.Lock()
-	fn(&u.state)
+	defer u.mu.Unlock()
 	state := u.state
-	u.mu.Unlock()
-	data, err := json.Marshal(state)
-	if err != nil {
-		return
-	}
-	if err := os.MkdirAll(filepath.Dir(u.file), 0o700); err != nil {
-		log.Printf("Create updater state directory: %v", err)
-		return
-	}
-	if err := os.WriteFile(u.file+".tmp", data, 0o600); err == nil {
-		if err := os.Rename(u.file+".tmp", u.file); err != nil {
-			log.Printf("Save updater state: %v", err)
-		}
-	} else {
+	fn(&state)
+	if err := writeLocalJSON(u.file, state); err != nil {
 		log.Printf("Save updater state: %v", err)
+		return err
 	}
+	u.state = state
+	return nil
+}
+
+// Consume once, before sampling starts. The controller checks the live policy
+// on its next read and relinquishes ownership if anything changed externally.
+func (u *updateManager) resumeCharge(c *chargeController) {
+	u.load()
+	u.mu.Lock()
+	h := u.state.Charge
+	u.mu.Unlock()
+	if h == nil {
+		return
+	}
+	if err := u.updateState(func(s *updateState) { s.Charge = nil }); err != nil {
+		return
+	}
+	if h.Version == "" || h.Version != u.version() {
+		return
+	}
+	if h.Original < 1 || h.Original > 100 || h.Applied < 1 || h.Applied > 100 ||
+		h.TopUpFrom < 0 || h.TopUpFrom >= 100 || (h.TopUpFrom != 0 && h.Applied != 100) {
+		log.Print("Ignoring invalid charge limit in updater state")
+		return
+	}
+	c.original = h.Original
+	c.record(h.Applied, h.TopUpFrom)
 }
 
 func (u *updateManager) begin(user bool) {
@@ -337,6 +360,9 @@ func (u *updateManager) requestRelaunch() {
 }
 
 func (u *updateManager) installedUpdate() *availableUpdate {
+	if u == nil {
+		return nil
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return u.installed

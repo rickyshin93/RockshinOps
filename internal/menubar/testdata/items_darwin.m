@@ -102,6 +102,16 @@ static void movePointer(MBManager *manager, NSPoint point) {
         timestamp:0 windowNumber:manager.panel.windowNumber context:nil eventNumber:1 clickCount:0 pressure:0]];
 }
 
+@interface FixtureIcon : NSImage
+@property NSRect drawnRect;
+@end
+@implementation FixtureIcon
+- (void)drawInRect:(NSRect)rect fromRect:(NSRect)src operation:(NSCompositingOperation)op
+          fraction:(CGFloat)fraction respectFlipped:(BOOL)flipped hints:(NSDictionary *)hints {
+    self.drawnRect=rect;
+}
+@end
+
 static int checkPanelHover(void) {
     MBManager *manager=[MBManager new];
     manager.panel=[[FixturePanel alloc] initWithContentRect:NSMakeRect(0,0,600,70)
@@ -114,6 +124,13 @@ static int checkPanelHover(void) {
     [manager renderPanel];
     [manager.panel.contentView layoutSubtreeIfNeeded];
     if(manager.panelButtons.count!=11){puts("FAIL: unexpected panel item count");return 1;}
+    MBItemButton *icon=manager.panelButtons.firstObject;
+    FixtureIcon *art=[[FixtureIcon alloc] initWithSize:NSMakeSize(24,24)];
+    icon.image=art;
+    [icon drawRect:icon.bounds];
+    if(!NSEqualRects(art.drawnRect,NSMakeRect(6,10,20,20)) || !NSEqualSizes(icon.bounds.size,NSMakeSize(32,40))) {
+        NSLog(@"FAIL: overflow icon %@, button %@",NSStringFromRect(art.drawnRect),NSStringFromSize(icon.bounds.size));return 1;
+    }
     for(MBItemButton *button in manager.panelButtons) {
         NSPoint center=[button convertPoint:NSMakePoint(NSMidX(button.bounds),NSMidY(button.bounds)) toView:nil];
         [button mouseEntered:nil];

@@ -155,6 +155,6 @@ test("custom limits require setup only until the helper is approved", () => {
   expect(approved).not.toMatch(/apply-charge|enable-charge-helper|remove-charge-helper/);
   const management = settings({ ...policy, helper: "enabled" });
   expect(management).toContain('data-action="remove-charge-helper"');
-  expect(management).toContain(t("退出应用时恢复至 {{limit}}%。", { limit: 73 }));
+  expect(management).toContain(t("应用内更新保留上限，正常退出恢复至 {{limit}}%。", { limit: 73 }));
   expect(controls({ ...policy, helper: "manual" }, true, "75")).not.toContain('data-action="enable-charge-helper"');
 });

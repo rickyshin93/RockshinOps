@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <dlfcn.h>
 
 @interface MockRunningApp27 : NSObject
 @property NSString *bundleIdentifier;
@@ -25,6 +26,14 @@ static NSArray<NSNumber *> *lastAllowedSystem = nil;
 static NSArray<NSString *> *lastAllowedBundles = nil;
 static int mockAXPressCount = 0;
 static int mockAXPressFail = 0;
+static CGImageRef captureImage;
+static CGImageRef mockCapture(CGRect rect,CFArrayRef windows,CGWindowImageOption options) {
+    return CGImageRetain(captureImage);
+}
+static void *mockSymbol(void *handle,const char *name) {
+    if(!strcmp(name,"CGWindowListCreateImageFromArray"))return (void *)mockCapture;
+    return dlsym(handle,name);
+}
 
 @interface MockAssertion27 : NSObject
 @property BOOL invalidated;
@@ -245,6 +254,7 @@ static NSUInteger mockButtons;
 static int postedClicks;
 #define CGEventPost(t,e) ((void)postedClicks++)
 #define CGWarpMouseCursorPosition(point) ((void)0)
+#define dlsym mockSymbol
 #import "../native_darwin.m"
 
 void rockshin_menubar_action(char *s) {}
@@ -268,6 +278,13 @@ static NSDictionary *moveTo(NSDictionary *item, NSString *section, NSDictionary 
                     @"before":before[@"id"] ?: @0,@"beforePID":before[@"pid"] ?: @0});
 }
 
+static BOOL captureFinished(MBManager *subject) {
+    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:1];
+    while(subject.capturing && deadline.timeIntervalSinceNow>0)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+    return !subject.capturing;
+}
+
 static int checkRestoration(NSArray *slots, NSDictionary *settings) {
     NSDictionary *wifi=nil,*battery=nil;
     for(NSDictionary *slot in slots){
@@ -277,6 +294,7 @@ static int checkRestoration(NSArray *slots, NSDictionary *settings) {
     NSMutableDictionary *chat=[slots[0] mutableCopy];
     chat[@"identifier"]=@"StableIcon";chat[@"x"]=@995;
     manager=[MBManager new];
+    for(MockRunningApp27 *app in mockApps)if(app.processIdentifier==301)app.icon=MBControlImage();
     mockSlots=@[wifi];
     [manager apply:@{@"settings":settings,@"strings":@{}}];
     NSDictionary *cold=findItem([manager agentItems],@"WeChat");
@@ -299,6 +317,45 @@ static int checkRestoration(NSArray *slots, NSDictionary *settings) {
     NSUInteger count=0;
     for(NSDictionary *row in [manager agentItems])if([row[@"pid"] intValue]==301)count++;
     if(count!=1){fprintf(stderr,"placeholder duplicated the real icon\n");return 102;}
+    // Reopening the panel while the clicked app is temporarily visible must not
+    // replace its artwork with the tighter, monochrome menu-bar capture.
+    NSDictionary *revealed=findItem([manager agentItems],@"WeChat");
+    NSArray *identity=@[revealed[@"id"],revealed[@"pid"]];
+    if(![cold[@"image"] length] || ![revealed[@"image"] isEqual:cold[@"image"]] ||
+       [manager panelButtonWidth:cold]!=[manager panelButtonWidth:revealed]){
+        fprintf(stderr,"temporary reveal changed the original artwork or shifted the panel\n");return 117;
+    }
+    NSBitmapImageRep *symbol=(id)MBFallbackIconForEntry(nil,6,@"Wi-Fi",NO).representations.firstObject;
+    captureImage=CGImageRetain(symbol.CGImage);
+    mockScreenRecording=YES;
+    [manager captureAgentItems:@[revealed] missingOnly:NO];
+    if(!captureFinished(manager) || ![manager.imageURLs[identity] isEqual:cold[@"image"]]){
+        fprintf(stderr,"temporary reveal replaced the hidden icon with a live crop\n");return 114;
+    }
+    // A capture queued in Visible must also be discarded if the user hides it before delivery.
+    NSString *group=@"app:com.tencent.xinWeChat";
+    [manager.sections27 removeObjectForKey:group];
+    NSDictionary *visible=findItem([manager agentItems],@"WeChat");
+    [manager captureAgentItems:@[visible] missingOnly:NO];
+    manager.sections27[group]=@"hidden";
+    if(!manager.capturing || !captureFinished(manager) || ![manager.imageURLs[identity] isEqual:cold[@"image"]]){
+        fprintf(stderr,"a late capture overwrote a newly hidden icon\n");return 115;
+    }
+    [manager.sections27 removeObjectForKey:group];
+    [manager captureAgentItems:@[visible] missingOnly:NO];
+    if(!captureFinished(manager) || ![manager.liveCapturedKeys containsObject:identity]){
+        fprintf(stderr,"visible items must still receive fresh screenshots\n");return 116;
+    }
+    manager.sections27[group]=@"hidden";
+    [manager.imageURLs removeObjectForKey:identity];
+    [manager.images removeObjectForKey:identity];
+    [manager.liveCapturedKeys removeObject:identity];
+    [manager captureAgentItems:@[revealed] missingOnly:YES];
+    if(!captureFinished(manager) || ![manager.imageURLs[identity] length]){
+        fprintf(stderr,"a hidden item with no artwork must still accept its first capture\n");return 118;
+    }
+    mockScreenRecording=NO;
+    CGImageRelease(captureImage);captureImage=NULL;
     [manager restoreTemporaryItem];
     [manager.agentCache removeAllObjects];
     mockSlots=@[wifi];

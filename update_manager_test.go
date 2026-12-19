@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"rockshinops/internal/metrics"
 )
 
 type fakeUpdateProgress struct {
@@ -48,6 +49,131 @@ func useTestUpdateLocale(t *testing.T, locale string) {
 	old := updateLocale
 	updateLocale = func() string { return locale }
 	t.Cleanup(func() { updateLocale = old })
+}
+
+func TestChargeLimitAcrossInstalledUpdate(t *testing.T) {
+	useTestUpdateLocale(t, "en")
+	up := &availableUpdate{Version: "0.2.3", install: func(context.Context, func(int64, int64)) error { return nil }}
+	u, _ := testUpdateManager(t, updateState{AutomaticDownloads: true},
+		func(context.Context) (*availableUpdate, error) { return up, nil },
+		func(mygo.MessageOptions) (mygo.MessageResult, error) { return mygo.MessageResult{}, nil }, nil)
+	c, d := chargerFixture(100)
+	d.state.CustomMin, d.state.Helper = 20, "enabled"
+	b := metrics.Battery{Present: true, Percent: 59}
+	if err := c.change("limit", 75, 100, b); err != nil {
+		t.Fatal(err)
+	}
+	u.relaunch = func() {
+		if err := c.finish(u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u.run(false)
+	if !c.closed || d.state.Limit != 75 || len(d.writes) != 1 {
+		t.Fatalf("updater exit changed the charge limit: %v", d.writes)
+	}
+	next := &updateManager{file: u.file, version: func() string { return up.Version }}
+	resumed := &chargeController{device: d}
+	next.resumeCharge(resumed)
+	st, err := resumed.read()
+	if err != nil || st.Original != 100 || st.Limit != 75 || len(d.writes) != 1 {
+		t.Fatalf("charge after update: %+v %v, writes %v", st, err, d.writes)
+	}
+	if !next.state.AutomaticDownloads || next.state.LastCheck.IsZero() {
+		t.Fatal("lost update preferences")
+	}
+	if err := resumed.finish(next); err != nil || d.state.Limit != 100 {
+		t.Fatalf("ordinary quit after update: %v, writes %v", err, d.writes)
+	}
+	again := &updateManager{file: u.file, version: next.version}
+	again.load()
+	if again.state.Charge != nil {
+		t.Fatal("charge handoff was not consumed")
+	}
+}
+
+func TestChargeUpdateDeferredRelaunch(t *testing.T) {
+	useTestUpdateLocale(t, "en")
+	for _, tc := range []struct {
+		name         string
+		limit        int
+		temporary    bool
+		wantOriginal int
+	}{
+		{"temporary top-up", 100, true, 95},
+		{"macOS resumed limit", 80, false, 95},
+		{"external change", 85, false, 0},
+		{"external full charge", 100, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u, _ := testUpdateManager(t, updateState{}, nil, func(mygo.MessageOptions) (mygo.MessageResult, error) {
+				return mygo.MessageResult{Button: 1}, nil
+			}, func() { t.Fatal("unexpected relaunch") })
+			u.install(&availableUpdate{Version: "0.2.3", install: func(context.Context, func(int64, int64)) error { return nil }}, false)
+			c, d := chargerFixture(95)
+			b := metrics.Battery{Present: true, ExternalPower: true, Percent: 60}
+			if err := c.change("limit", 80, 95, b); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.change("topUp", 0, 80, b); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.finish(u); err != nil || !d.state.Temporary || len(d.writes) != 2 {
+				t.Fatalf("lost top-up on update: %v %v", err, d.writes)
+			}
+			d.state.Limit, d.state.Temporary = tc.limit, tc.temporary
+			next := &updateManager{file: u.file, version: func() string { return "0.2.3" }}
+			resumed := &chargeController{device: d}
+			next.resumeCharge(resumed)
+			st, err := resumed.read()
+			if err != nil || st.Original != tc.wantOriginal || (st.TopUpFrom == 80) != tc.temporary || len(d.writes) != 2 {
+				t.Fatalf("top-up after relaunch: %+v %v, writes %v", st, err, d.writes)
+			}
+			b.ExternalPower = false
+			resumed.sample(b, false)
+			if tc.wantOriginal != 0 && (d.state.Limit != 80 || d.state.Temporary) {
+				t.Fatal("unplug did not resume 80%")
+			}
+			if err := resumed.finish(next); err != nil || (tc.wantOriginal == 0 && len(d.writes) != 2) || (tc.wantOriginal != 0 && d.state.Limit != 95) {
+				t.Fatalf("unexpected exit writes %v, error %v", d.writes, err)
+			}
+		})
+	}
+}
+
+func TestChargeUpdateRequiresSuccessfulInstallAndSave(t *testing.T) {
+	useTestUpdateLocale(t, "en")
+	u, _ := testUpdateManager(t, updateState{}, nil, func(mygo.MessageOptions) (mygo.MessageResult, error) {
+		return mygo.MessageResult{}, nil
+	}, nil)
+	u.install(&availableUpdate{Version: "0.2.3", install: func(context.Context, func(int64, int64)) error { return context.Canceled }}, false)
+	c, d := chargerFixture(100)
+	b := metrics.Battery{Present: true}
+	if err := c.change("limit", 80, 100, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.finish(u); err != nil || d.state.Limit != 100 || u.state.Charge != nil {
+		t.Fatalf("failed install should restore on quit: %v %v", err, d.writes)
+	}
+	c, d = chargerFixture(100)
+	if err := c.change("limit", 80, 100, b); err != nil {
+		t.Fatal(err)
+	}
+	u.installed = &availableUpdate{Version: "0.2.3"}
+	u.file = t.TempDir()
+	if err := c.finish(u); err == nil || c.closed || d.state.Limit != 80 || u.state.Charge != nil {
+		t.Fatalf("failed save closed controller or changed policy: %v %v", err, d.writes)
+	}
+	u.file = filepath.Join(u.file, "updater.json")
+	if err := c.finish(u); err != nil {
+		t.Fatal(err)
+	}
+	other := &updateManager{file: u.file, version: func() string { return "0.2.4" }}
+	resumed := &chargeController{device: d}
+	other.resumeCharge(resumed)
+	if resumed.original != 0 || other.state.Charge != nil {
+		t.Fatal("different version kept a stale charge handoff")
+	}
 }
 
 func TestBackgroundAutomaticUpdateOffersRelaunch(t *testing.T) {

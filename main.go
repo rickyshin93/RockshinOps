@@ -397,6 +397,9 @@ func main() {
 	mygo.App.Dock.Hide()
 	mygo.App.WhenReady(func() {
 		if service.updates != nil {
+			if !mygo.IsDev() {
+				service.updates.resumeCharge(&service.charge)
+			}
 			service.updates.start()
 		}
 		ctx, cancel := context.WithCancel(context.Background())
@@ -795,9 +798,9 @@ func main() {
 					log.Printf("stop keeping awake on quit: %v", err)
 				}
 			}
-			if err := service.charge.finish(); err != nil {
-				log.Printf("restore battery charge limit on quit: %v", err)
-				if !event.SessionEnding && !confirmChargeQuit(err) {
+			if err := service.charge.finish(service.updates); err != nil {
+				log.Printf("finish battery charge session: %v", err)
+				if !event.SessionEnding && !service.confirmChargeQuit(err) {
 					event.PreventDefault()
 					return
 				}

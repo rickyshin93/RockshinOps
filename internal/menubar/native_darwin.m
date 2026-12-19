@@ -237,6 +237,7 @@ static NSImage *MBApplicationIcon(NSRunningApplication *app) {
     return app.icon ?: (url.path.length ? [NSWorkspace.sharedWorkspace iconForFile:url.path] : nil);
 }
 static const CGFloat MBPanelIconSize = 24.0;
+static const CGFloat MBOverflowIconSize = 20.0;
 
 static NSImage *MBFallbackIconForEntry(NSRunningApplication *app, NSInteger sysID, NSString *name, BOOL dark) {
     NSImage *source = nil;
@@ -977,7 +978,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         // Scale smaller tray images up too, but keep wide readings inside their button.
         NSSize size=img.size;
         if(size.width>0 && size.height>0) {
-            CGFloat scale=MIN(self.bounds.size.width/size.width,MBPanelIconSize/size.height);
+            CGFloat scale=MIN(self.bounds.size.width/size.width,MBOverflowIconSize/size.height);
             NSSize drawn=NSMakeSize(size.width*scale,size.height*scale);
             [img drawInRect:NSMakeRect((self.bounds.size.width-drawn.width)/2,(self.bounds.size.height-drawn.height)/2,drawn.width,drawn.height) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
         }
@@ -1799,13 +1800,22 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     if(self.searchMode)return items;
     return [items filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"section == 'hidden'"]];
 }
+- (CGFloat)panelButtonWidth:(NSDictionary *)item {
+    CGFloat width=[item[@"width"] doubleValue];
+    // MenuBarAgent only reports a physical slot while a hidden item is revealed.
+    // Keep the panel sized to the cached artwork throughout that transition.
+    if(MBUsesMenuBarAgent() && ![item[@"own"] boolValue])
+        width=self.images[@[item[@"id"],item[@"pid"]]].size.width;
+    return MAX(32,MIN(160,width+8));
+}
 - (void)reconcilePanel:(NSArray *)items {
     if(!self.panel.presented || self.itemListUnavailable || self.panelNotice)return;
     // Visible status text can change every sample without affecting the hidden strip.
     NSArray *previous=[self itemsForPanel:self.panelItems], *current=[self itemsForPanel:items];
     BOOL changed=previous==nil || previous.count!=current.count;
     for(NSUInteger i=0;!changed && i<current.count;i++){
-        for(NSString *key in @[@"id",@"pid",@"name",@"owner",@"section",@"width"]){
+        if(!self.searchMode && [self panelButtonWidth:previous[i]]!=[self panelButtonWidth:current[i]]){changed=YES;break;}
+        for(NSString *key in @[@"id",@"pid",@"name",@"owner",@"section"]){
             if(![previous[i][key] isEqual:current[i][key]]){changed=YES;break;}
         }
     }
@@ -1823,6 +1833,12 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 }
 - (void)captureImages:(BOOL)missingOnly {
     [self captureItems:[self items] missingOnly:missingOnly];
+}
+- (BOOL)canCaptureAgentEntry:(NSDictionary *)entry {
+    if(entry[@"ownID"] || ![entry[@"live"] boolValue] || [entry[@"overflowed"] boolValue])return NO;
+    // A temporary reveal is for clicking. Keep its existing icon even on a forced refresh.
+    NSString *section=self.sections27[entry[@"groupKey"]];
+    return !section || [section isEqual:@"visible"] || ![self.imageURLs[@[entry[@"id"],entry[@"pid"]]] length];
 }
 - (void)captureAgentItems:(NSArray *)items missingOnly:(BOOL)missingOnly {
     if(self.capturing){ if(!missingOnly)self.refreshPending=YES; return; }
@@ -1849,8 +1865,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         NSNumber *wid=item[@"id"], *pid=item[@"pid"];
         for(NSDictionary *entry in self.agentCache.allValues){
             if(![entry[@"id"] isEqual:wid] || ![entry[@"pid"] isEqual:pid])continue;
-            if(entry[@"ownID"])break;
-            if(![entry[@"live"] boolValue] || [entry[@"overflowed"] boolValue])break;
+            if(![self canCaptureAgentEntry:entry])break;
             CGFloat w=[entry[@"width"] doubleValue], h=[entry[@"height"] doubleValue], y=[entry[@"y"] doubleValue];
             if(w<=0 || h<=0 || y>100)break;
             if(missingOnly && [self.liveCapturedKeys containsObject:@[wid,pid]])break;
@@ -1907,8 +1922,8 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
                 MBManager *strong=weak;if(!strong || strong.captureGeneration!=generation)return;
                 NSDictionary *current=strong.agentCache[itemKey];
                 NSArray *identity=@[wid,pid];
-                BOOL valid=[current[@"live"] boolValue] && [current[@"pid"] isEqual:pid] &&
-                    ![current[@"overflowed"] boolValue] && CGRectEqualToRect(MBAgentRect(current),MBAgentRect(entry));
+                BOOL valid=[strong canCaptureAgentEntry:current] && [current[@"pid"] isEqual:pid] &&
+                    CGRectEqualToRect(MBAgentRect(current),MBAgentRect(entry));
                 if(valid && url.length)[strong.liveCapturedKeys addObject:identity];
                 if(valid && url.length && ![strong.imageURLs[identity] isEqual:url]){
                     strong.images[identity]=result;
@@ -2078,7 +2093,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     for(NSDictionary *item in [self itemsForPanel:self.panelItems]) {
         if([item[@"toggle"] boolValue])continue;
         if(query.length && [item[@"name"] rangeOfString:query options:NSCaseInsensitiveSearch].location==NSNotFound && [item[@"owner"] rangeOfString:query options:NSCaseInsensitiveSearch].location==NSNotFound)continue;
-        [items addObject:item];naturalWidth+=MAX(32,MIN(160,[item[@"width"] doubleValue]+8))+2;
+        [items addObject:item];naturalWidth+=[self panelButtonWidth:item]+2;
     }
     NSString *emptyKey=!self.panelItems?@"无法读取系统菜单栏图标列表，请稍后刷新。":(query.length?@"没有匹配图标":@"此分区没有图标");
     NSString *emptyText=self.panelNotice ?: MBText(self.strings,emptyKey);
@@ -2141,7 +2156,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         button.image=self.images[@[item[@"id"],item[@"pid"]]] ?: [NSImage imageWithSystemSymbolName:@"app.dashed" accessibilityDescription:item[@"name"]];
         button.title=@"";
         button.imagePosition=NSImageOnly;
-        CGFloat bw=self.searchMode?width-16:MAX(32,MIN(160,[item[@"width"] doubleValue]+8));
+        CGFloat bw=self.searchMode?width-16:[self panelButtonWidth:item];
         button.frame=NSMakeRect(self.searchMode?8:x,self.searchMode?documentHeight-7-(buttons.count+1)*44+2:6,bw,self.searchMode?42:40);
         x+=bw+2;[buttons addObject:button];[document addSubview:button];
     }

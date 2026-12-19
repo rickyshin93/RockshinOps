@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.5
+
+- Preserve charge limits and temporary top-up state across built-in updates and deferred restarts, while respecting external changes.
+- Improve menu bar overflow icon sizing and temporary reveal behavior.
+
+### 中文
+
+- 应用内更新及延后重启时保留充电上限和临时充满状态，同时尊重外部修改。
+- 改进菜单栏展开栏图标大小和临时显示行为。
+
 ## 0.5.4
 
 - Improve menu bar layout and overflow previews with consistent 24-point icons and original application artwork where available.

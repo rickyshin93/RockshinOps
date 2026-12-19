@@ -177,25 +177,36 @@ func (c *chargeController) sample(b metrics.Battery, notify bool) int {
 	return st.Limit
 }
 
-func (c *chargeController) finish() error {
+func (c *chargeController) finish(updates *updateManager) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.original != 0 {
-		st, err := c.read()
-		if err != nil {
+		if err := c.endSession(updates); err != nil {
 			return err
-		}
-		if c.original != 0 {
-			if st.custom(c.original) && st.Helper != "enabled" {
-				return errors.New(localization.T("恢复自定义上限需要授权，请在「能耗」的「电源管理」中点击「恢复原值」。"))
-			}
-			if err = c.apply(st, c.original, 0); err != nil {
-				return err
-			}
 		}
 	}
 	c.closed = true
 	return nil
+}
+
+func (c *chargeController) endSession(updates *updateManager) error {
+	st, err := c.read()
+	if err != nil || c.original == 0 {
+		return err
+	}
+	// Installation replaces the app even when relaunch is deferred. Leave
+	// the policy untouched and pass restoration to the installed build.
+	if up := updates.installedUpdate(); up != nil {
+		return updates.updateState(func(state *updateState) {
+			state.Charge = &chargeHandoff{
+				Version: up.Version, Original: c.original, Applied: c.applied, TopUpFrom: c.topUpFrom,
+			}
+		})
+	}
+	if st.custom(c.original) && st.Helper != "enabled" {
+		return errors.New(localization.T("恢复自定义上限需要授权，请在「能耗」的「电源管理」中点击「恢复原值」。"))
+	}
+	return c.apply(st, c.original, 0)
 }
 
 func (s *System) ControlCharge(action string, limit, expected int) error {
@@ -234,10 +245,14 @@ func systemCapacity(data []byte) (int, error) {
 	return 0, errors.New("SPPowerDataType: missing or invalid maximum capacity")
 }
 
-func confirmChargeQuit(reason error) bool {
+func (s *System) confirmChargeQuit(reason error) bool {
 	t := localization.T
+	message := t("未能恢复原充电上限")
+	if s.updates.installedUpdate() != nil {
+		message = t("未能为新版本保留限充设置")
+	}
 	answer, err := mygo.Dialog.Message(mygo.MessageOptions{
-		Type: mygo.MessageWarning, Message: t("未能恢复原充电上限"),
+		Type: mygo.MessageWarning, Message: message,
 		Detail:  reason.Error() + "\n" + t("仍要退出，请稍后在系统电池设置中核对上限。"),
 		Buttons: []string{t("仍然退出"), t("取消")}, DefaultButton: 1, CancelButton: 1,
 	})

@@ -43,7 +43,7 @@ func TestChargeOwnsOnlyConfirmedChanges(t *testing.T) {
 	if c.original != 95 {
 		t.Fatal(c.original)
 	}
-	if err := c.finish(); err != nil || !slices.Equal(d.writes, []int{80, 90, 95}) {
+	if err := c.finish(nil); err != nil || !slices.Equal(d.writes, []int{80, 90, 95}) {
 		t.Fatalf("%v %v", d.writes, err)
 	}
 	if c.change("limit", 80, 95, b) == nil {
@@ -58,7 +58,7 @@ func TestChargeOwnsOnlyConfirmedChanges(t *testing.T) {
 	if c.change("limit", 95, 80, b) == nil {
 		t.Fatal("accepted stale limit")
 	}
-	if err := c.finish(); err != nil || len(d.writes) != 1 {
+	if err := c.finish(nil); err != nil || len(d.writes) != 1 {
 		t.Fatalf("overwrote external limit %v %v", d.writes, err)
 	}
 }
@@ -97,7 +97,7 @@ func TestChargeRefusesUnknownOrConflictingPolicy(t *testing.T) {
 	if c.change("limit", 80, 90, b) == nil {
 		t.Fatal("accepted unconfirmed write")
 	}
-	if err := c.finish(); err != nil || len(d.writes) != 2 {
+	if err := c.finish(nil); err != nil || len(d.writes) != 2 {
 		t.Fatalf("spurious restore %v %v", d.writes, err)
 	}
 }
@@ -131,14 +131,14 @@ func TestChargeTopUpRestoresSessionLimit(t *testing.T) {
 			case "native":
 				d.state.Limit, d.state.Temporary = 80, false
 			case "quit":
-				if err := c.finish(); err != nil || d.state.Temporary || d.state.Limit != 100 {
+				if err := c.finish(nil); err != nil || d.state.Temporary || d.state.Limit != 100 {
 					t.Fatalf("quit: %v %+v", err, d.state)
 				}
 				return
 			}
 			c.sample(b, true)
 			if reason == "external" {
-				if err := c.finish(); err != nil || len(d.writes) != 2 {
+				if err := c.finish(nil); err != nil || len(d.writes) != 2 {
 					t.Fatal("overrode external change")
 				}
 				return
@@ -231,7 +231,7 @@ func TestChargeIgnoredSecondWriteKeepsOriginalLimit(t *testing.T) {
 		t.Fatal("unconfirmed change succeeded")
 	}
 	d.ignore = false
-	if err := c.finish(); err != nil || d.state.Limit != 95 {
+	if err := c.finish(nil); err != nil || d.state.Limit != 95 {
 		t.Fatalf("lost original setting: %v %+v", err, d)
 	}
 }
@@ -245,7 +245,7 @@ func TestChargeReleasesControlOnExternalChangeEvenWhenHidden(t *testing.T) {
 	d.state.Limit = 90
 	c.sample(b, false)
 	d.state.Limit = 80
-	if err := c.finish(); err != nil || len(d.writes) != 1 {
+	if err := c.finish(nil); err != nil || len(d.writes) != 1 {
 		t.Fatal("overwrote user changes")
 	}
 }
@@ -284,7 +284,7 @@ func TestChargeCustomLimitAndRestore(t *testing.T) {
 	if err := c.change("cancel", 0, 100, b); err != nil || d.state.Limit != 75 || c.restoreError != "" {
 		t.Fatal("manual resume failed", err)
 	}
-	if err := c.finish(); err != nil || d.state.Limit != 100 {
+	if err := c.finish(nil); err != nil || d.state.Limit != 100 {
 		t.Fatal("quit did not restore the native baseline", err)
 	}
 }
@@ -296,7 +296,7 @@ func TestChargeCustomBaselineRequiresManualRestore(t *testing.T) {
 	if err := c.change("limit", 75, 71, b); err != nil {
 		t.Fatal(err)
 	}
-	if c.finish() == nil || len(d.writes) != 1 {
+	if c.finish(nil) == nil || len(d.writes) != 1 {
 		t.Fatal("unexpected authorization on quit")
 	}
 	if err := c.change("restore", 0, 75, b); err != nil || d.state.Limit != 71 || c.original != 0 {
@@ -319,7 +319,7 @@ func TestApprovedChargeHelperRestoresCustomLimits(t *testing.T) {
 			b.ExternalPower = false
 			c.sample(b, false)
 			c.sample(b, false)
-			err := c.finish()
+			err := c.finish(nil)
 			if helper == "enabled" {
 				if err != nil || !slices.Equal(d.writes, []int{75, 100, 75, 73}) {
 					t.Fatalf("authorized restoration: writes %v, exit %v", d.writes, err)
