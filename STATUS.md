@@ -26,6 +26,8 @@
 
 ## Done
 
+- 2026-12-19 — Published [v0.5.4](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.4) with 24-point menu bar previews and overflow hover fixes. [Four-platform release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/50459289882) passed. Physical dragging, restart persistence and macOS 15/26 verification remain in Doing.
+
 - 2026-12-19 — Published [v0.5.3](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.3) with a reorderable, always-visible menu bar expand arrow. [Four-platform release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/50457389530) passed. Physical dragging, restart persistence and macOS 15/26 verification remain in Doing.
 
 - 2026-12-19 — Published [v0.5.2](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.2) with menu bar identification, recovery, click safety and preview fixes. [Four-platform release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/50456086983) passed. Physical menu-bar interaction, restart persistence and macOS 15/26 remain in Doing.
