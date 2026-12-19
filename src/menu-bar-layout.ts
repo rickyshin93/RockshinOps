@@ -25,7 +25,8 @@ export function sameMenuBarState(a: State, b: State): boolean {
   return a.supported === b.supported && a.accessibility === b.accessibility
     && a.screenRecording === b.screenRecording && a.capturing === b.capturing
     && a.expanded === b.expanded && a.panelVisible === b.panelVisible
-    && a.iceRunning === b.iceRunning && Boolean(a.barDark) === Boolean(b.barDark) && a.error === b.error
+    && a.iceRunning === b.iceRunning && Boolean(a.barDark) === Boolean(b.barDark)
+    && Boolean(a.layoutOrderOnly) === Boolean(b.layoutOrderOnly) && a.error === b.error
     && a.items.length === b.items.length && a.items.every((item, index) => {
       const next = b.items[index]!;
       return item.id === next.id && item.pid === next.pid && item.section === next.section

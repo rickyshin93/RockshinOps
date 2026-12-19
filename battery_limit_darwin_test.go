@@ -1,11 +1,24 @@
 package main
 
 import (
+	"errors"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestChargeHelperRegistrationErrorKeepsCause(t *testing.T) {
+	denied := errors.New("Error Domain=SMAppServiceErrorDomain Code=1 operation not permitted")
+	got := chargeHelperSetupError(denied)
+	if got == denied || !errors.Is(got, denied) || !strings.Contains(got.Error(), "RockshinOps") {
+		t.Fatalf("registration denial must explain the possible conflict and preserve its cause: %v", got)
+	}
+	other := errors.New("unrelated failure")
+	if chargeHelperSetupError(other) != other || chargeHelperSetupError(nil) != nil {
+		t.Fatal("other errors must be preserved")
+	}
+}
 
 func TestChargeAuthorizationCompiles(t *testing.T) {
 	// Compile the AppleScript without ever executing the authorization command.

@@ -6,11 +6,9 @@
 #define ROC_APP_ID "dev.rockshinops.desktop"
 #define ROC_CHARGE_ID ROC_APP_ID ".charge"
 
-#include "Result.h"
+#include "native/charge-helper/Result.h"
 
-// Pin the peer to this process's signing leaf, including for a local, self-signed
-// build without a team ID. The XPC runtime checks the actual sender on every message.
-static NSString *rocPeerRequirement(NSString *identifier) {
+static NSString *rocSigningFingerprint(void) {
     SecCodeRef code = NULL;
     if (SecCodeCopySelf(kSecCSDefaultFlags, &code) != errSecSuccess) return nil;
     CFDictionaryRef info = NULL;
@@ -28,5 +26,23 @@ static NSString *rocPeerRequirement(NSString *identifier) {
     CFRelease(data);
     NSMutableString *hex = [NSMutableString string];
     for (unsigned i = 0; i < sizeof digest; i++) [hex appendFormat:@"%02x", digest[i]];
-    return [NSString stringWithFormat:@"identifier \"%@\" and certificate leaf = H\"%@\"", identifier, hex];
+    return hex;
+}
+
+// Pin the peer to this process's signing leaf, including for a local, self-signed
+// build without a team ID. The XPC runtime checks the actual sender on every message.
+static inline NSString *rocPeerRequirement(NSString *identifier) {
+    NSString *fingerprint = rocSigningFingerprint();
+    return fingerprint ? [NSString stringWithFormat:@"identifier \"%@\" and certificate leaf = H\"%@\"", identifier, fingerprint] : nil;
+}
+
+// Service Management retains previous signing identities even after unregistering.
+// Give each signing channel its own registration identity.
+static inline NSString *rocRegistrarIdentifier(void) {
+    NSString *fingerprint = rocSigningFingerprint();
+    return fingerprint ? [@ROC_APP_ID ".charge.registration.v2." stringByAppendingString:fingerprint] : nil;
+}
+
+static inline NSString *rocScopedChargeService(void) {
+    return [rocRegistrarIdentifier() stringByAppendingString:@".daemon"];
 }

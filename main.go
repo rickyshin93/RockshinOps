@@ -346,7 +346,7 @@ func main() {
 		service.updates = newUpdateManager(filepath.Join(configDir, "updater.json"), nil, func() { mygo.App.Relaunch() })
 		service.updates.setCheckInterval(time.Duration(cfg.UpdateIntervalSeconds) * time.Second)
 	}
-	service.charge.device = nativeChargeDevice{min: cfg.CustomChargeMinimum}
+	service.charge.device = nativeChargeDevice{min: cfg.CustomChargeMinimum, helperCheckSeconds: cfg.PowerAssertionIntervalSeconds}
 	service.monitor.SetBackgroundProcesses(preferences.Alerts.CPU)
 	service.monitor.SetSensorsDetailed(false)
 	service.devices.SetActive(false)
@@ -595,6 +595,7 @@ func main() {
 			awake.localize()
 		}
 		batteryTray.fallback = tray
+		refreshOwnMenuBarItems()
 		lastTitle := "—"
 		var lastImage []byte
 		var lastCapacityLabel, lastActivityLabel, lastUpdatedLabel, lastToolTip string

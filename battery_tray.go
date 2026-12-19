@@ -146,6 +146,7 @@ func (t *chargeTray) paint(frame trayFrame) []string {
 		}
 		t.item = item
 		item.OnClick(t.toggle)
+		refreshOwnMenuBarItems()
 	} else {
 		t.item.SetToolTip(tip)
 		if image == nil {

@@ -4,7 +4,7 @@ package main
 #cgo LDFLAGS: -framework ServiceManagement -framework Security
 #include <stdlib.h>
 #include "native/charge-helper/Result.h"
-const char *roc_charge_helper_status(void);
+const char *roc_charge_helper_status(int interval);
 char *roc_configure_charge_helper(int enable);
 int roc_send_charge_limit(int target, int expected, int mode);
 */
@@ -39,8 +39,8 @@ func chargeAuthorization() string {
 end run`
 }
 
-func chargeHelperStatus() string {
-	return C.GoString(C.roc_charge_helper_status())
+func chargeHelperStatus(interval int) string {
+	return C.GoString(C.roc_charge_helper_status(C.int(interval)))
 }
 
 func (s *System) ConfigureChargeHelper(enable bool) error {
@@ -54,14 +54,25 @@ func (s *System) ConfigureChargeHelper(enable bool) error {
 func (s *System) configureChargeHelper(enable bool) error {
 	s.charge.mu.Lock()
 	defer s.charge.mu.Unlock()
-	if s.charge.closed || chargeHelperStatus() == "manual" {
+	if s.charge.closed || chargeHelperStatus(s.config.PowerAssertionIntervalSeconds) == "manual" {
 		return errors.New(localization.T("此版本未包含限充助手。"))
 	}
 	var flag C.int
 	if enable {
 		flag = 1
 	}
-	return chargeError(C.roc_configure_charge_helper(flag))
+	err := chargeError(C.roc_configure_charge_helper(flag))
+	if enable {
+		return chargeHelperSetupError(err)
+	}
+	return err
+}
+
+func chargeHelperSetupError(err error) error {
+	if err != nil && strings.Contains(err.Error(), "SMAppServiceErrorDomain Code=1") {
+		return fmt.Errorf("%s (%w)", localization.T("系统拒绝启用限充助手。请检查登录项中的 RockshinOps 授权；旧版签名登记也可能导致冲突。"), err)
+	}
+	return err
 }
 
 func writeCustomCharge(st BatteryCare, limit int) error {

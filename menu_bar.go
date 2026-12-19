@@ -29,6 +29,14 @@ var menuBar menuBarService
 
 var MenuBarImageChanged = mygo.NewEvent[menubar.ImageUpdate]("menuBarImageChanged")
 
+func refreshOwnMenuBarItems() {
+	if runtime.GOOS == "darwin" {
+		if _, err := menubar.Native("own-items", nil); err != nil {
+			log.Printf("refresh own menu bar items: %v", err)
+		}
+	}
+}
+
 func menuBarStrings() map[string]string {
 	keys := []string{"打开 RockshinOps", "菜单栏设置…", "应用设置…", "刷新图标", "退出 RockshinOps", "请先关闭当前图标菜单，再操作其他图标。", "正在调整菜单栏图标，请稍后重试。", "系统未确认移动事件，请检查辅助功能权限后重试。", "打开展开栏", "请先启用始终隐藏分区。", "图标位于可用菜单栏之外，请在空间更大的显示器上按住 Command 拖动。", "移动菜单栏图标前请松开鼠标。", "macOS 未将图标移入目标分区，请在菜单栏中按住 Command 拖动。", "展开或收起隐藏图标", "分区边界", "按住 Command 拖动图标到分区边界左侧以隐藏", "搜索菜单栏图标", "显示全部分区", "可见", "隐藏", "始终隐藏", "没有匹配图标", "请先退出 Ice，避免两个菜单栏管理器同时运行。", "请先启用菜单栏管理", "展开栏需要屏幕录制权限以显示真实菜单栏图标。", "此分区没有图标", "当前系统不支持菜单栏窗口捕获。", "macOS 默认打开的是另一份 RockshinOps。为保留菜单栏按钮，当前副本已暂停隐藏图标。", "当前 macOS 版本拒绝了菜单栏隐藏请求，暂无法自动隐藏图标。", "无法捕获菜单栏图标：", "部分菜单栏图标捕获超时，可点击刷新重试。", "需要辅助功能权限以操作菜单栏图标。", "此图标已不在当前菜单栏中，请重新选择。", "目标位置已变化，请重新选择。", "此系统图标位置固定，无法移动。", "无法将图标移动到固定系统图标之后。", "无法读取系统菜单栏图标列表，请稍后刷新。", "菜单栏分区边界暂不可用，请稍后重试。", "当前菜单栏未能确认图标的新位置，请刷新后查看。", "此应用未提供可操作的菜单栏辅助功能，请在菜单栏中手动打开。", "无法打开此图标，请展开分区后从系统菜单栏点击。"}
 	out := map[string]string{}

@@ -668,6 +668,7 @@ export interface State {
   panelVisible: boolean;
   iceRunning: boolean;
   barDark: boolean;
+  layoutOrderOnly: boolean;
   items: Item[];
   error: string;
 }

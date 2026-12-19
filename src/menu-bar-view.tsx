@@ -362,6 +362,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
         </div>
         {!state?.accessibility && <div className="menu-help"><p>{t("需要辅助功能权限以操作菜单栏图标。")}</p><ActionButton blocked={blocked} className="secondary-button" onClick={() => void run(() => System.menuBarPermission("accessibility"))}>{t("打开辅助功能设置")}</ActionButton><p>{t("如果系统开关已开启但仍无法拖动，请退出 RockshinOps，在辅助功能列表中移除旧条目，重新添加当前安装的 RockshinOps 并开启权限，再打开应用。本地临时签名版本更新后可能需要重新授权。")}</p></div>}
         {!state?.screenRecording && <p className="menu-help">{t("授权屏幕录制后可显示真实图标；当前显示应用名称。")}</p>}
+        {state?.layoutOrderOnly && <p className="menu-help">{t("此处调整展开栏的顺序和分区。系统菜单栏的左右顺序请按住 Command 直接拖动图标。")}</p>}
         {itemGroups.filter(({ id }) => id !== "alwaysHidden" || settings?.alwaysHidden).map(({ id, title, items }) => {
           const fixedStart = trailingFixedIndex(items);
           return <section className="menu-section" key={id} aria-labelledby={`section-${id}`}><div className="menu-section-heading"><h2 id={`section-${id}`}>{t(title)}<span>{items.length}</span></h2>{selected && selected.movable && <ActionButton blocked={blocked} className="secondary-button" disabled={!editable || selected.section === id} onClick={() => move(selected, id)}>{t("移到此分区")}</ActionButton>}</div>

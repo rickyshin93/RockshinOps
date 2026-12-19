@@ -1,25 +1,73 @@
 #import <ServiceManagement/ServiceManagement.h>
-#import "native/charge-helper/Protocol.h"
+#import "battery_helper_protocol_darwin.h"
 
 static SMAppService *chargeService(void) {
     return [SMAppService daemonServiceWithPlistName:@ROC_CHARGE_ID ".plist"];
 }
 
-const char *roc_charge_helper_status(void) {
+// The registrar runs as the current user. Its own bundle identity lets macOS
+// approve a new signing channel without modifying another app's registration.
+static NSInteger registrarStatus(NSString *action, NSString **failure) {
+    NSString *path = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/Helpers/RockshinOps Charge.app"];
+    NSString *requirement = rocPeerRequirement(rocRegistrarIdentifier());
+    SecStaticCodeRef code = NULL;
+    SecRequirementRef rule = NULL;
+    OSStatus status = requirement ? SecRequirementCreateWithString((__bridge CFStringRef)requirement, kSecCSDefaultFlags, &rule) : errSecCSUnsigned;
+    if (status == errSecSuccess) status = SecStaticCodeCreateWithPath((__bridge CFURLRef)[NSURL fileURLWithPath:path], kSecCSDefaultFlags, &code);
+    if (status == errSecSuccess) status = SecStaticCodeCheckValidity(code, kSecCSStrictValidate, rule);
+    if (rule) CFRelease(rule);
+    if (code) CFRelease(code);
+    if (status != errSecSuccess) {
+        if (failure) *failure = [NSString stringWithFormat:@"Charge registrar signature: %d", (int)status];
+        return -1;
+    }
+    NSTask *task = [[[NSTask alloc] init] autorelease];
+    task.executableURL = [NSURL fileURLWithPath:[path stringByAppendingPathComponent:@"Contents/MacOS/registrar"]];
+    task.arguments = @[action];
+    NSPipe *output = [NSPipe pipe];
+    task.standardOutput = output;
+    task.standardError = output;
+    NSError *error = nil;
+    if (![task launchAndReturnError:&error]) {
+        if (failure) *failure = error.description;
+        return -1;
+    }
+    NSData *data = [output.fileHandleForReading readDataToEndOfFile];
+    [task waitUntilExit];
+    NSInteger result = task.terminationStatus;
+    if (task.terminationReason == NSTaskTerminationReasonExit && result >= 0 && result <= 3) return result;
+    if (failure) *failure = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease] ?: @"Charge registrar failed";
+    return -1;
+}
+
+// Charge policy access is serialized by the Go charge controller. Cache only
+// display reads; enable, disable and XPC writes always check current status.
+static NSTimeInterval lastScopedCheck;
+static NSInteger lastScopedStatus = -1;
+static NSInteger scopedStatus(int interval) {
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    if (lastScopedCheck == 0 || now - lastScopedCheck >= interval) {
+        lastScopedStatus = registrarStatus(@"status", NULL);
+        lastScopedCheck = now;
+    }
+    return lastScopedStatus;
+}
+
+const char *roc_charge_helper_status(int interval) {
     @autoreleasepool {
-        NSString *root = NSBundle.mainBundle.bundlePath;
-        NSString *path = [root stringByAppendingPathComponent:@"Contents/Library/LaunchDaemons/" ROC_CHARGE_ID ".plist"];
-        if (![NSFileManager.defaultManager fileExistsAtPath:path]) {
-            // A damaged signed bundle must never fall back to prompting for every write.
-            static BOOL signedApp;
-            static dispatch_once_t once;
-            dispatch_once(&once, ^{ signedApp = rocPeerRequirement(@ROC_CHARGE_ID) != nil; });
-            return signedApp ? "missing" : "manual";
+        if (!rocSigningFingerprint()) {
+            NSString *path = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Contents/Library/LaunchDaemons/" ROC_CHARGE_ID ".plist"];
+            return [NSFileManager.defaultManager fileExistsAtPath:path] ? "missing" : "manual";
         }
-        switch (chargeService().status) {
-            case SMAppServiceStatusEnabled: return "enabled";
+        NSInteger scoped = scopedStatus(interval);
+        if (scoped == SMAppServiceStatusEnabled) return "enabled";
+        SMAppServiceStatus legacy = chargeService().status;
+        if (legacy == SMAppServiceStatusEnabled) return "enabled";
+        switch (scoped) {
             case SMAppServiceStatusRequiresApproval: return "approval";
-            case SMAppServiceStatusNotRegistered: return "off";
+            case SMAppServiceStatusNotRegistered:
+            case SMAppServiceStatusNotFound:
+                return legacy == SMAppServiceStatusRequiresApproval ? "approval" : "off";
             default: return "missing";
         }
     }
@@ -27,33 +75,36 @@ const char *roc_charge_helper_status(void) {
 
 char *roc_configure_charge_helper(int enable) {
     @autoreleasepool {
-        SMAppService *service = chargeService();
-        NSError *error = nil;
-        if (enable) {
-            if (service.status == SMAppServiceStatusEnabled) return NULL;
-            if (service.status != SMAppServiceStatusRequiresApproval) {
-                if (!rocPeerRequirement(@ROC_CHARGE_ID)) return strdup("Missing signing identity");
-                if (![service registerAndReturnError:&error] && service.status != SMAppServiceStatusRequiresApproval)
-                    return strdup(error.description.UTF8String ?: "SMAppService.register");
-            }
-            if (service.status == SMAppServiceStatusRequiresApproval) {
-                [SMAppService openSystemSettingsLoginItems];
-                return NULL;
-            }
-            if (service.status != SMAppServiceStatusEnabled) return strdup("SMAppService.status");
-        } else if (service.status != SMAppServiceStatusNotRegistered && ![service unregisterAndReturnError:&error]) {
-            return strdup(error.description.UTF8String ?: "SMAppService.unregister");
+        SMAppService *legacy = chargeService();
+        SMAppServiceStatus status = legacy.status;
+        if (enable && status == SMAppServiceStatusEnabled) return NULL;
+        if (!enable && (status == SMAppServiceStatusEnabled || status == SMAppServiceStatusRequiresApproval)) {
+            NSError *error = nil;
+            if (![legacy unregisterAndReturnError:&error]) return strdup(error.description.UTF8String ?: "SMAppService.unregister");
         }
-        return NULL;
+        NSString *failure = nil;
+        NSInteger result = registrarStatus(enable ? @"enable" : @"disable", &failure);
+        lastScopedCheck = 0;
+        if (result == SMAppServiceStatusRequiresApproval && enable) {
+            [SMAppService openSystemSettingsLoginItems];
+            return NULL;
+        }
+        if ((enable && result == SMAppServiceStatusEnabled) ||
+            (!enable && (result == SMAppServiceStatusNotRegistered || result == SMAppServiceStatusNotFound))) return NULL;
+        return strdup(failure.UTF8String ?: "SMAppService.status");
     }
 }
 
 int roc_send_charge_limit(int target, int expected, int mode) {
     @autoreleasepool {
-        if (chargeService().status != SMAppServiceStatusEnabled) return ROCOffline;
-        NSString *helper = rocPeerRequirement(@ROC_CHARGE_ID);
+        NSString *service = rocScopedChargeService();
+        if (scopedStatus(0) != SMAppServiceStatusEnabled) {
+            if (chargeService().status != SMAppServiceStatusEnabled) return ROCOffline;
+            service = @ROC_CHARGE_ID;
+        }
+        NSString *helper = rocPeerRequirement(service);
         if (!helper) return ROCOffline;
-        xpc_connection_t connection = xpc_connection_create_mach_service(ROC_CHARGE_ID, NULL, XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
+        xpc_connection_t connection = xpc_connection_create_mach_service(service.UTF8String, NULL, XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
         if (!connection) return ROCOffline;
         if (xpc_connection_set_peer_code_signing_requirement(connection, helper.UTF8String)) {
             xpc_connection_cancel(connection);

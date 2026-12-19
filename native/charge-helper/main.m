@@ -52,7 +52,13 @@ int main(void) {
         NSString *client = rocPeerRequirement(@ROC_APP_ID);
         if (!client) return EXIT_FAILURE;
         dispatch_queue_t queue = dispatch_get_main_queue();
-        listener = xpc_connection_create_mach_service(ROC_CHARGE_ID, queue, XPC_CONNECTION_MACH_SERVICE_LISTENER);
+#ifdef ROC_SCOPED_SERVICE
+        NSString *service = rocScopedChargeService();
+#else
+        NSString *service = @ROC_CHARGE_ID;
+#endif
+        if (!service) return EXIT_FAILURE;
+        listener = xpc_connection_create_mach_service(service.UTF8String, queue, XPC_CONNECTION_MACH_SERVICE_LISTENER);
         if (!listener || xpc_connection_set_peer_code_signing_requirement(listener, client.UTF8String)) return EXIT_FAILURE;
         // The same serial queue owns the writes and the idle timer.
         idle = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);

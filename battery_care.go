@@ -34,7 +34,10 @@ func (st BatteryCare) custom(limit int) bool {
 	return st.CustomMin > 0 && limit >= st.CustomMin && limit < 100 && !slices.Contains(st.Levels, limit)
 }
 
-type nativeChargeDevice struct{ min int }
+type nativeChargeDevice struct {
+	min                int
+	helperCheckSeconds int
+}
 
 type chargeDevice interface {
 	read() (BatteryCare, error)

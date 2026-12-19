@@ -75,6 +75,7 @@ type State struct {
 	PanelVisible    bool   `json:"panelVisible"`
 	IceRunning      bool   `json:"iceRunning"`
 	BarDark         bool   `json:"barDark"`
+	LayoutOrderOnly bool   `json:"layoutOrderOnly"`
 	Items           []Item `json:"items"`
 	Error           string `json:"error"`
 }

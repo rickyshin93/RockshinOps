@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.1
+
+- Give RockshinOps battery and disk items independent menu bar visibility controls on macOS 27 and keep the expand button available.
+- Filter duplicate accessibility representations and stale Input Sources host entries in the overflow panel. Saved panel order remains independent of the macOS 27 physical menu bar order.
+- Use an independently registered, certificate-scoped charge helper for new approvals while reusing an existing enabled helper. Fix registration failures when upgrading from a differently signed local build.
+
+### 中文
+
+- macOS 27 支持独立调整电池和磁盘图标的可见性，保留菜单栏展开按钮。
+- 过滤重复辅助功能图标及输入法宿主残留项。macOS 27 弹窗排列可独立保存。
+- 新授权使用按签名证书独立登记的限充助手，已启用的助手继续复用，修复从不同证书签名的本地版升级后助手无法注册的问题。
+
 ## 0.5.0
 
 - Add macOS battery menu controls with customizable charge limits, temporary charge to full, power flow and high CPU activity. The Energy page shares the same controls and stays in sync with the menu panel.

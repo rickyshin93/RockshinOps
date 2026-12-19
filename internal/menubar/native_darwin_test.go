@@ -75,6 +75,17 @@ func TestNativeMacOS26OwnerAttributionFallback(t *testing.T) {
 	}
 }
 
+func TestNativeOwnStatusItemLookup(t *testing.T) {
+	binary := filepath.Join(t.TempDir(), "own-status")
+	cmd := exec.Command("clang", "-fobjc-arc", "-DMB_FORCE_OS_MAJOR=27", "testdata/own_status_darwin.m", "events_darwin.m", "-framework", "Cocoa", "-framework", "ApplicationServices", "-framework", "ScreenCaptureKit", "-o", binary)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("compile own status lookup: %v\n%s", err, output)
+	}
+	if output, err := exec.Command(binary).CombinedOutput(); err != nil {
+		t.Fatalf("own status lookup: %v\n%s", err, output)
+	}
+}
+
 func TestNativeMacOS27MenuBarAgentBackend(t *testing.T) {
 	binary := filepath.Join(t.TempDir(), "macos27")
 	cmd := exec.Command("clang", "-fobjc-arc", "-DMB_FORCE_OS_MAJOR=27", "testdata/macos27_darwin.m", "events_darwin.m", "-framework", "Cocoa", "-framework", "ApplicationServices", "-framework", "ScreenCaptureKit", "-o", binary)

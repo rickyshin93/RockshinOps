@@ -49,7 +49,7 @@ func (d nativeChargeDevice) read() (BatteryCare, error) {
 	}
 	if C.roc_custom_charge_supported() != 0 {
 		st.CustomMin = d.min
-		st.Helper = chargeHelperStatus()
+		st.Helper = chargeHelperStatus(d.helperCheckSeconds)
 	}
 	if !(slices.Contains(st.Levels, st.Limit) || st.custom(st.Limit)) || !(mode == 0 && limit == 100 || mode == 1 && limit < 100 || mode == 3 && limit == 100) {
 		return BatteryCare{}, errors.New(localization.T("无法确认当前充电策略，请检查电池设置。"))

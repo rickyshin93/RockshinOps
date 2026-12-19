@@ -171,6 +171,26 @@ static void MBInvalidateAssessment(id assertion) {
     if ([assertion isKindOfClass:MockAssertion27.class]) ((MockAssertion27 *)assertion).invalidated = YES;
 }
 
+@interface MockOwnButton27 : NSObject
+@property NSString *toolTip;
+@property NSImage *image;
+@property NSWindow *window;
+@end
+static int mockOwnClickCount;
+@implementation MockOwnButton27
+- (void)performClick:(id)sender { mockOwnClickCount++; }
+@end
+@interface MockOwnItem27 : NSObject
+@property NSString *autosaveName;
+@property MockOwnButton27 *button;
+@property(getter=isVisible) BOOL visible;
+@end
+@implementation MockOwnItem27
+@end
+static NSMutableArray *mockOwnItems;
+#define MB_CUSTOM_OWN_ITEMS 1
+static NSArray *MBOwnItems(void) { return mockOwnItems ?: @[]; }
+
 #define sharedWorkspace fixture27Workspace
 #define runningApplicationsWithBundleIdentifier fixture27AppsWithBundleID
 #define mainBundle fixture27MainBundle
@@ -207,13 +227,22 @@ int main(void) {
 
         mockApps = [@[
             makeApp(@"dev.rockshinops.desktop", @"RockshinOps", 100),
+            makeApp(@"dev.rockshinops.desktop.dev", @"RockshinOps Dev", 101),
             makeApp(@"com.apple.MenuBarAgent", @"MenuBarAgent", 200),
             makeApp(@"com.apple.controlcenter", @"Control Center", 201),
+            makeApp(@"com.apple.TextInputMenuAgent", @"Input Sources", 204),
             makeApp(@"com.tencent.xinWeChat", @"WeChat", 301),
             makeApp(@"com.apphousekitchen.aldente-pro", @"AlDente", 302),
             makeApp(@"com.zerotier.ZeroTier-One", @"ZeroTier", 303),
         ] mutableCopy];
 
+        MockOwnItem27 *ownStorage=[MockOwnItem27 new];
+        ownStorage.autosaveName=@"rockshinops.storage"; ownStorage.visible=YES;
+        ownStorage.button=[MockOwnButton27 new]; ownStorage.button.toolTip=@"113.8 GB";
+        MockOwnItem27 *ownBattery=[MockOwnItem27 new];
+        ownBattery.autosaveName=@"rockshinops.charge"; ownBattery.visible=YES;
+        ownBattery.button=[MockOwnButton27 new]; ownBattery.button.toolTip=@"Own Battery";
+        mockOwnItems=[@[ownStorage,ownBattery] mutableCopy];
         id fakeElement = [NSObject new];
         NSArray<NSDictionary *> *allLiveSlots = @[
             @{@"pid": @301, @"bundle": @"com.tencent.xinWeChat", @"owner": @"WeChat", @"identifier": @"", @"title": @"WeChat", @"desc": @"", @"x": @900, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
@@ -222,6 +251,9 @@ int main(void) {
             @{@"pid": @303, @"bundle": @"com.zerotier.ZeroTier-One", @"owner": @"ZeroTier", @"identifier": @"", @"title": @"", @"desc": @"", @"x": @980, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
             // macOS 27 built-in overflow chevron « (must be filtered out, and overlapping items marked overflowed)
             @{@"pid": @200, @"bundle": @"com.apple.MenuBarAgent", @"owner": @"Control Center", @"identifier": @"menu-bar-overflow-indicator", @"title": @"«", @"desc": @"Show Hidden Menu Bar Items", @"x": @905, @"y": @0, @"width": @22, @"height": @24, @"element": fakeElement},
+            @{@"pid": @204, @"bundle": @"com.apple.TextInputMenuAgent", @"owner": @"Input Sources", @"identifier": @"", @"title": @"Input Sources", @"desc": @"", @"x": @1070, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
+            @{@"pid": @101, @"bundle": @"dev.rockshinops.desktop.dev", @"owner": @"RockshinOps Dev", @"identifier": @"RockshinOps.MenuBar.Toggle", @"title": @"Other toggle", @"desc": @"", @"x": @1010, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
+            @{@"pid": @101, @"bundle": @"dev.rockshinops.desktop.dev", @"owner": @"RockshinOps Dev", @"identifier": @"rockshinops.storage", @"title": @"Other disk", @"desc": @"", @"x": @1040, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
             // RockshinOps own toggle arrow (must be excluded) & metric item (must stay fixed)
             @{@"pid": @100, @"bundle": @"dev.rockshinops.desktop", @"owner": @"RockshinOps", @"identifier": @"RockshinOps.MenuBar.Toggle", @"title": @"", @"desc": @"", @"x": @1020, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
             @{@"pid": @100, @"bundle": @"dev.rockshinops.desktop", @"owner": @"RockshinOps", @"identifier": @"rockshinops.storage", @"title": @"113.8 GB", @"desc": @"113.8 GB", @"x": @1050, @"y": @0, @"width": @72, @"height": @24, @"element": fakeElement},
@@ -234,6 +266,14 @@ int main(void) {
             @{@"pid": @200, @"bundle": @"com.apple.MenuBarAgent", @"owner": @"Control Center", @"identifier": @"com.apple.menuextra.clock", @"title": @"", @"desc": @"Clock", @"x": @1260, @"y": @0, @"width": @70, @"height": @24, @"element": fakeElement},
             @{@"pid": @200, @"bundle": @"com.apple.MenuBarAgent", @"owner": @"Control Center", @"identifier": @"com.apple.Siri", @"title": @"", @"desc": @"Siri", @"x": @1340, @"y": @0, @"width": @26, @"height": @24, @"element": fakeElement},
         ];
+        NSDictionary *presentation=@{@"pid":@204,@"bundle":@"com.apple.TextInputMenuAgent",@"identifier":@"",@"title":@"WeType",@"desc":@"",@"x":@600,@"y":@0,@"width":@24,@"height":@24};
+        NSMutableDictionary *duplicate=presentation.mutableCopy; duplicate[@"title"]=@""; duplicate[@"desc"]=@"WeType";
+        NSMutableDictionary *separate=presentation.mutableCopy; separate[@"x"]=@640;
+        NSArray *distinct=MBFilterAndTagAgentSlots(@[presentation,duplicate,separate]);
+        if(distinct.count!=2){fprintf(stderr,"duplicate accessibility presentations must collapse, distinct slots must remain\n");return 85;}
+        NSDictionary *overflow=@{@"pid":@200,@"bundle":@"com.apple.MenuBarAgent",@"identifier":@"menu-bar-overflow-indicator",@"x":@650,@"y":@0,@"width":@24,@"height":@24};
+        NSArray *hiddenOverlap=MBFilterAndTagAgentSlots(@[presentation,duplicate,overflow]);
+        if(hiddenOverlap.count!=2){fprintf(stderr,"overlapping overflow slots must not be collapsed\n");return 86;}
         mockSlots = allLiveSlots;
 
         manager = [MBManager new];
@@ -251,8 +291,9 @@ int main(void) {
         }
 
         NSDictionary *st = [manager state];
+        if (![st[@"layoutOrderOnly"] boolValue]) {fprintf(stderr,"macOS 27 must describe layout-only ordering\n");return 87;}
         NSArray *items = st[@"items"];
-        if (items.count != 10) { fprintf(stderr, "expected 10 items, got %lu\n", (unsigned long)items.count); return 4; }
+        if (items.count != 12) { fprintf(stderr, "expected 12 items, got %lu\n", (unsigned long)items.count); return 4; }
         NSDictionary *wechat = findItem(items, @"WeChat");
         NSDictionary *aldente = findItem(items, @"AlDente");
         NSDictionary *zerotier = findItem(items, @"ZeroTier");
@@ -266,7 +307,7 @@ int main(void) {
         if (!wechat || !aldente || !zerotier || !battery || !wifi || !mirroring || !clock || !cc || !siri || !storage) {
             fprintf(stderr, "missing expected items in state\n"); return 5;
         }
-        if (findItem(items, @"展开或收起隐藏图标") || findItem(items, @"Show Hidden Menu Bar Items") || findItem(items, @"«")) {
+        if (findItem(items, @"Other toggle") || findItem(items, @"Other disk") || findItem(items, @"展开或收起隐藏图标") || findItem(items, @"Show Hidden Menu Bar Items") || findItem(items, @"«")) {
             fprintf(stderr, "own toggle and overflow chevron must be excluded\n"); return 5;
         }
         // WeChat overlapped the overflow chevron at x=905 so it must be flagged overflowed; AlDente at x=940 is clear.
@@ -278,10 +319,49 @@ int main(void) {
         if (![wechat[@"movable"] boolValue] || ![zerotier[@"movable"] boolValue] || ![battery[@"movable"] boolValue] || ![wifi[@"movable"] boolValue] || ![mirroring[@"movable"] boolValue]) {
             fprintf(stderr, "third-party & controllable system items (including screenMirroring) must be movable\n"); return 6;
         }
-        if ([clock[@"movable"] boolValue] || [cc[@"movable"] boolValue] || [siri[@"movable"] boolValue] || [storage[@"movable"] boolValue]) {
-            fprintf(stderr, "Clock, Control Center, Siri, and own metric must be fixed\n"); return 7;
+        if ([clock[@"movable"] boolValue] || [cc[@"movable"] boolValue] || [siri[@"movable"] boolValue] || ![storage[@"movable"] boolValue]) {
+            fprintf(stderr, "Clock, Control Center and Siri must be fixed, but our metric must be movable\n"); return 7;
         }
 
+        NSDictionary *ownCharge=findItem(items,@"Own Battery");
+        if (!ownCharge || ![ownCharge[@"movable"] boolValue]) { fprintf(stderr,"battery item must be independently movable\n"); return 71; }
+        NSDictionary *hideOwn=MBMove(@{@"id":storage[@"id"],@"pid":storage[@"pid"],@"section":@"hidden",@"before":@0,@"beforePID":@0});
+        if ([hideOwn[@"error"] length] || ownStorage.visible || !ownBattery.visible || !manager.control ||
+            ![findItem(hideOwn[@"items"],@"113.8 GB")[@"section"] isEqualToString:@"hidden"]) {
+            fprintf(stderr,"own storage must hide independently and retain the toggle\n"); return 72;
+        }
+        NSString *ownReveal=[manager showItem:storage[@"id"] pid:storage[@"pid"] click:YES];
+        if(ownReveal.length || !ownStorage.visible || mockOwnClickCount!=1) {fprintf(stderr,"own hidden item must reveal and open\n");return 76;}
+        [manager restoreTemporaryItem];
+        if(ownStorage.visible || !ownBattery.visible){fprintf(stderr,"temporary own item must re-hide\n");return 77;}
+        [manager expand];
+        if(!ownStorage.visible || !ownBattery.visible) { fprintf(stderr,"expand must restore own hidden item\n");return 73; }
+        [manager collapse];
+        if(ownStorage.visible || !ownBattery.visible) { fprintf(stderr,"collapse must hide only selected own item\n");return 74; }
+        NSDictionary *restoreOwn=MBMove(@{@"id":storage[@"id"],@"pid":storage[@"pid"],@"section":@"visible",@"before":@0,@"beforePID":@0});
+        if([restoreOwn[@"error"] length] || !ownStorage.visible || !ownBattery.visible) {fprintf(stderr,"own item must restore\n");return 75;}
+
+        NSDictionary *hideBattery=MBMove(@{@"id":ownCharge[@"id"],@"pid":ownCharge[@"pid"],@"section":@"alwaysHidden",@"before":@0,@"beforePID":@0});
+        if([hideBattery[@"error"] length] || ownBattery.visible || !ownStorage.visible || !manager.control){fprintf(stderr,"battery must hide independently\n");return 78;}
+        MBManager *restoredOwn=[MBManager new];
+        restoredOwn.control=manager.control; restoredOwn.settings=manager.settings;
+        [restoredOwn syncOwnItems];
+        if(ownBattery.visible || !ownStorage.visible){fprintf(stderr,"saved independent battery section must survive manager restart\n");return 81;}
+        restoredOwn.control=nil;
+        [manager expand];
+        if(ownBattery.visible || !ownStorage.visible){fprintf(stderr,"always hidden battery must stay hidden when expanded\n");return 79;}
+        [manager collapse];
+        NSDictionary *restoreBattery=MBMove(@{@"id":ownCharge[@"id"],@"pid":ownCharge[@"pid"],@"section":@"visible",@"before":@0,@"beforePID":@0});
+        if([restoreBattery[@"error"] length] || !ownBattery.visible || !ownStorage.visible){fprintf(stderr,"battery must restore\n");return 80;}
+        NSDictionary *input=findItem(items,@"Input Sources");
+        if(!input || ![input[@"movable"] boolValue]){fprintf(stderr,"input source must be found\n");return 82;}
+        NSDictionary *hideInput=MBMove(@{@"id":input[@"id"],@"pid":input[@"pid"],@"section":@"hidden",@"before":@0,@"beforePID":@0});
+        if([hideInput[@"error"] length] || [lastAllowedSystem containsObject:@4] || [lastAllowedBundles containsObject:@"com.apple.TextInputMenuAgent"]){
+            fprintf(stderr,"hidden input source must not be allowed again by its host bundle\n");return 83;
+        }
+        NSDictionary *restoreInput=MBMove(@{@"id":input[@"id"],@"pid":input[@"pid"],@"section":@"visible",@"before":@0,@"beforePID":@0});
+        if([restoreInput[@"error"] length] || manager.assessmentAssertion){fprintf(stderr,"restoring input source must remove its filter\n");return 84;}
+        mockActivateCount=0; mockInvalidateCount=0;
         // 1. Reject moving fixed item (Clock)
         NSDictionary *badMove = MBMove(@{@"id": clock[@"id"], @"pid": clock[@"pid"], @"section": @"hidden", @"before": @0, @"beforePID": @0});
         if (![badMove[@"error"] isEqualToString:@"此系统图标位置固定，无法移动。"]) {
@@ -378,7 +458,7 @@ int main(void) {
         NSDictionary *limitedState = [restricted state];
         NSArray *limited = limitedState[@"items"];
         NSDictionary *savedChat = findItem(limited, @"WeChat");
-        if ([limitedState[@"accessibility"] boolValue] || limited.count != 2 ||
+        if ([limitedState[@"accessibility"] boolValue] || limited.count != 4 ||
             ![savedChat[@"section"] isEqual:@"hidden"] ||
             ![findItem(limited, @"Battery")[@"section"] isEqual:@"alwaysHidden"]) {
             fprintf(stderr, "saved hidden groups disappeared without AX: count=%lu\n", (unsigned long)limited.count); return 30;

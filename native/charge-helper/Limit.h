@@ -1,4 +1,4 @@
-#import "Protocol.h"
+#import "../../battery_helper_protocol_darwin.h"
 #import "PowerUI.h"
 
 typedef struct { int target, expected, mode; } ROCChargeRequest;
