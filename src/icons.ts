@@ -1,6 +1,6 @@
 import {
   Accessibility, Activity, Bluetooth, Headphones, Volume2, Mouse, Monitor,
-  AppWindow, ArrowDownToLine, ArrowLeftRight, CirclePlus, Plus, Plug, Battery, Percent, Palette, Scan, BrushCleaning,
+  AppWindow, ArrowDownToLine, ArrowLeftRight, CirclePlus, Plus, Battery, Percent, Palette, Scan, BrushCleaning,
   Calculator, ClipboardList, ClipboardPaste, ClipboardType, Delete, Pencil, Check, ChevronDown, ChevronRight, Cpu, Folder, Globe, Gpu, HardDrive,
   Gauge, Info, Layers, LayoutGrid, PanelTop, Laptop, List, MemoryStick, Pause, Play, RefreshCw,
   Search, Settings, Thermometer, Fan, X, Zap, Star, Copy, EthernetPort, Power, ArrowLeft, File, FileText, FilePlus, FolderOpen, Pin, ScanSearch, ScreenShare, Trash2, createElement, type IconNode,
@@ -55,13 +55,23 @@ const icons: Record<string, IconNode> = {
   sensors: Thermometer,
   fan: Fan,
   battery: Battery,
+  "flow-battery": [
+    ["rect", { x: 0.5, y: 6.75, width: 20.5, height: 10.5, rx: 3.8, fill: "currentColor", stroke: "none" }],
+    ["path", { d: "M22.2 10.1a1.9 1.9 0 0 1 0 3.8Z", fill: "currentColor", stroke: "none" }],
+  ],
   percent: Percent,
   palette: Palette,
   frame: Scan,
-  plug: Plug,
+  plug: [
+    ["path", { d: "M8 6V2M16 6V2M12 18v4", "stroke-width": 2.4 }],
+    ["path", { d: "M4 7.5A2.5 2.5 0 0 1 6.5 5h11A2.5 2.5 0 0 1 20 7.5V12a7 7 0 0 1-7 7h-2a7 7 0 0 1-7-7Z M13.7 6.9l-5.2 5.7h3.2L10.4 17l5.2-5.8h-3.2Z", fill: "currentColor", "fill-rule": "evenodd", stroke: "none" }],
+  ],
   plus: Plus,
   "plus-circle": CirclePlus,
-  laptop: Laptop,
+  laptop: [
+    ["path", { d: "M4.1 17.5V7.7a1.25 1.25 0 0 1 1.25-1.25h13.3A1.25 1.25 0 0 1 19.9 7.7v9.8", "stroke-width": 1.2 }],
+    ["path", { d: "M1.9 17.5h20.2", "stroke-width": 1.8 }],
+  ],
   apps: AppWindow,
   cleanup: BrushCleaning,
   about: Laptop,

@@ -157,6 +157,11 @@ export function chargeManagement(state: ViewState): string {
   </div>`;
 }
 
+// Collapse only readings that would display as 0.00 W. Missing data stays unknown.
+function flowWatts(watts: number | null) {
+  return watts != null && Math.abs(watts).toFixed(2) === "0.00" ? 0 : watts;
+}
+
 function powerReading(watts: number | null, compact = false) {
   if (watts == null) return "—";
   const value = Math.abs(watts);
@@ -164,10 +169,11 @@ function powerReading(watts: number | null, compact = false) {
 }
 
 function flowDevice(name: "plug" | "laptop" | "battery" | "battery-charging", label: string, watts?: number | null) {
-  const symbol = name === "battery-charging" ? icon("battery") + icon("energy") : icon(name);
+  const symbol = name === "battery-charging" ? icon("flow-battery") + icon("energy")
+    : name === "battery" ? icon("flow-battery") : icon(name);
   return `<div class="flow-device" data-device="${name}" ${watts ? "data-live" : ""} title="${label}">
     <span class="sr-only">${label}</span><span class="flow-icon">${symbol}</span>
-    ${watts === undefined ? "" : `<strong>${powerReading(watts, true)}</strong>`}
+    ${watts === undefined || watts === 0 ? "" : `<strong>${powerReading(watts, true)}</strong>`}
   </div>`;
 }
 
@@ -178,27 +184,37 @@ function flowLink(label: string, watts: number | null, branch: "upper" | "lower"
 }
 
 export function powerFlow(b: Battery): string {
-  const battery = !b.watts ? t("电池充放电功率") : b.watts > 0 ? t("电池充入") : t("电池输出");
+  const watts = flowWatts(b.watts);
+  const inputWatts = flowWatts(b.inputWatts);
+  const systemWatts = flowWatts(b.systemWatts);
+  const battery = !watts ? t("电池充放电功率") : watts > 0 ? t("电池充入") : t("电池输出");
   const system = t("系统负载");
+  const input = t("电源输入");
   const group = `role="group" aria-label="${t("电力流向")}"`;
-  if (!b.externalPower) {
-    return `<div class="power-flow flow-single" ${group}>
-      ${flowDevice("battery", t("电池"))}${flowLink(battery, b.watts, "upper")}${flowDevice("laptop", system, b.systemWatts)}
-    </div>`;
+  const single = (from: string, label: string, power: number | null, to: string) =>
+    power === 0 ? "" : `<div class="power-flow flow-single" ${group}>${from}${flowLink(label, power, "upper")}${to}</div>`;
+  const merge = watts != null && watts < 0;
+  if (!b.externalPower || (merge && inputWatts === 0)) {
+    return single(flowDevice("battery", t("电池")), battery, watts, flowDevice("laptop", system, systemWatts));
+  }
+  const adapter = flowDevice("plug", input, inputWatts);
+  if (watts === 0) {
+    return single(adapter, system, systemWatts, flowDevice("laptop", system));
+  }
+  const cell = flowDevice(watts != null && watts > 0 ? "battery-charging" : "battery", battery);
+  if (!merge && systemWatts === 0) {
+    return single(adapter, battery, watts, cell);
   }
 
   // When the battery supplements AC, both sources feed the system.
-  const merge = b.watts != null && b.watts < 0;
-  const input = t("电源输入");
-  const other = merge ? b.inputWatts : b.systemWatts;
+  const other = merge ? inputWatts : systemWatts;
   // Reserve room for the endpoint icons and divide the remaining height by measured power.
-  const share = b.watts == null || other == null || (!b.watts && !other)
-    ? 0.5 : Math.abs(b.watts) / (Math.abs(b.watts) + other);
+  const share = watts == null || other == null ? 0.5 : Math.abs(watts) / (Math.abs(watts) + other);
   const upper = Math.round(20 + 80 * share);
   return `<div class="power-flow ${merge ? "flow-merge" : "flow-split"}" style="--upper:${upper}px" ${group}>
-    ${merge ? flowDevice("laptop", system, b.systemWatts) : flowDevice("plug", input, b.inputWatts)}
-    ${flowLink(battery, b.watts, "upper")}
-    ${flowDevice(b.watts != null && b.watts > 0 ? "battery-charging" : "battery", battery)}
+    ${merge ? flowDevice("laptop", system, systemWatts) : adapter}
+    ${flowLink(battery, watts, "upper")}
+    ${cell}
     ${flowLink(merge ? input : system, other, "lower")}
     ${merge ? flowDevice("plug", input) : flowDevice("laptop", system)}
   </div>`;

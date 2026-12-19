@@ -2178,6 +2178,7 @@ section.sensor-surface { padding: 24px; }
 .charge-meter strong { position: relative; padding-left: 15px; font-size: 16px; font-weight: 600; }
 .charge-status { position: absolute; transform: translateX(-50%); display: flex; align-items: center; }
 .charge-status svg { width: 17px; height: 17px; stroke-width: 2.5; fill: currentColor; }
+.charge-status svg:first-child:not(:only-child) { width: 19px; height: 19px; }
 .charge-status svg:only-of-type { fill: none; }
 .charge-status svg + svg { margin-left: -2px; width: 14px; }
 .charge-thumb, .charge-tick { position: absolute; transform: translateX(-50%); }
@@ -2226,14 +2227,13 @@ section.sensor-surface { padding: 24px; }
 .flow-device strong { font-size: 13px; font-weight: 500; white-space: nowrap; }
 .flow-icon { display: grid; place-items: center; height: 20px; }
 .flow-icon svg { grid-area: 1 / 1; width: 20px; height: 20px; stroke-width: 1.6; }
-.flow-device[data-device="plug"] svg { width: 16px; fill: currentColor; stroke-width: 2.5; }
+.flow-device[data-device="plug"] svg { width: 23px; height: 23px; }
 .flow-device[data-device="laptop"] { --band: var(--system-band); }
 .flow-device[data-device="laptop"] svg { fill: currentColor; fill-opacity: .24; }
 .flow-device[data-device^="battery"] { --band: var(--battery-band); }
-.flow-device[data-device="battery-charging"] svg:first-child { fill: currentColor; }
-.flow-device[data-device="battery-charging"] svg + svg { width: 11px; color: var(--charge-tile); transform: translateX(-1px); }
+.flow-device[data-device="battery-charging"] svg + svg { width: 10px; height: 10px; color: var(--charge-tile); fill: currentColor; transform: translateX(-1px); }
 .flow-merge .flow-link { --band: var(--system-band); }
-.flow-merge [data-branch="upper"], .flow-merge [data-device="battery"], .flow-single { --source: var(--battery-band); }
+.flow-merge [data-branch="upper"], .flow-merge [data-device="battery"], .flow-single:has([data-device="battery"]:first-child) { --source: var(--battery-band); }
 .flow-link {
   grid-area: upper;
   position: relative;
@@ -2243,7 +2243,8 @@ section.sensor-surface { padding: 24px; }
   --band: var(--battery-band);
 }
 .flow-link[data-branch="lower"] { grid-area: lower; margin: -15px 0 0; --band: var(--system-band); }
-.flow-single .flow-link { margin: 0; --band: var(--system-band); }
+.flow-single .flow-link { margin: 0; }
+.flow-single:has([data-device="laptop"]:last-child) .flow-link { --band: var(--system-band); }
 .flow-link i { position: absolute; inset: 0; overflow: hidden; }
 .power-flow:not(.flow-single) .flow-link i {
   clip-path: polygon(0 15px, 100% 0, 100% calc(100% - 15px), 0 100%);

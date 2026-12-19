@@ -133,9 +133,6 @@ test("the two branches share 120 points by watts and leave space for both icons"
   expect(upper(90, 30)).toBe(80);
   expect(upper(30, 90)).toBe(40);
   expect(upper(45, 15)).toBe(80);
-  expect(upper(0, 42)).toBe(20);
-  expect(upper(42, 0)).toBe(100);
-  expect(upper(0, 0)).toBe(60);
   expect(upper(26, null)).toBe(60);
 });
 
@@ -202,15 +199,40 @@ test("energy thresholds are accessible in power management and stay out of the p
   expect(chargeControls({ ...state, snapshot: state.snapshot! })).not.toContain("data-energy-threshold");
 });
 
-test("missing power stays unavailable and zero has no animated flow", () => {
+test("missing readings keep their placeholders", () => {
   const missing = powerFlow({ externalPower: true, adapterWatts: 140, watts: null, inputWatts: null, systemWatts: null } as Battery);
   expect(missing.match(/<strong>—<\/strong>/g)).toHaveLength(3);
   expect(missing).not.toContain("flow-link active");
   expect(missing).not.toContain("140 W");
-  const idle = powerFlow({ externalPower: true, watts: 0, inputWatts: 18, systemWatts: 17.98 } as Battery);
-  expect(idle).toContain("0.00 W");
-  expect(idle).not.toContain(t("电池充入"));
-  expect(idle.match(/flow-link active/g)).toHaveLength(1);
+});
+
+test("the idle battery branch disappears while the adapter powers the Mac", () => {
+  for (const watts of [0, -0.004, 0.001]) {
+    const html = powerFlow({ externalPower: true, watts, inputWatts: 53, systemWatts: 52.58 } as Battery);
+    expect(html).toContain("flow-single");
+    expect(html).toContain('data-device="plug"');
+    expect(html).toContain('data-device="laptop"');
+    expect(html).toContain("53 W");
+    expect(html).toContain("52.58 W");
+    expect(html).not.toContain("0.00 W");
+    expect(html).not.toContain('data-device="battery');
+    expect(html.match(/flow-link active/g)).toHaveLength(1);
+  }
+});
+
+test("a single live path keeps its direction, including low power", () => {
+  const onAC = { externalPower: true, inputWatts: 14, systemWatts: 0, watts: 0.01 } as Battery;
+  const charging = powerFlow(onAC);
+  expect(charging).toContain("flow-single");
+  expect(charging).toContain("0.01 W");
+  expect(charging).toContain('data-device="battery-charging"');
+  expect(charging).not.toContain('data-device="laptop"');
+  const draining = powerFlow({ ...onAC, watts: -5, inputWatts: 0, systemWatts: 5 });
+  expect(draining).toContain("flow-single");
+  expect(draining).toContain(t("电池输出"));
+  expect(draining).not.toContain('data-device="plug"');
+  expect(powerFlow({ ...onAC, watts: 0, inputWatts: 0 })).toBe("");
+  expect(powerFlow({ ...onAC, externalPower: false, watts: 0 })).toBe("");
 });
 
 test("power management offers the same editor and top-up without a recursive settings link", () => {
