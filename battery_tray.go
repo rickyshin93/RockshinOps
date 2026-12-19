@@ -23,15 +23,13 @@ func notifyChargePolicyChanged() {
 }
 
 type ChargePanelSnapshot struct {
-	Battery      metrics.Battery   `json:"battery"`
-	TopCPU       []metrics.Process `json:"topCPU"`
-	ProcessError string            `json:"processError"`
-	Care         BatteryCare       `json:"care"`
+	Battery metrics.Battery `json:"battery"`
+	Care    BatteryCare     `json:"care"`
 }
 
 func (s *System) ChargePanel() ChargePanelSnapshot {
 	sample := s.monitor.Current()
-	return ChargePanelSnapshot{Battery: sample.Battery, TopCPU: sample.TopCPU, ProcessError: sample.ProcessError, Care: s.chargePolicy(sample.Battery)}
+	return ChargePanelSnapshot{Battery: sample.Battery, Care: s.chargePolicy(sample.Battery)}
 }
 
 const (

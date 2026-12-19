@@ -1,7 +1,7 @@
-import { alertRules } from "../rockshinops.json";
-import { escapeHTML as e, percent } from "./format";
+import { alertRules, appEnergy } from "../rockshinops.json";
+import { escapeHTML as e } from "./format";
 import { t } from "./i18n";
-import { icon } from "./icons";
+import { appIcon, icon } from "./icons";
 import type { Battery, BatteryCare, ChargePanelSnapshot } from "./mygo";
 import type { ViewState } from "./views";
 
@@ -17,7 +17,7 @@ export interface BatteryCareState {
 }
 
 export interface ChargePanelState extends BatteryCareState {
-  snapshot: Pick<ChargePanelSnapshot, "battery" | "topCPU" | "processError">;
+  snapshot: Pick<ChargePanelSnapshot, "battery">;
 }
 
 function locked(state: BatteryCareState) {
@@ -57,8 +57,10 @@ function chargeEditor(state: ChargePanelState, c: BatteryCare, popup: boolean): 
   const topUp = c.topUpFrom;
   const canTopUp = b.externalPower && b.percent < 100 && (state.writingLimit ?? c.limit) < 100;
   const status = b.charging ? t("正在充电") : b.externalPower ? t("已连接电源") : t("使用电池");
-  const compact = Math.abs(mark - 50) < 16;
-  const statusAt = compact ? 75 : 50;
+  const level = Math.min(100, Math.max(0, b.percent));
+  const center = Math.max(26, level / 2);
+  const statusAt = Math.abs(mark - center) < 13 ? 75 : center;
+  const fullAction = topUp ? t("恢复限充") : t("临时充满");
   const setup = setupInEditor(state);
   const invalid = target == null && draft.length >= 2;
   const hint = state.paused ? t("恢复实时视图后可调整上限。")
@@ -69,14 +71,18 @@ function chargeEditor(state: ChargePanelState, c: BatteryCare, popup: boolean): 
     : !c.temporary && b.externalPower && b.charging && b.percent >= saved && saved < 100 ? t("上限已设定，电池仍在充电。")
     : "";
   return `<div class="charge-toolbar">
-    <label class="charge-edit">${t("上限")}<span><input data-charge-input="text" aria-label="${t("充电上限")}" type="text" inputmode="numeric" autocomplete="off" maxlength="3" value="${e(draft)}" aria-invalid="${invalid}" ${disabled ? "disabled" : ""}>%</span></label>
+    <label class="charge-edit">${popup ? t("限制：") : t("上限")}<span><input data-charge-input="text" aria-label="${t("充电上限")}" type="text" inputmode="numeric" autocomplete="off" maxlength="3" value="${e(draft)}" aria-invalid="${invalid}" ${disabled ? "disabled" : ""}>%</span></label>
     ${setup ? `<button class="primary-button" data-action="enable-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${helperAction(c)}</button>` :
-    `<button class="charge-full" data-charge="${topUp ? "cancel" : "topUp"}" ${state.writingLimit != null && canTopUp ? "data-writing " : ""}${locked(state) || (!topUp && !canTopUp) ? "disabled" : ""}>${topUp ? t("恢复限充") : t("临时充满")}${icon(topUp ? "refresh" : "plus-circle")}</button>`}
+    `<button class="charge-full" title="${fullAction}" aria-label="${fullAction}" data-charge="${topUp ? "cancel" : "topUp"}" ${state.writingLimit != null && canTopUp ? "data-writing " : ""}${locked(state) || (!topUp && !canTopUp) ? "disabled" : ""}>${popup && !topUp ? t("充满") : fullAction}${icon(topUp ? "refresh" : "plus-circle")}</button>`}
     ${popup ? `<button class="charge-settings" data-action="charge-options" aria-label="${t("电源管理")}" title="${t("电源管理")}">${icon("grid")}</button>` : ""}
   </div>
-  <div class="charge-meter" style="--level:${Math.min(100, Math.max(0, b.percent))}%;--target:${mark}%;--start:${minimum}%">
+  <div class="charge-meter" data-charging="${b.charging}" style="--level:${level}%;--target:${mark}%;--start:${minimum}%">
     <span class="charge-fill"></span><strong>${Math.round(b.percent)}%</strong>
-    <span class="charge-status" style="left:${statusAt}%">${icon(b.charging ? "energy" : b.externalPower ? "plug" : "battery")}<span class="${compact ? "sr-only" : ""}">${status}</span></span>
+    <span class="charge-status" style="left:${statusAt}%" title="${status}">
+      ${b.externalPower ? icon("plug") + icon(b.charging ? "plus" : "pause") : icon("battery")}
+      <span class="sr-only">${status}</span>
+    </span>
+    <i class="charge-tick" aria-hidden="true"></i>
     <i class="charge-thumb"></i>
     <input data-charge-input="slider" type="range" aria-label="${t("调节充电上限")}" aria-valuetext="${mark}%" min="${c.customMin || 0}" max="${c.customMin ? 100 : c.levels.length - 1}" step="1" value="${c.customMin ? mark : c.levels.indexOf(mark)}" ${disabled ? "disabled" : ""}>
   </div>
@@ -100,7 +106,8 @@ export function chargeControls(state: ChargePanelState, popup = true): string {
     ${error || c?.conflict ? `<p class="charge-error" role="alert">${e(error || t("请先退出 AlDente，避免同时控制充电。"))}</p>` : ""}
     ${!popup && c?.levels?.length ? chargePresets(state, c) : ""}
     ${powerFlow(state.snapshot.battery)}
-    ${cpuActivity(state)}
+    ${energyActivity(state)}
+    ${popup && c?.levels?.length && !c.temporary && !c.conflict ? `<p class="charge-edit-hint">${t("长按编辑充电上限。")}</p>` : ""}
   </section>`;
 }
 
@@ -135,27 +142,79 @@ export function chargeManagement(state: ViewState): string {
       <div class="charge-row"><span id="battery-tray-label">${t("菜单栏电池")}</span><button type="button" class="switch" role="switch" data-metric="battery" aria-checked="${enabled}" aria-labelledby="battery-tray-label" ${state.preferences ? "" : "disabled"}><span></span></button></div>
       <p class="charge-hint">${t(hidden ? "电池已隐藏，可从 RockshinOps 菜单打开「充电管理」。" : "点击菜单栏电池图标，调节上限或临时充满。")}</p>
       ${error ? `<p class="charge-error" role="alert">${e(error)}</p>` : ""}
+      <div class="charge-row"><span id="energy-threshold">${t("高功耗阈值")}</span>
+        <div class="charge-levels energy-threshold" role="group" aria-labelledby="energy-threshold">
+          ${[t("低"), t("中"), t("高")].map((label, level) => {
+            const selected = state.energyThresholdDraft === level;
+            return `<button type="button" data-energy-threshold="${level}" data-focus-key="energy-${level}" class="${selected ? "selected" : ""}" aria-pressed="${selected}" ${state.preferences ? "" : "disabled"}>${label}</button>`;
+          }).join("")}
+        </div>
+      </div>
+      <p class="charge-hint">${t("按最近 {{seconds}} 秒的能耗影响判断。阈值越高，显示的应用越少。", { seconds: appEnergy.windowSeconds })}</p>
       ${toggle("charged", t("达到上限或充满时提醒"))}
       ${toggle("batteryHeat", t("电池高温提醒（{{temp}}°C）", { temp: alertRules.batteryCelsius }))}
     </div>
   </div>`;
 }
 
-export function powerFlow(b: Battery): string {
-  const watts = b.watts;
-  const direction = !watts ? "" : watts > 0 ? "reverse" : "forward";
-  const label = !watts ? t("电池充放电功率") : watts > 0 ? t("电池充入") : t("电池输出");
-  return `<div class="power-flow" aria-label="${t("电力流向")}">
-    <span class="flow-device" title="${t("电池")}">${icon("battery")}</span>
-    <div class="flow-link ${direction}"><i></i><span>${e(label)}</span><strong>${watts == null ? "—" : `${Math.abs(watts).toFixed(2)} W`}</strong></div>
-    <span class="flow-device" title="${t("系统负载")}">${icon("laptop")}</span>
+function powerReading(watts: number | null, compact = false) {
+  if (watts == null) return "—";
+  const value = Math.abs(watts);
+  return `${value.toFixed(compact && value >= 1 ? 0 : 2)} W`;
+}
+
+function flowDevice(name: "plug" | "laptop" | "battery" | "battery-charging", label: string, watts?: number | null) {
+  const symbol = name === "battery-charging" ? icon("battery") + icon("energy") : icon(name);
+  return `<div class="flow-device" data-device="${name}" ${watts ? "data-live" : ""} title="${label}">
+    <span class="sr-only">${label}</span><span class="flow-icon">${symbol}</span>
+    ${watts === undefined ? "" : `<strong>${powerReading(watts, true)}</strong>`}
   </div>`;
 }
 
-function cpuActivity(state: ChargePanelState): string {
-  const s = state.snapshot;
-  const p = s.topCPU?.find(p => p.cpuReady);
-  if (s.processError || !p) return `<div class="charge-activity">${s.processError ? t("无法读取进程") : t("等待进程采样")}</div>`;
-  if (p.cpu < alertRules.cpuPercent) return `<div class="charge-activity">${t("暂无高 CPU 占用进程")}</div>`;
-  return `<div class="charge-activity"><span>${e(p.name)}</span><strong>CPU ${percent(p.cpu)}</strong></div>`;
+function flowLink(label: string, watts: number | null, branch: "upper" | "lower") {
+  return `<div class="flow-link${watts ? " active" : ""}" data-branch="${branch}" title="${label}">
+    <i></i><span class="sr-only">${label}</span><strong>${powerReading(watts)}</strong>
+  </div>`;
+}
+
+export function powerFlow(b: Battery): string {
+  const battery = !b.watts ? t("电池充放电功率") : b.watts > 0 ? t("电池充入") : t("电池输出");
+  const system = t("系统负载");
+  const group = `role="group" aria-label="${t("电力流向")}"`;
+  if (!b.externalPower) {
+    return `<div class="power-flow flow-single" ${group}>
+      ${flowDevice("battery", t("电池"))}${flowLink(battery, b.watts, "upper")}${flowDevice("laptop", system, b.systemWatts)}
+    </div>`;
+  }
+
+  // When the battery supplements AC, both sources feed the system.
+  const merge = b.watts != null && b.watts < 0;
+  const input = t("电源输入");
+  const other = merge ? b.inputWatts : b.systemWatts;
+  // Reserve room for the endpoint icons and divide the remaining height by measured power.
+  const share = b.watts == null || other == null || (!b.watts && !other)
+    ? 0.5 : Math.abs(b.watts) / (Math.abs(b.watts) + other);
+  const upper = Math.round(20 + 80 * share);
+  return `<div class="power-flow ${merge ? "flow-merge" : "flow-split"}" style="--upper:${upper}px" ${group}>
+    ${merge ? flowDevice("laptop", system, b.systemWatts) : flowDevice("plug", input, b.inputWatts)}
+    ${flowLink(battery, b.watts, "upper")}
+    ${flowDevice(b.watts != null && b.watts > 0 ? "battery-charging" : "battery", battery)}
+    ${flowLink(merge ? input : system, other, "lower")}
+    ${merge ? flowDevice("plug", input) : flowDevice("laptop", system)}
+  </div>`;
+}
+
+function energyActivity(state: ChargePanelState): string {
+  const energy = state.care?.energy;
+  const error = energy?.error || state.careReadError;
+  if (error) return `<div class="charge-activity" title="${e(error)}">${t("无法读取应用能耗")}</div>`;
+  if (!energy) return `<div class="charge-activity" aria-busy="true">${t("正在读取应用能耗…")}</div>`;
+  const source = `${energy.source} · ${t("最近 {{seconds}} 秒的能耗影响", { seconds: appEnergy.windowSeconds })}`;
+  if (!energy.apps.length) return `<div class="charge-activity" title="${e(source)}">${t("没有高功耗的应用程序")}</div>`;
+  return `<div class="charge-activity">
+    <strong>${t("高功耗：")}</strong>
+    <ul>${energy.apps.map(app => `<li title="${e(app.name)} · ${e(source)} · ${Math.round(app.impact)}">
+      <span>${e(app.name)}</span>${appIcon(app.path, true)}
+    </li>`).join("")}</ul>
+  </div>`;
 }

@@ -92,6 +92,7 @@ func (s *System) chargePolicy(b metrics.Battery) BatteryCare {
 	if !b.Present {
 		return BatteryCare{}
 	}
+	energy := s.appEnergy.current(s.config.AppEnergy, s.Preferences().EnergyThreshold, readAppEnergy, notifyChargePolicyChanged)
 	s.charge.mu.Lock()
 	st, err := s.charge.read()
 	if err == nil && st.custom(st.Limit) && b.ExternalPower {
@@ -101,6 +102,7 @@ func (s *System) chargePolicy(b metrics.Battery) BatteryCare {
 		s.charge.checkedLimit = 0
 	}
 	s.charge.mu.Unlock()
+	st.Energy = energy
 	if err != nil {
 		st.Error = err.Error()
 	}

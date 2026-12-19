@@ -57,7 +57,8 @@ test("zero battery power has no direction, and a sub-minute estimate is not pend
   const html = view("energy", { battery: { present: true, watts: 0, minutes: 0, percent: 0 }, topCPU: [], powerAssertions: { items: [] } });
   expect(html).toContain("0.0 W");
   expect(html).not.toMatch(/data-charge-input|data-charge=/);
-  expect(html).toContain('class="power-flow"');
+  expect(html).toContain('class="power-flow flow-single"');
+  expect(html).not.toContain("flow-link active");
   expect(html).toContain('data-metric="battery"');
   expect(html).not.toContain(t("（输出）"));
   expect(html).not.toContain(t("（充入）"));

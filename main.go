@@ -124,6 +124,7 @@ type System struct {
 	alerts            alertMonitor
 	charge            chargeController
 	capacity          capacityCache
+	appEnergy         appEnergyCache
 	alertContext      context.Context
 	alertError        string
 	config            Config

@@ -17,17 +17,18 @@ import (
 )
 
 type BatteryCare struct {
-	MaximumCapacity int    `json:"maximumCapacity"`
-	Limit           int    `json:"limit"`
-	Levels          []int  `json:"levels"`
-	CustomMin       int    `json:"customMin"`
-	Helper          string `json:"helper"`
-	Pending         bool   `json:"pending"`
-	Original        int    `json:"original"`
-	TopUpFrom       int    `json:"topUpFrom"`
-	Temporary       bool   `json:"temporary"`
-	Conflict        bool   `json:"conflict"`
-	Error           string `json:"error"`
+	Energy          *AppEnergyReport `json:"energy"`
+	MaximumCapacity int              `json:"maximumCapacity"`
+	Limit           int              `json:"limit"`
+	Levels          []int            `json:"levels"`
+	CustomMin       int              `json:"customMin"`
+	Helper          string           `json:"helper"`
+	Pending         bool             `json:"pending"`
+	Original        int              `json:"original"`
+	TopUpFrom       int              `json:"topUpFrom"`
+	Temporary       bool             `json:"temporary"`
+	Conflict        bool             `json:"conflict"`
+	Error           string           `json:"error"`
 }
 
 func (st BatteryCare) custom(limit int) bool {

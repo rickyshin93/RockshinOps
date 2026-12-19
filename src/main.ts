@@ -12,7 +12,7 @@ import { updateLiveContent } from "./live-content";
 import { PageContent } from "./page-content";
 import { tableWindow } from "./table-window";
 import { singleFlight } from "./single-flight";
-import { defaultBatteryIcon } from "../rockshinops.json";
+import { appEnergy, defaultBatteryIcon } from "../rockshinops.json";
 import { installDropdown } from "./dropdown";
 import { nextConnectionSort, type ConnectionSortKey } from "./connections";
 import { listeningPorts, portActionKey } from "./ports";
@@ -31,6 +31,7 @@ const state: ViewState = {
   devices: null, deviceBusy: "", deviceError: "", deviceNetworks: null, deviceVolumeDraft: null,
   startup: null, startupBusy: false, startupError: "",
   launcher: null, launcherBusy: false, launcherError: "",
+  energyThresholdDraft: appEnergy.defaultLevel,
   preferences: null, displayKeysDraft: false, updateProxyDraft: false, menuBarDraft: [], batteryIconDraft: defaultBatteryIcon, trayPreview: null, languageDraft: "system", preferencesBusy: false, preferencesError: "",
   sidebarToolsDraft: { calculator: false, clipboard: false },
   alertDraft: { cpu: false, disk: false, power: false, batteryHeat: false, charged: false }, alertError: "",
@@ -890,6 +891,7 @@ async function refreshTrayPreview() {
   }
 }
 function resetSettingsDrafts(saved: Preferences) {
+  state.energyThresholdDraft = saved.energyThreshold;
   state.batteryIconDraft = saved.batteryIcon;
   state.alertDraft = { ...saved.alerts };
   state.displayKeysDraft = saved.displayKeys;
@@ -912,13 +914,16 @@ async function saveSettings() {
         alerts: { ...state.alertDraft },
         displayKeys: state.displayKeysDraft,
         menuBarItems: [...state.menuBarDraft],
+        energyThreshold: state.energyThresholdDraft,
         batteryIcon: state.batteryIconDraft,
         language: state.languageDraft,
         updateUseSystemProxy: state.updateProxyDraft,
         sidebarTools: { ...state.sidebarToolsDraft },
       };
       try {
+        const thresholdChanged = pending.energyThreshold !== state.preferences.energyThreshold;
         state.preferences = await System.savePreferences(pending);
+        if (thresholdChanged && state.page === "energy") void loadBatteryCare(true);
       } catch (reason) {
         restoreFailedPreferences(state, state.preferences, pending);
         renderSidebarTools();
@@ -996,6 +1001,10 @@ document.addEventListener("click", event => {
   const alertKind = alertKinds.find(kind => button.dataset.action === `toggle-alert-${kind}`);
   if (alertKind) {
     state.alertDraft[alertKind] = !state.alertDraft[alertKind];
+    render(); void saveSettings(); return;
+  }
+  if (button.dataset.energyThreshold != null) {
+    state.energyThresholdDraft = Number(button.dataset.energyThreshold);
     render(); void saveSettings(); return;
   }
   if (button.dataset.action === "toggle-battery-percent" || button.dataset.action === "toggle-low-power-color") {

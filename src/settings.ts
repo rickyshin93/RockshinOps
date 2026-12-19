@@ -23,6 +23,7 @@ export interface SettingsState {
   alertDraft: Preferences["alerts"];
   alertError: string;
   menuBarDraft: string[];
+  energyThresholdDraft: number;
   batteryIconDraft: Preferences["batteryIcon"];
   trayPreview: MenuBarPreview | null;
   languageDraft: Language;
@@ -37,6 +38,7 @@ export function preferencesDirty(state: SettingsState): boolean {
   const saved = state.preferences;
   return !!saved && (
     alertKinds.some(kind => state.alertDraft[kind] !== saved.alerts[kind]) ||
+    state.energyThresholdDraft !== saved.energyThreshold ||
     state.batteryIconDraft.style !== saved.batteryIcon.style ||
     state.batteryIconDraft.showPercent !== saved.batteryIcon.showPercent ||
     state.batteryIconDraft.lowPowerColor !== saved.batteryIcon.lowPowerColor ||
@@ -51,6 +53,7 @@ export function preferencesDirty(state: SettingsState): boolean {
 
 // A later edit can arrive while the native write is waiting for disk access.
 export function restoreFailedPreferences(state: SettingsState, saved: Preferences, pending: Preferences) {
+  if (state.energyThresholdDraft === pending.energyThreshold) state.energyThresholdDraft = saved.energyThreshold;
   if (state.languageDraft === pending.language) state.languageDraft = saved.language as Language;
   if (state.displayKeysDraft === pending.displayKeys) state.displayKeysDraft = saved.displayKeys;
   if (state.updateProxyDraft === pending.updateUseSystemProxy) state.updateProxyDraft = saved.updateUseSystemProxy;

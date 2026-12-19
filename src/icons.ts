@@ -1,6 +1,6 @@
 import {
   Accessibility, Activity, Bluetooth, Headphones, Volume2, Mouse, Monitor,
-  AppWindow, ArrowDownToLine, ArrowLeftRight, CirclePlus, Plug, Battery, Percent, Palette, Scan, BrushCleaning,
+  AppWindow, ArrowDownToLine, ArrowLeftRight, CirclePlus, Plus, Plug, Battery, Percent, Palette, Scan, BrushCleaning,
   Calculator, ClipboardList, ClipboardPaste, ClipboardType, Delete, Pencil, Check, ChevronDown, ChevronRight, Cpu, Folder, Globe, Gpu, HardDrive,
   Gauge, Info, Layers, LayoutGrid, PanelTop, Laptop, List, MemoryStick, Pause, Play, RefreshCw,
   Search, Settings, Thermometer, Fan, X, Zap, Star, Copy, EthernetPort, Power, ArrowLeft, File, FileText, FilePlus, FolderOpen, Pin, ScanSearch, ScreenShare, Trash2, createElement, type IconNode,
@@ -59,6 +59,7 @@ const icons: Record<string, IconNode> = {
   palette: Palette,
   frame: Scan,
   plug: Plug,
+  plus: Plus,
   "plus-circle": CirclePlus,
   laptop: Laptop,
   apps: AppWindow,

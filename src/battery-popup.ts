@@ -10,6 +10,19 @@ const root = document.getElementById("charge-panel")!;
 let state: ChargePanelState | undefined;
 let presented = false;
 
+let editTimer: number | undefined;
+root.addEventListener("pointerdown", event => {
+  if (event.button !== 0 || (event.target as Element).closest("input, button, label, .charge-meter")) return;
+  editTimer = window.setTimeout(() => {
+    const limit = root.querySelector<HTMLInputElement>('[data-charge-input="text"]:enabled');
+    limit?.focus();
+    limit?.select();
+  }, 500);
+});
+for (const event of ["pointerup", "pointercancel", "pointerleave"]) {
+  root.addEventListener(event, () => clearTimeout(editTimer));
+}
+
 function render() {
   if (!state) return;
   if (!state.snapshot.battery.present || state.snapshot.battery.error) {

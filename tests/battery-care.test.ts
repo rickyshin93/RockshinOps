@@ -113,15 +113,104 @@ test("unavailable charge control keeps system settings and escapes native errors
   expect(settings({ levels: [] })).toContain("open-battery-settings");
 });
 
-test("battery to laptop flow follows measured current, including plugged-in discharge and idle", () => {
-  const flow = (watts: number | null, externalPower = true) => powerFlow({ externalPower, watts, inputWatts: 27, systemWatts: 16 } as Battery);
-  expect(flow(-13.05)).toContain("13.05 W");
-  expect(flow(-10)).toContain("flow-link forward");
-  expect(flow(10)).toContain("flow-link reverse");
-  expect(flow(10)).toContain(t("电池充入"));
-  expect(flow(0)).not.toContain(t("电池充入"));
-  expect(flow(null)).toContain("<strong>—</strong>");
-  expect(flow(-10, false)).not.toContain(t("电源输入"));
+test("AC splits measured input between the battery and Mac without substituting adapter capacity or summing readings", () => {
+  const html = powerFlow({ externalPower: true, adapterWatts: 140, inputWatts: 136.1, watts: 61.23, systemWatts: 74.64 } as Battery);
+  expect(html).toContain(t("电源输入"));
+  expect(html).toContain("136 W");
+  expect(html).not.toContain("140 W");
+  expect(html).toContain(t("电池充入"));
+  expect(html).toContain("61.23 W");
+  expect(html).toContain(t("系统负载"));
+  expect(html).toContain("74.64 W");
+  expect(html.match(/flow-link active/g)).toHaveLength(2);
+});
+
+test("the two branches share 120 points by watts and leave space for both icons", () => {
+  const upper = (watts: number | null, systemWatts: number | null) => {
+    const html = powerFlow({ externalPower: true, watts, systemWatts } as Battery);
+    return Number(html.match(/--upper:(\d+)px/)?.[1]);
+  };
+  expect(upper(90, 30)).toBe(80);
+  expect(upper(30, 90)).toBe(40);
+  expect(upper(45, 15)).toBe(80);
+  expect(upper(0, 42)).toBe(20);
+  expect(upper(42, 0)).toBe(100);
+  expect(upper(0, 0)).toBe(60);
+  expect(upper(26, null)).toBe(60);
+});
+
+test("plugged-in discharge feeds the Mac from two sources, unplugging removes the AC reading", () => {
+  const b = { externalPower: true, watts: -13.05, inputWatts: 27, systemWatts: 41.1 } as Battery;
+  const combined = powerFlow(b);
+  expect(combined).toContain("flow-merge");
+  expect(combined).toContain("--upper:46px");
+  expect(combined).toContain(t("电池输出"));
+  expect(combined).toContain("13.05 W");
+  expect(combined).toContain("27.00 W");
+  expect(combined).toContain("41 W");
+  const unplugged = powerFlow({ ...b, externalPower: false });
+  expect(unplugged).toContain("13.05 W");
+  expect(unplugged).not.toContain(t("电源输入"));
+  expect(unplugged).not.toContain("27.00 W");
+});
+
+test("charging and app energy are independent of the CPU ranking and watt readings", () => {
+  const state = {
+    snapshot: {
+      battery: { externalPower: true, percent: 57, charging: true, watts: 61.23 },
+      topCPU: [{ name: "CPU only", cpuReady: true, cpu: 142 }],
+    },
+    care: { customMin: 20, limit: 75, levels: [80, 100], energy: {
+      source: "macOS SystemStats", error: "", apps: [
+        { name: "Test <App>", path: "/Applications/Test App.app", impact: 40001.3 },
+        { name: "Second", path: "/Applications/Second.app", impact: 25000 },
+      ],
+    } },
+  } as ChargePanelState;
+  const html = chargeControls(state);
+  expect(html).toContain('data-charging="true"');
+  expect(html).toContain(t("高功耗："));
+  expect(html).toContain("Test &lt;App&gt;");
+  expect(html).toContain("macOS SystemStats");
+  expect(html).toContain("40001");
+  expect(html).not.toContain("40001 W");
+  expect(html).toContain("appicon://localhost/?path=%2FApplications%2FTest%20App.app");
+  expect(html).toContain("Second");
+  expect(html).not.toContain("CPU only");
+  state.snapshot.battery.charging = false;
+  state.care!.energy!.apps = [];
+  const paused = chargeControls(state);
+  expect(paused).toContain('data-charging="false"');
+  expect(paused).toContain("61.23 W");
+  expect(paused).toContain(t("没有高功耗的应用程序"));
+  state.care!.energy!.error = "unavailable <source>";
+  expect(chargeControls(state)).toContain(t("无法读取应用能耗"));
+  expect(chargeControls(state)).toContain("unavailable &lt;source&gt;");
+  expect(chargeControls(state)).not.toContain(t("没有高功耗的应用程序"));
+  state.care!.energy = null;
+  expect(chargeControls(state)).toContain(t("正在读取应用能耗…"));
+});
+
+test("energy thresholds are accessible in power management and stay out of the popup", () => {
+  const state = {
+    snapshot: { battery: { percent: 75 } }, care: { levels: [80, 100], limit: 80 },
+    preferences: { energyThreshold: 1 }, energyThresholdDraft: 2,
+  } as ViewState;
+  const html = chargeManagement(state);
+  expect(html.match(/data-energy-threshold=/g)).toHaveLength(3);
+  expect(html).toMatch(/data-energy-threshold="2"[^>]*aria-pressed="true"/);
+  expect(chargeControls({ ...state, snapshot: state.snapshot! })).not.toContain("data-energy-threshold");
+});
+
+test("missing power stays unavailable and zero has no animated flow", () => {
+  const missing = powerFlow({ externalPower: true, adapterWatts: 140, watts: null, inputWatts: null, systemWatts: null } as Battery);
+  expect(missing.match(/<strong>—<\/strong>/g)).toHaveLength(3);
+  expect(missing).not.toContain("flow-link active");
+  expect(missing).not.toContain("140 W");
+  const idle = powerFlow({ externalPower: true, watts: 0, inputWatts: 18, systemWatts: 17.98 } as Battery);
+  expect(idle).toContain("0.00 W");
+  expect(idle).not.toContain(t("电池充入"));
+  expect(idle.match(/flow-link active/g)).toHaveLength(1);
 });
 
 test("power management offers the same editor and top-up without a recursive settings link", () => {

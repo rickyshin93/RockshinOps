@@ -12,6 +12,12 @@ export interface AlertPreferences {
   charged: boolean;
 }
 
+export interface AppEnergyReport {
+  source: string;
+  apps: EnergyApp[];
+  error: string;
+}
+
 export interface AppFile {
   path: string;
   reason: string;
@@ -95,6 +101,7 @@ export interface Battery {
 }
 
 export interface BatteryCare {
+  energy: AppEnergyReport | null;
   maximumCapacity: number;
   limit: number;
   levels: number[];
@@ -176,8 +183,6 @@ export interface CalculatorSheet {
 
 export interface ChargePanelSnapshot {
   battery: Battery;
-  topCPU: Process[];
-  processError: string;
   care: BatteryCare;
 }
 
@@ -290,6 +295,12 @@ export interface ElectricalReading {
   kind: string;
   value: number | null;
   source: string;
+}
+
+export interface EnergyApp {
+  name: string;
+  path: string;
+  impact: number;
 }
 
 export interface ExternalDisplay {
@@ -490,6 +501,7 @@ export interface PowerAssertions {
 }
 
 export interface Preferences {
+  energyThreshold: number;
   batteryIcon: BatteryIconPreferences;
   alerts: AlertPreferences;
   displayKeys: boolean;

@@ -31,6 +31,7 @@ var configJSON []byte
 type Config struct {
 	DefaultAlerts                   AlertPreferences                `json:"defaultAlerts"`
 	AlertRules                      AlertRules                      `json:"alertRules"`
+	AppEnergy                       appEnergyConfig                 `json:"appEnergy"`
 	BatteryHealthIntervalSeconds    int                             `json:"batteryHealthIntervalSeconds"`
 	ChargeHelperIdleSeconds         int                             `json:"chargeHelperIdleSeconds"`
 	CustomChargeMinimum             int                             `json:"customChargeMinimum"`
@@ -67,6 +68,7 @@ type Config struct {
 func (c Config) defaultPreferences() Preferences {
 	return Preferences{
 		Alerts:               c.DefaultAlerts,
+		EnergyThreshold:      c.AppEnergy.DefaultLevel,
 		DisplayKeys:          c.DefaultDisplayKeys,
 		UpdateUseSystemProxy: c.DefaultUpdateUseSystemProxy,
 		Language:             c.DefaultLanguage,
@@ -83,6 +85,9 @@ func parseConfig(data []byte) (Config, error) {
 	}
 	if err := c.MenuBarManager.Validate(); err != nil {
 		return c, fmt.Errorf("rockshinops.json: %w", err)
+	}
+	if !c.AppEnergy.valid() {
+		return c, fmt.Errorf("rockshinops.json: invalid appEnergy settings")
 	}
 	if err := c.CalculatorFormat.validate(); err != nil {
 		return c, fmt.Errorf("rockshinops.json: calculatorFormat: %w", err)

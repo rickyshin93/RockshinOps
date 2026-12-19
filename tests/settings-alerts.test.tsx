@@ -9,21 +9,21 @@ afterEach(() => { void i18n.changeLanguage("en"); });
 
 test("failed settings writes roll back only the submitted changes, including individual switches", () => {
   const saved = {
-    language: "zh", batteryIcon: defaultBatteryIcon, menuBarItems: ["disk"], displayKeys: false, updateUseSystemProxy: false,
+    language: "zh", energyThreshold: 1, batteryIcon: defaultBatteryIcon, menuBarItems: ["disk"], displayKeys: false, updateUseSystemProxy: false,
     sidebarTools: { calculator: true, clipboard: true }, alerts: { cpu: false, disk: false, power: false },
   };
   const pending = {
-    ...saved, batteryIcon: { ...defaultBatteryIcon, showPercent: false, style: "ios" }, menuBarItems: ["disk", "cpu"],
+    ...saved, energyThreshold: 2, batteryIcon: { ...defaultBatteryIcon, showPercent: false, style: "ios" }, menuBarItems: ["disk", "cpu"],
     sidebarTools: { ...saved.sidebarTools, calculator: false }, alerts: { ...saved.alerts, cpu: true },
   };
   const state = {
-    preferences: saved, batteryIconDraft: { ...pending.batteryIcon, lowPowerColor: false }, languageDraft: "en", menuBarDraft: [...pending.menuBarItems, "memory"],
+    preferences: saved, energyThresholdDraft: 2, batteryIconDraft: { ...pending.batteryIcon, lowPowerColor: false }, languageDraft: "en", menuBarDraft: [...pending.menuBarItems, "memory"],
     updateProxyDraft: false, displayKeysDraft: false,
     sidebarToolsDraft: { ...pending.sidebarTools, clipboard: false }, alertDraft: { ...pending.alerts, disk: true },
   } as SettingsState;
   restoreFailedPreferences(state, saved, pending);
   expect(state).toMatchObject({
-    languageDraft: "en", batteryIconDraft: { ...defaultBatteryIcon, lowPowerColor: false }, menuBarDraft: ["disk", "memory"],
+    energyThresholdDraft: 1, languageDraft: "en", batteryIconDraft: { ...defaultBatteryIcon, lowPowerColor: false }, menuBarDraft: ["disk", "memory"],
     sidebarToolsDraft: { calculator: true, clipboard: false }, alertDraft: { cpu: false, disk: true, power: false },
   });
   expect(preferencesDirty(state)).toBe(true);

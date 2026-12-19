@@ -29,6 +29,7 @@ func (p BatteryIconPreferences) hidden() bool {
 }
 
 type Preferences struct {
+	EnergyThreshold      int                    `json:"energyThreshold"`
 	BatteryIcon          BatteryIconPreferences `json:"batteryIcon"`
 	Alerts               AlertPreferences       `json:"alerts"`
 	DisplayKeys          bool                   `json:"displayKeys"`
@@ -78,6 +79,9 @@ func migrateConfigDirectory(root string) (string, error) {
 }
 
 func validatePreferences(p Preferences) error {
+	if p.EnergyThreshold < 0 || p.EnergyThreshold >= energyLevels {
+		return fmt.Errorf("unknown energy threshold: %d", p.EnergyThreshold)
+	}
 	switch p.Language {
 	case "system", "en", "zh":
 	default:

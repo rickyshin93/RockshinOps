@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.8
+
+- See how power flows between the adapter, battery and Mac in the menu bar panel and Energy. Animated paths change width with measured wattage and respect Reduce Motion.
+- See which apps use significant energy over the last 30 seconds. Choose a Low, Medium or High threshold in Energy → Power management. On supported Macs, this uses macOS energy impact and excludes background services.
+
+### 中文
+
+- 菜单栏电池浮窗和能耗页新增动态功率图。连接电源时可查看适配器、电池与 Mac 之间的供电方向，路径粗细随实测功率变化，并支持「减少动态效果」。
+- 支持的 Mac 可根据系统最近 30 秒的能耗影响列出高功耗应用和图标，过滤后台服务。在「能耗 → 电源管理」可选择低、中、高三档阈值，默认中档。
+
 ## 0.5.7
 
 - Select the macOS update package for the Mac's hardware architecture, including Intel builds running under Rosetta on Apple silicon.
