@@ -30,13 +30,17 @@ static void *fixtureSymbol(void *handle,const char *name) {
 #define CGPreflightScreenCaptureAccess() NO
 #define CGEventPost(tap,event) abort() // No input may be posted by a stale action.
 #define CGWindowListCopyWindowInfo fixtureWindowList
+static NSPoint fixtureCursor;
 @interface NSEvent (MenuBarFixture)
 @property(class,readonly) NSUInteger fixtureButtons;
+@property(class,readonly) NSPoint fixtureMouseLocation;
 @end
 @implementation NSEvent (MenuBarFixture)
 + (NSUInteger)fixtureButtons { return 0; }
++ (NSPoint)fixtureMouseLocation { return fixtureCursor; }
 @end
 #define pressedMouseButtons fixtureButtons
+#define mouseLocation fixtureMouseLocation
 static BOOL iceRunning=NO;
 @interface FixtureControlCenterApp : NSObject
 @end
@@ -84,6 +88,63 @@ static NSDictionary *window(NSInteger wid, NSString *title, CGFloat x, BOOL onSc
 - (NSWindow *)window { return (id)self; }
 - (NSInteger)windowNumber { return 7; }
 @end
+
+// Exercise the motion monitor without showing a window or moving the user's mouse.
+@interface FixturePanel : MBPanel
+@end
+@implementation FixturePanel
+- (BOOL)presented { return YES; }
+@end
+
+static void movePointer(MBManager *manager, NSPoint point) {
+    fixtureCursor=[manager.panel convertPointToScreen:point];
+    [manager event:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:point modifierFlags:0
+        timestamp:0 windowNumber:manager.panel.windowNumber context:nil eventNumber:1 clickCount:0 pressure:0]];
+}
+
+static int checkPanelHover(void) {
+    MBManager *manager=[MBManager new];
+    manager.panel=[[FixturePanel alloc] initWithContentRect:NSMakeRect(0,0,600,70)
+        styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+    NSMutableArray *items=[NSMutableArray new];
+    for(int i=1;i<=11;i++)[items addObject:@{@"id":@(i),@"pid":@42,@"name":@(i).stringValue,
+        @"owner":@"App",@"section":@"hidden",@"width":@(i==1?24:38)}];
+    [items addObject:@{@"id":@12,@"pid":@42,@"name":@"Disk",@"owner":@"App",@"section":@"visible",@"width":@60}];
+    manager.panelItems=items;
+    [manager renderPanel];
+    [manager.panel.contentView layoutSubtreeIfNeeded];
+    if(manager.panelButtons.count!=11){puts("FAIL: unexpected panel item count");return 1;}
+    for(MBItemButton *button in manager.panelButtons) {
+        NSPoint center=[button convertPoint:NSMakePoint(NSMidX(button.bounds),NSMidY(button.bounds)) toView:nil];
+        [button mouseEntered:nil];
+        movePointer(manager,center);
+        [button updateTrackingAreas];
+        if(manager.hoveredButton!=button || !button.hovered) {
+            NSLog(@"FAIL: motion over button %ld highlighted %ld",button.tag,manager.hoveredButton.tag);return 1;
+        }
+    }
+    MBItemButton *last=manager.panelButtons.lastObject;
+    NSMutableArray *fresh=items.mutableCopy;
+    fresh[11]=@{@"id":@12,@"pid":@42,@"name":@"Disk updated",@"owner":@"App",@"section":@"visible",@"width":@64};
+    [manager reconcilePanel:fresh.copy];
+    if(manager.hoveredButton!=last || !last.hovered){puts("FAIL: visible item update reset panel hover");return 1;}
+    fresh[10]=@{@"id":@11,@"pid":@42,@"name":@"Updated",@"owner":@"App",@"section":@"hidden",@"width":@38};
+    [manager reconcilePanel:fresh.copy];
+    if(![manager.hoveredButton.itemTitle isEqual:@"Updated"] || !manager.hoveredButton.hovered || last.hovered) {
+        puts("FAIL: reloading a hidden item lost the stationary pointer");return 1;
+    }
+    movePointer(manager,NSMakePoint(-1,10));
+    if(manager.hoveredButton){puts("FAIL: leaving the panel retained hover");return 1;}
+    MBItemButton *first=manager.panelButtons.firstObject;
+    movePointer(manager,[first convertPoint:NSMakePoint(10,10) toView:nil]);
+    if(!first.hovered){puts("FAIL: first button did not regain hover");return 1;}
+    movePointer(manager,[first convertPoint:NSMakePoint(NSMaxX(first.bounds)+1,10) toView:nil]);
+    if(manager.hoveredButton || first.hovered){puts("FAIL: gap between buttons retained hover");return 1;}
+    movePointer(manager,[first convertPoint:NSMakePoint(10,10) toView:nil]);
+    [manager reconcilePanel:@[fresh.lastObject]];
+    if(manager.panelButtons.count || manager.hoveredButton || first.hovered){puts("FAIL: empty strip retained hover");return 1;}
+    return 0;
+}
 
 int main(int argc, const char **argv) { @autoreleasepool {
     [NSApplication sharedApplication];
@@ -234,6 +295,7 @@ int main(int argc, const char **argv) { @autoreleasepool {
     if(subject.panelButtons.count!=0) {
         puts("FAIL: search filter must clear non-matching rows");return 1;
     }
-    puts("PASS: replicas excluded; real hidden and permission-redacted items retained; fixed system items and search panel verified");
+    if(checkPanelHover())return 1;
+    puts("PASS: replicas excluded; real hidden and permission-redacted items retained; fixed system items, search and panel hover verified");
     return 0;
 } }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.4
+
+- Improve menu bar layout and overflow previews with consistent 24-point icons and original application artwork where available.
+- Fix overflow panel hover highlights when icons or status readings refresh.
+
+### 中文
+
+- 改进菜单栏布局和展开栏预览，统一使用 24 点图标，并在可用时显示应用原始图标。
+- 修复图标或状态读数刷新时展开栏悬停高亮异常。
+
 ## 0.5.3
 
 - Allow the menu bar expand arrow to be reordered within the visible section while keeping it available for expanding hidden items.

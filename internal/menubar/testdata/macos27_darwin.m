@@ -741,6 +741,11 @@ int main(void) {
             CGContextRef mctx = CGBitmapContextCreate(monoBuf, W, H, 8, W * 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
             CGImageRef mSrc = CGBitmapContextCreateImage(mctx);
             CGImageRef mOut = MBStripMenuBarBackground(mSrc);
+            NSImage *icon=MBCapturedIcon(mOut);
+            NSImageRep *preview=icon.representations.firstObject;
+            if(!NSEqualSizes(icon.size,NSMakeSize(24,24)) || preview.pixelsWide!=12 || preview.pixelsHigh!=12) {
+                fprintf(stderr,"transparent margins must not shrink the 24pt panel and layout icons\n");return 24;
+            }
             uint8_t *mCheck = calloc(W * H, 4);
             CGContextRef mc2 = CGBitmapContextCreate(mCheck, W, H, 8, W * 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
             CGContextDrawImage(mc2, CGRectMake(0, 0, W, H), mOut);
@@ -776,7 +781,7 @@ int main(void) {
             CGColorSpaceRelease(cs);
         }
 
-        // 12. Verify uniform macOS 27 capture rect height, fallback icon bar-height matching, and restored filled arrow icon.
+        // 12. Capture the entire bar, but keep fallback artwork independent of the bar height.
         {
             CGRect bar33 = CGRectMake(0, 0, 1728, 33);
             CGRect tight = MBAgentCaptureRect(CGRectMake(1680, 8, 24, 17), bar33);
@@ -790,13 +795,32 @@ int main(void) {
                 return 26;
             }
 
-            NSImage *fb33 = MBFallbackIconForEntry(nil, 6, @"Wi-Fi", NO, 33.0);
-            NSImage *fb24 = MBFallbackIconForEntry(nil, 6, @"Wi-Fi", YES, 24.0);
-            if (!fb33 || !fb24 || fb33.isTemplate || fb24.isTemplate
-                || fabs(fb33.size.height - 33.0) > 0.5 || fabs(fb24.size.height - 24.0) > 0.5) {
-                fprintf(stderr, "MBFallbackIconForEntry sizing failed: fb33=%s tpl=%d fb24=%s tpl=%d\n",
-                    NSStringFromSize(fb33.size).UTF8String, fb33.isTemplate, NSStringFromSize(fb24.size).UTF8String, fb24.isTemplate);
-                return 27;
+            for(NSNumber *dark in @[@NO,@YES]){
+                NSImage *icon=MBFallbackIconForEntry(nil,6,@"Wi-Fi",dark.boolValue);
+                NSImageRep *rep=icon.representations.firstObject;
+                if(icon.isTemplate || !NSEqualSizes(icon.size,NSMakeSize(24,24)) || rep.pixelsWide!=48 || rep.pixelsHigh!=48) {
+                    fprintf(stderr,"expected a 24pt Retina fallback icon\n");return 27;
+                }
+            }
+
+            // The fixture binary lives in the Go test's temporary directory.
+            NSURL *dir=[NSURL fileURLWithPath:NSProcessInfo.processInfo.arguments.firstObject.stringByDeletingLastPathComponent];
+            NSURL *bundle=[dir URLByAppendingPathComponent:@"IconFixture.app"];
+            NSURL *contents=[bundle URLByAppendingPathComponent:@"Contents"];
+            NSURL *resources=[contents URLByAppendingPathComponent:@"Resources"];
+            NSDictionary *info=@{@"CFBundleIdentifier":@"test.iconfixture",@"CFBundleIconFile":@"Original.png"};
+            NSBitmapImageRep *original=(id)MBFallbackIconForEntry(nil,6,@"Wi-Fi",NO).representations.firstObject;
+            NSData *art=[original representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+            if(![NSFileManager.defaultManager createDirectoryAtURL:resources withIntermediateDirectories:YES attributes:nil error:NULL]
+                || ![info writeToURL:[contents URLByAppendingPathComponent:@"Info.plist"] atomically:YES]
+                || ![art writeToURL:[resources URLByAppendingPathComponent:@"Original.png"] atomically:YES])return 27;
+            MockRunningApp27 *app=makeApp(@"test.iconfixture",@"Fixture",999);
+            app.icon=MBControlImage();
+            if(MBApplicationIcon((id)app)!=app.icon)return 27;
+            app.bundleURL=bundle;
+            NSImage *loaded=MBApplicationIcon((id)app);
+            if(loaded==app.icon || loaded.representations.firstObject.pixelsWide!=48){
+                fprintf(stderr,"workspace artwork replaced the original icon\n");return 27;
             }
 
             NSImage *ctrl = MBControlImage();

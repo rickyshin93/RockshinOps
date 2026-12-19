@@ -58,7 +58,7 @@ void rockshin_menubar_image(unsigned int wid, int pid, const char *image) { noti
     self.itemListUnavailable=self.failRead;
     if(self.failRead)return @[];
     NSMutableArray *items=[NSMutableArray new];
-    for(int wid=1;wid<=4;wid++)[items addObject:@{@"id":@(wid),@"pid":@42,@"name":[@(wid+(int)self.position) stringValue],@"x":@(self.position+(wid==4?-9000:wid*24)),@"width":@24,@"section":wid==4?@"alwaysHidden":@"visible",@"image":self.imageURLs[@[@(wid),@42]] ?: @""}];
+    for(int wid=1;wid<=4;wid++)[items addObject:@{@"id":@(wid),@"pid":@42,@"owner":@"App",@"name":[@(wid+(int)self.position) stringValue],@"x":@(self.position+(wid==4?-9000:wid*24)),@"width":@24,@"section":wid==4?@"alwaysHidden":(wid==1?@"hidden":@"visible"),@"image":self.imageURLs[@[@(wid),@42]] ?: @""}];
     return items;
 }
 @end
@@ -75,6 +75,9 @@ static int failures;
 int main(void) { @autoreleasepool {
     [NSApplication sharedApplication];
     NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:48 pixelsHigh:48 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    // A 12pt glyph inside a 24pt Retina status window.
+    memset(rep.bitmapData,0,rep.bytesPerRow*rep.pixelsHigh);
+    for(int y=12;y<36;y++)memset(rep.bitmapData+y*rep.bytesPerRow+12*4,255,24*4);
     fixtureImage=rep.CGImage;
     CaptureSubject *subject=[CaptureSubject new];
     // Only the fixture should invalidate the simulated windows during polling.
@@ -91,6 +94,8 @@ int main(void) { @autoreleasepool {
     CHECK(subject.capturing,"fast icon must display while slow capture is pending");
     waitForCapture(subject);
     CHECK(first.image && slow.image,"both successful captures must appear");
+    CHECK(NSEqualSizes(first.image.size,NSMakeSize(24,24)) && first.image.representations.firstObject.pixelsHigh==24,
+          "overflow must show the glyph at 24pt without the surrounding menu bar padding");
     CHECK(([subject.imageURLs[@[@4,@42]] length]>0),"cold offscreen always-hidden icon must be captured without expanding");
     CHECK([subject.lastError isEqual:@"无法捕获菜单栏图标：3"],"capture errors must remain visible");
     int before=batches;

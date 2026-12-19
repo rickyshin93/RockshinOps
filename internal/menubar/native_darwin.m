@@ -224,25 +224,35 @@ static CGRect MBAgentCaptureRect(CGRect slotRect, CGRect barBounds) {
     if (w <= 0 || h <= 0) return CGRectZero;
     return CGRectMake(x, y, w, h);
 }
-static NSImage *MBFallbackIconForEntry(NSRunningApplication *app, NSInteger sysID, NSString *name, BOOL dark, CGFloat barHeight) {
+static NSImage *MBApplicationIcon(NSRunningApplication *app) {
+    // The workspace may composite a rounded tile and shadow behind transparent artwork.
+    NSURL *url=app.bundleURL;
+    NSBundle *bundle=url ? [NSBundle bundleWithURL:url] : nil;
+    NSString *file=[bundle objectForInfoDictionaryKey:@"CFBundleIconFile"];
+    if([file isKindOfClass:NSString.class] && file.length) {
+        NSURL *resource=[bundle URLForResource:file withExtension:file.pathExtension.length ? nil : @"icns"];
+        NSImage *original=resource ? [[NSImage alloc] initWithContentsOfURL:resource] : nil;
+        if(original.isValid)return original;
+    }
+    return app.icon ?: (url.path.length ? [NSWorkspace.sharedWorkspace iconForFile:url.path] : nil);
+}
+static const CGFloat MBPanelIconSize = 24.0;
+
+static NSImage *MBFallbackIconForEntry(NSRunningApplication *app, NSInteger sysID, NSString *name, BOOL dark) {
     NSImage *source = nil;
     BOOL isTemplate = NO;
     if (sysID >= 0) {
         source = [NSImage imageWithSystemSymbolName:MBSystemItemSymbol(sysID) accessibilityDescription:name];
         isTemplate = source != nil;
     }
-    if (!source) {
-        source = app.icon;
-        if (!source && app.bundleURL.path.length) source = [NSWorkspace.sharedWorkspace iconForFile:app.bundleURL.path];
-    }
+    if (!source) source = MBApplicationIcon(app);
     if (!source) return nil;
-    CGFloat canvasH = MAX(24.0, MIN(38.0, round(barHeight > 0 ? barHeight : 33.0)));
-    CGFloat canvasW = 26.0;
+    const CGFloat side = MBPanelIconSize;
     NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
-        initWithBitmapDataPlanes:NULL pixelsWide:(NSInteger)lrint(canvasW * 2.0) pixelsHigh:(NSInteger)lrint(canvasH * 2.0) bitsPerSample:8 samplesPerPixel:4
+        initWithBitmapDataPlanes:NULL pixelsWide:side*2 pixelsHigh:side*2 bitsPerSample:8 samplesPerPixel:4
         hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
     if (!rep) return nil;
-    rep.size = NSMakeSize(canvasW, canvasH);
+    rep.size = NSMakeSize(side, side);
     [NSGraphicsContext saveGraphicsState];
     NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
     [NSGraphicsContext setCurrentContext:ctx];
@@ -255,13 +265,12 @@ static NSImage *MBFallbackIconForEntry(NSRunningApplication *app, NSInteger sysI
         drawImg = [source imageWithSymbolConfiguration:cfg] ?: source;
     }
     NSSize s = drawImg.size;
-    CGFloat box = isTemplate ? 18.0 : 20.0;
-    CGFloat scale = (s.width > 0 && s.height > 0) ? MIN(box / s.width, box / s.height) : 1.0;
+    CGFloat scale = (s.width > 0 && s.height > 0) ? side / MAX(s.width, s.height) : 1.0;
     NSSize drawn = NSMakeSize(s.width * scale, s.height * scale);
-    [drawImg drawInRect:NSMakeRect((canvasW - drawn.width) / 2.0, (canvasH - drawn.height) / 2.0, drawn.width, drawn.height)
+    [drawImg drawInRect:NSMakeRect((side - drawn.width) / 2.0, (side - drawn.height) / 2.0, drawn.width, drawn.height)
                fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0 respectFlipped:YES hints:nil];
     [NSGraphicsContext restoreGraphicsState];
-    NSImage *out = [[NSImage alloc] initWithSize:NSMakeSize(canvasW, canvasH)];
+    NSImage *out = [[NSImage alloc] initWithSize:rep.size];
     [out addRepresentation:rep];
     out.template = NO;
     return out;
@@ -660,6 +669,49 @@ static id MBMain(id (^work)(void)) {
     dispatch_sync(dispatch_get_main_queue(), ^{ value = work(); });
     return value;
 }
+// A capture includes the full menu bar height. Trim it once for the panel and layout editor.
+static NSBitmapImageRep *MBTrimCapture(NSBitmapImageRep *rep) {
+    CGImageRef image=rep.CGImage;
+    if(!image)return rep;
+    size_t width=CGImageGetWidth(image), height=CGImageGetHeight(image);
+    CGContextRef ctx=CGBitmapContextCreate(NULL,width,height,8,0,NULL,(CGBitmapInfo)kCGImageAlphaOnly);
+    if(!ctx)return rep;
+    CGContextDrawImage(ctx,CGRectMake(0,0,width,height),image);
+    const uint8_t *alpha=CGBitmapContextGetData(ctx);
+    size_t stride=CGBitmapContextGetBytesPerRow(ctx);
+    size_t left=width,top=height,right=0,bottom=0;
+    for(size_t y=0;y<height;y++)for(size_t x=0;x<width;x++) {
+        if(!alpha[y*stride+x])continue;
+        left=MIN(left,x);right=MAX(right,x+1);
+        top=MIN(top,y);bottom=MAX(bottom,y+1);
+    }
+    CGContextRelease(ctx);
+    if(right<=left || bottom<=top)return rep;
+    // Fit wide glyphs such as Wi-Fi in the same square as app icons.
+    // Longer status text keeps its natural aspect ratio.
+    size_t span=right-left;
+    if(span<=height && span>bottom-top) {
+        size_t margin=(span-(bottom-top))/2;
+        size_t start=top>margin ? top-margin : 0;
+        top=MIN(start,height-span);
+        bottom=top+span;
+    }
+    if(!left && !top && right==width && bottom==height)return rep;
+    CGImageRef cropped=CGImageCreateWithImageInRect(image,CGRectMake(left,top,right-left,bottom-top));
+    if(!cropped)return rep;
+    NSBitmapImageRep *result=[[NSBitmapImageRep alloc] initWithCGImage:cropped];
+    CGImageRelease(cropped);
+    return result ?: rep;
+}
+static NSImage *MBCapturedIcon(CGImageRef image) {
+    if(!image)return nil;
+    NSBitmapImageRep *rep=MBTrimCapture([[NSBitmapImageRep alloc] initWithCGImage:image]);
+    if(!rep)return nil;
+    rep.size=NSMakeSize(MBPanelIconSize*rep.pixelsWide/rep.pixelsHigh,MBPanelIconSize);
+    NSImage *icon=[[NSImage alloc] initWithSize:rep.size];
+    [icon addRepresentation:rep];
+    return icon;
+}
 static NSString *MBPNG(NSImage *image) {
     if (!image) return @"";
     NSBitmapImageRep *rep = nil;
@@ -823,9 +875,10 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 @implementation MBItemButton
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
-    if(self.hoverArea)[self removeTrackingArea:self.hoverArea];
-    self.hoverArea=[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited|NSTrackingActiveAlways|NSTrackingInVisibleRect owner:self userInfo:nil];
-    [self addTrackingArea:self.hoverArea];
+    if(!self.hoverArea) {
+        self.hoverArea=[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited|NSTrackingActiveAlways|NSTrackingInVisibleRect owner:self userInfo:nil];
+        [self addTrackingArea:self.hoverArea];
+    }
     if(self.hovered && self.window) {
         NSPoint pt=[self convertPoint:[self.window convertPointFromScreen:NSEvent.mouseLocation] fromView:nil];
         if(!NSPointInRect(pt,self.visibleRect)) {
@@ -865,8 +918,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
             }
             NSSize size=img.size;
             if(size.width>0 && size.height>0) {
-                // Captured status windows include full menu-bar vertical margin; keep 1:1 native scale up to 38pt.
-                CGFloat maxW=isTemplate?22.0:46.0,maxH=isTemplate?20.0:38.0;
+                CGFloat maxW=isTemplate?22.0:46.0,maxH=isTemplate?20.0:MBPanelIconSize;
                 CGFloat scale=MIN(1.0,MIN(maxW/size.width,maxH/size.height));
                 NSSize drawn=NSMakeSize(size.width*scale,size.height*scale);
                 [NSGraphicsContext saveGraphicsState];
@@ -922,10 +974,10 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
             NSColor *tint=self.darkTheme?[NSColor colorWithWhite:1 alpha:0.9]:[NSColor colorWithWhite:0.08 alpha:0.88];
             img=[img imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithHierarchicalColor:tint]] ?: img;
         }
-        // A capture already has the status item's point size. NSButton's image cell shrinks it.
+        // Scale smaller tray images up too, but keep wide readings inside their button.
         NSSize size=img.size;
         if(size.width>0 && size.height>0) {
-            CGFloat scale=MIN(1.0,MIN(self.bounds.size.width/size.width,self.bounds.size.height/size.height));
+            CGFloat scale=MIN(self.bounds.size.width/size.width,MBPanelIconSize/size.height);
             NSSize drawn=NSMakeSize(size.width*scale,size.height*scale);
             [img drawInRect:NSMakeRect((self.bounds.size.width-drawn.width)/2,(self.bounds.size.height-drawn.height)/2,drawn.width,drawn.height) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
         }
@@ -973,7 +1025,6 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 @property NSMutableDictionary<NSArray *,NSImage *> *images;
 @property NSMutableDictionary<NSArray *,NSString *> *imageURLs;
 @property BOOL fallbackDark;
-@property CGFloat fallbackBarHeight;
 @property BOOL moving;
 @property BOOL activating;
 @property NSDictionary *temporaryItem;
@@ -1294,6 +1345,18 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     for (NSScreen *s in NSScreen.screens) if (NSPointInRect(p,NSMakeRect(s.frame.origin.x,NSMaxY(s.frame)-NSStatusBar.systemStatusBar.thickness,s.frame.size.width,NSStatusBar.systemStatusBar.thickness))) return YES;
     return NO;
 }
+- (void)updatePanelHoverAtScreenPoint:(NSPoint)point {
+    if(!NSPointInRect(point,self.panel.frame)){[self updateHoveredButton:nil];return;}
+    NSPoint windowPoint=[self.panel convertPointFromScreen:point];
+    for(MBItemButton *button in self.panelButtons) {
+        NSPoint local=[button convertPoint:windowPoint fromView:nil];
+        if(NSPointInRect(local,button.visibleRect)) {
+            [self updateHoveredButton:button];
+            return;
+        }
+    }
+    [self updateHoveredButton:nil];
+}
 - (void)event:(NSEvent *)event {
     if(self.moving || self.activating)return;
     BOOL motion=event.type==NSEventTypeMouseMoved || event.type==NSEventTypeScrollWheel;
@@ -1314,17 +1377,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         }
         [self contextMenu];
     }
-    if(motion && self.panel.presented) {
-        NSPoint winPt=[self.panel convertPointFromScreen:p];
-        MBItemButton *hit=nil;
-        if(NSPointInRect(p,self.panel.frame)) {
-            for(MBItemButton *b in self.panelButtons) {
-                NSPoint pt=[b convertPoint:winPt fromView:nil];
-                if(NSPointInRect(pt,b.visibleRect)){hit=b;break;}
-            }
-        }
-        [self updateHoveredButton:hit];
-    }
+    if(motion && self.panel.presented)[self updatePanelHoverAtScreenPoint:p];
     if(hover) {
         BOOL overControl=self.control.button.window && NSPointInRect(p,self.control.button.window.frame);
         if(overControl && !self.expanded && !self.panel.presented && !self.hoverTimer) self.hoverTimer=[NSTimer scheduledTimerWithTimeInterval:MAX(0.01,[self.settings[@"hoverDelay"] doubleValue]) target:self selector:@selector(hover:) userInfo:nil repeats:NO];
@@ -1439,24 +1492,11 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     return windows ?: @[];
 }
 - (NSArray *)items { return MBUsesMenuBarAgent() ? [self agentItems] : [self itemsFromWindows:[self statusWindows]]; }
-- (CGFloat)agentBarHeight {
-    for(NSDictionary *w in MBWindows()){
-        NSInteger layer=[w[(__bridge NSString *)kCGWindowLayer] integerValue];
-        NSString *owner=w[(__bridge NSString *)kCGWindowOwnerName] ?: @"";
-        if(layer==24 && [owner isEqualToString:@"MenuBarAgent"]){
-            CGRect r=MBRect(w);
-            if(r.size.height>=20.0 && r.size.height<=64.0)return r.size.height;
-        }
-    }
-    NSScreen *screen=self.control.button.window.screen ?: NSScreen.mainScreen;
-    CGFloat h=MAX(NSStatusBar.systemStatusBar.thickness, screen ? screen.safeAreaInsets.top : 0.0);
-    return MAX(24.0, MIN(38.0, h));
-}
-- (void)ensureFallbackIconForEntry:(NSDictionary *)entry app:(NSRunningApplication *)app dark:(BOOL)dark barHeight:(CGFloat)barHeight {
+- (void)ensureFallbackIconForEntry:(NSDictionary *)entry app:(NSRunningApplication *)app dark:(BOOL)dark {
     NSArray *identity=@[entry[@"id"],entry[@"pid"]];
     BOOL liveCaptured=[self.liveCapturedKeys containsObject:identity];
-    if([self.imageURLs[identity] length] && (liveCaptured || (self.fallbackDark==dark && fabs(self.fallbackBarHeight-barHeight)<0.5)))return;
-    NSImage *icon=MBFallbackIconForEntry(app,[entry[@"sysID"] integerValue],entry[@"name"],dark,barHeight);
+    if([self.imageURLs[identity] length] && (liveCaptured || self.fallbackDark==dark))return;
+    NSImage *icon=MBFallbackIconForEntry(app,[entry[@"sysID"] integerValue],entry[@"name"],dark);
     if(!icon)return;
     NSString *url=MBPNG(icon);
     if(!url.length)return;
@@ -1660,7 +1700,6 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         return [a[@"itemKey"] compare:b[@"itemKey"]];
     }];
     BOOL dark=[self panelIsDark];
-    CGFloat barHeight=[self agentBarHeight];
     NSMutableArray *items=[NSMutableArray arrayWithCapacity:sortedEntries.count];
     for(NSDictionary *entry in sortedEntries){
         BOOL movable=[entry[@"movable"] boolValue];
@@ -1669,7 +1708,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         NSString *section=(!alwaysEnabled && [saved isEqualToString:@"alwaysHidden"]) ? @"hidden" : saved;
         NSString *bundle=entry[@"bundle"] ?: @"";
         NSRunningApplication *app=bundle.length ? runningByBundle[bundle] : nil;
-        if(!entry[@"ownID"])[self ensureFallbackIconForEntry:entry app:app dark:dark barHeight:barHeight];
+        if(!entry[@"ownID"])[self ensureFallbackIconForEntry:entry app:app dark:dark];
         NSArray *identity=@[entry[@"id"],entry[@"pid"]];
         [items addObject:@{
             @"id":entry[@"id"],@"pid":entry[@"pid"],@"name":entry[@"name"],@"owner":entry[@"owner"],
@@ -1678,7 +1717,6 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         }];
     }
     self.fallbackDark=dark;
-    self.fallbackBarHeight=barHeight;
     return items;
 }
 - (NSArray *)itemsFromWindows:(NSArray *)windows {
@@ -1757,13 +1795,18 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
         [self renderPanel];
     } else self.panelItems=nil;
 }
+- (NSArray *)itemsForPanel:(NSArray *)items {
+    if(self.searchMode)return items;
+    return [items filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"section == 'hidden'"]];
+}
 - (void)reconcilePanel:(NSArray *)items {
     if(!self.panel.presented || self.itemListUnavailable || self.panelNotice)return;
-    // Capture events update images in place. Rebuild only when a button changes.
-    BOOL changed=self.panelItems==nil || self.panelItems.count!=items.count;
-    for(NSUInteger i=0;!changed && i<items.count;i++){
+    // Visible status text can change every sample without affecting the hidden strip.
+    NSArray *previous=[self itemsForPanel:self.panelItems], *current=[self itemsForPanel:items];
+    BOOL changed=previous==nil || previous.count!=current.count;
+    for(NSUInteger i=0;!changed && i<current.count;i++){
         for(NSString *key in @[@"id",@"pid",@"name",@"owner",@"section",@"width"]){
-            if(![self.panelItems[i][key] isEqual:items[i][key]]){changed=YES;break;}
+            if(![previous[i][key] isEqual:current[i][key]]){changed=YES;break;}
         }
     }
     self.panelItems=items;
@@ -1854,13 +1897,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
             if(img){
                 if(CGImageGetWidth(img)>0 && CGImageGetHeight(img)>0){
                     CGImageRef cleaned=MBStripMenuBarBackground(img);
-                    CGImageRef useImg=cleaned ?: img;
-                    NSBitmapImageRep *rep=[[NSBitmapImageRep alloc] initWithCGImage:useImg];
-                    if(rep){
-                        rep.size=NSMakeSize(rect.size.width,rect.size.height);
-                        result=[[NSImage alloc] initWithSize:NSMakeSize(rect.size.width,rect.size.height)];
-                        [result addRepresentation:rep];
-                    }
+                    result=MBCapturedIcon(cleaned ?: img);
                     if(cleaned)CGImageRelease(cleaned);
                 }
                 CGImageRelease(img);
@@ -1925,8 +1962,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
             CFArrayRef windows=CFArrayCreate(NULL,&window,1,NULL);
             CGImageRef image=capture(CGRectNull,windows,kCGWindowImageBoundsIgnoreFraming|kCGWindowImageBestResolution);
             CFRelease(windows);
-            CGFloat width=[item[@"width"] doubleValue];
-            NSImage *result=image?[[NSImage alloc] initWithCGImage:image size:NSMakeSize(width,CGImageGetHeight(image)*width/CGImageGetWidth(image))]:nil;
+            NSImage *result=MBCapturedIcon(image);
             if(image)CGImageRelease(image);
             NSString *url=MBPNG(result);
             dispatch_async(dispatch_get_main_queue(),^{
@@ -1949,9 +1985,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
 }
 - (void)capturePanelItems {
     if(self.capturing || !self.panel.presented)return;
-    NSArray *items=self.panelItems;
-    if(!self.searchMode)items=[items filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"section == 'hidden'"]];
-    [self captureItems:items missingOnly:NO];
+    [self captureItems:[self itemsForPanel:self.panelItems] missingOnly:NO];
 }
 - (BOOL)panelIsDark {
     NSAppearance *effective=([self.control.button respondsToSelector:@selector(effectiveAppearance)] ? self.control.button.effectiveAppearance : nil) ?: NSApp.effectiveAppearance;
@@ -2041,9 +2075,8 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     NSString *query=self.searchMode ? (self.search.stringValue ?: @"") : @"";
     NSScreen *screen=self.control.button.window.screen ?: NSScreen.mainScreen;
     NSMutableArray *items=[NSMutableArray new];CGFloat naturalWidth=16;
-    for(NSDictionary *item in self.panelItems) {
+    for(NSDictionary *item in [self itemsForPanel:self.panelItems]) {
         if([item[@"toggle"] boolValue])continue;
-        if(!self.searchMode && ![item[@"section"] isEqual:@"hidden"])continue;
         if(query.length && [item[@"name"] rangeOfString:query options:NSCaseInsensitiveSearch].location==NSNotFound && [item[@"owner"] rangeOfString:query options:NSCaseInsensitiveSearch].location==NSNotFound)continue;
         [items addObject:item];naturalWidth+=MAX(32,MIN(160,[item[@"width"] doubleValue]+8))+2;
     }
@@ -2092,6 +2125,8 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
             if(entered)[strong updateHoveredButton:target];
             else if(strong.hoveredButton==target)[strong updateHoveredButton:nil];
         };
+        // Both the tracking area and motion hit test use visibleRect, which can span the entire scroll view without clipping.
+        button.clipsToBounds=YES;
         button.focusRingType=NSFocusRingTypeNone;
         button.bordered=NO;button.bezelStyle=NSBezelStyleRegularSquare;button.font=[NSFont systemFontOfSize:13];button.imageScaling=NSImageScaleProportionallyDown;
         button.darkTheme=dark;
@@ -2137,6 +2172,7 @@ static NSStatusItem *MBCreateStatusItem(NSString *name, CGFloat length, NSNumber
     } else {[self.search removeFromSuperview];self.search=nil;}
     [self positionPanel:NSMakeSize(width,height)];
     if(self.panel.contentView!=content)self.panel.contentView=content;
+    if(self.panel.presented)[self updatePanelHoverAtScreenPoint:NSEvent.mouseLocation];
     [self.panel invalidateShadow];
 }
 - (void)positionPanel:(NSSize)size {

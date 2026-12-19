@@ -1,14 +1,14 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.5.3
+### Changes in v0.5.4
 
-- Allow the menu bar expand arrow to be reordered within the visible section while keeping it available for expanding hidden items.
-- Reject attempts to move the arrow into hidden sections on supported macOS versions.
+- Improve menu bar layout and overflow previews with consistent 24-point icons and original application artwork where available.
+- Fix overflow panel hover highlights when icons or status readings refresh.
 
 ### 中文
 
-- 支持在菜单栏可见区调整展开箭头的位置，并保持展开隐藏图标的入口可用。
-- 在受支持的 macOS 版本上阻止将展开箭头移入隐藏分区。
+- 改进菜单栏布局和展开栏预览，统一使用 24 点图标，并在可用时显示应用原始图标。
+- 修复图标或状态读数刷新时展开栏悬停高亮异常。
 
 ### Upgrade notice / 升级说明
 
@@ -28,7 +28,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.5.3-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.5.4-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 
