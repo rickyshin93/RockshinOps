@@ -26,6 +26,8 @@
 
 ## Done
 
+- 2026-12-19 — Published [v0.5.3](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.3) with a reorderable, always-visible menu bar expand arrow. [Four-platform release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/50457389530) passed. Physical dragging, restart persistence and macOS 15/26 verification remain in Doing.
+
 - 2026-12-19 — Published [v0.5.2](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.2) with menu bar identification, recovery, click safety and preview fixes. [Four-platform release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/50456086983) passed. Physical menu-bar interaction, restart persistence and macOS 15/26 remain in Doing.
 - 2026-12-19 — Published [v0.5.1](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.1): independent battery/disk menu visibility, retained expand button, duplicate input-method filtering, and certificate-scoped on-demand charge helper. [Four-platform Release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/50438280888) passed, including both public macOS signatures. [Real Mac 75% write](.logs/charge-051/acceptance-75.log), clean idle exit and [repeat write to 50%](.logs/charge-051/acceptance-restored.log) passed without repeated authorization. Physical bar order is managed by macOS 27; multi-display and sleep/wake remain open.
 - 2026-12-19 — Published [v0.5.0](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.0) with shared battery controls, custom charge limits, an on-demand helper, menu bar styles and alerts. [Four-platform release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/50333425531) passed; hardware and installed upgrade boundaries remain in Doing.
