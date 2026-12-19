@@ -1209,7 +1209,6 @@ button.app-row:hover { @apply bg-fill;  }
 .menu-strip[data-bar-theme="light"] .menu-fixed-divider { background: rgb(0 0 0 / .16); }
 .menu-strip[data-bar-theme="light"] .menu-empty { color: #5b6472; }
 .menu-item img { width: auto; max-width: 180px; object-fit: contain; pointer-events: none; user-select: none; -webkit-user-drag: none; }
-.menu-item .menu-icon-placeholder { width: 24px; height: 24px; }
 .menu-strip[data-bar-theme="dark"] [data-toggle] img, .menu-drag-preview[data-bar-theme="dark"][data-toggle] img { filter: invert(1); }
 .menu-item span { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-empty { color: white; font-size: var(--text-body); margin: auto; }

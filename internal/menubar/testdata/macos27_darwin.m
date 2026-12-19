@@ -27,7 +27,12 @@ static NSArray<NSString *> *lastAllowedBundles = nil;
 static int mockAXPressCount = 0;
 static int mockAXPressFail = 0;
 static CGImageRef captureImage;
+static dispatch_semaphore_t captureGate;
 static CGImageRef mockCapture(CGRect rect,CFArrayRef windows,CGWindowImageOption options) {
+    if(captureGate){
+        dispatch_semaphore_wait(captureGate,DISPATCH_TIME_FOREVER);
+        return NULL;
+    }
     return CGImageRetain(captureImage);
 }
 static void *mockSymbol(void *handle,const char *name) {
@@ -166,10 +171,10 @@ static AXError mockAXPerformAction(AXUIElementRef element, CFStringRef action) {
 }
 
 #define MB_CUSTOM_AGENT_SLOTS 1
-static NSArray *nextSlots;
+static NSArray *nextSlots,*settledSlots;
 static NSArray<NSDictionary *> *MBScanAgentSlots(void) {
     NSArray *slots=mockSlots;
-    if(nextSlots){mockSlots=nextSlots;nextSlots=nil;}
+    if(nextSlots){mockSlots=nextSlots;nextSlots=settledSlots;settledSlots=nil;}
     return slots;
 }
 
@@ -217,8 +222,16 @@ static NSArray *MBOwnItems(void) { return mockOwnItems ?: @[]; }
 #define MB_CUSTOM_AGENT_DRAG 1
 static int mockDrags;
 static BOOL mockIgnoreDrag;
+static BOOL revealDrag;
 static BOOL MBDragAgentItem(CGRect frame, pid_t pid, CGPoint to) {
     mockDrags++;
+    if(revealDrag){
+        if(pid!=301 || CGRectGetMidX(frame)!=1213 || to.x<940 || to.x>=953)return NO;
+        NSMutableDictionary *revealed=[mockSlots.lastObject mutableCopy];
+        revealed[@"x"]=@900;
+        if(!mockIgnoreDrag)mockSlots=@[mockSlots.firstObject,revealed];
+        return YES;
+    }
     if(pid!=getpid() || CGRectGetMidY(frame)!=16 || to.y!=16)return NO;
     NSMutableDictionary *disk=[mockSlots[0] mutableCopy], *charge=[mockSlots[1] mutableCopy];
     if(CGRectGetMidX(frame)==900 && to.x>=780 && to.x<817){
@@ -285,6 +298,119 @@ static BOOL captureFinished(MBManager *subject) {
     return !subject.capturing;
 }
 
+// A reveal must target the physical left edge, independent of saved panel order.
+static int checkTransitions(NSArray *slots,NSDictionary *settings){
+    manager=[MBManager new];
+    [manager.sections27 removeAllObjects];[manager.order27 removeAllObjects];
+    manager.settings=settings;
+    manager.control=(id)[MockControlItem27 new];
+    NSString *group=@"app:com.tencent.xinWeChat";
+    NSMutableDictionary *chat=[slots[0] mutableCopy];
+    chat[@"x"]=@1200;chat[@"identifier"]=@"StableIcon";
+    NSDictionary *other=slots[1];
+    manager.sections27[group]=@"hidden";
+    manager.sections27[@"sys:6"]=@"hidden";
+    NSArray *order=@[[group stringByAppendingString:@"::StableIcon"],@"sys:6"];
+    manager.order27=order.mutableCopy;
+    mockSlots=@[other];
+    NSArray *items=[manager agentItems];
+    NSDictionary *selected=findItem(items,@"WeChat");
+    if(!selected || [items indexOfObject:selected]>[items indexOfObject:findItem(items,@"Wi-Fi")])return 121;
+    // The first live frame looks leftmost, then the system restores the old position.
+    NSMutableDictionary *transient=chat.mutableCopy;
+    transient[@"x"]=@900;
+    nextSlots=@[other,transient];settledSlots=@[other,chat];
+    revealDrag=YES;
+    int start=mockDrags;
+    __block NSString *error=nil;
+    __block BOOL revealed=NO;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        NSString *result=[manager showItem:selected[@"id"] pid:selected[@"pid"] click:NO];
+        dispatch_async(dispatch_get_main_queue(),^{error=result;revealed=YES;});
+    });
+    NSDate *limit=[NSDate dateWithTimeIntervalSinceNow:2];
+    while(!revealed && limit.timeIntervalSinceNow>0)
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+    if(!revealed || error.length || mockDrags!=start+1 || CGRectGetMinX(manager.temporaryFrame)!=900 ||
+       ![manager.order27 isEqual:order] || ![manager.sections27[group] isEqual:@"hidden"]){
+        fprintf(stderr,"temporary reveal failed to move left: %s, drags=%d\n",error.UTF8String,mockDrags-start);return 122;
+    }
+    id previous=manager.assessmentAssertion;
+    deferAssessment=YES;
+    __block NSString *failure=nil;
+    __block BOOL finished=NO;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        NSString *result=[manager restoreTemporaryItem];
+        dispatch_async(dispatch_get_main_queue(),^{failure=result;finished=YES;});
+    });
+    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:2];
+    while(!finished && deadline.timeIntervalSinceNow>0){
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+        if(finishAssessment){
+            if(!manager.temporaryItem)return 133;
+            finishAssessment(nil,[NSError errorWithDomain:@"MockAssessment" code:403 userInfo:nil]);
+            finishAssessment=nil;
+        }
+    }
+    deferAssessment=NO;
+    if(!failure.length || !manager.temporaryItem || manager.assessmentAssertion!=previous)return 123;
+    [manager refreshIcons];
+    if(manager.temporaryItem || [lastAllowedBundles containsObject:@"com.tencent.xinWeChat"])return 124;
+    if([manager showItem:selected[@"id"] pid:selected[@"pid"] click:NO].length || mockDrags!=start+1)return 125;
+    [manager restoreTemporaryItem];
+    mockSlots=@[other,chat];mockIgnoreDrag=YES;
+    if(![manager showItem:selected[@"id"] pid:selected[@"pid"] click:NO].length || manager.temporaryItem || mockDrags!=start+2)return 126;
+    mockIgnoreDrag=NO;revealDrag=NO;
+    mockSlots=@[other,transient];
+    [manager expand];
+    if([manager showItem:selected[@"id"] pid:selected[@"pid"] click:NO].length || manager.expanded ||
+       !manager.temporaryItem || mockDrags!=start+2)return 136;
+    [manager restoreTemporaryItem];
+    mockRejectAssessment=YES;
+    if(![manager showItem:selected[@"id"] pid:selected[@"pid"] click:NO].length || manager.temporaryItem)return 127;
+    mockRejectAssessment=NO;
+    [manager.sections27 removeAllObjects];[manager.order27 removeAllObjects];
+    [manager expand];
+    mockRejectAssessment=YES;
+    NSDictionary *rejected=moveTo(findItem([manager agentItems],@"WeChat"),@"hidden",nil);
+    if(![rejected[@"error"] length] || manager.sections27[group] || manager.order27.count || !manager.expanded)return 128;
+    mockRejectAssessment=NO;
+    [manager collapse];
+    mockSlots=@[];
+    [manager agentItems];
+    chat[@"identifier"]=@"";chat[@"title"]=@"First";chat[@"element"]=[NSObject new];
+    NSMutableDictionary *second=chat.mutableCopy;second[@"title"]=@"Second";second[@"x"]=@1250;second[@"element"]=[NSObject new];
+    mockSlots=@[chat,second];
+    NSDictionary *first=findItem([manager agentItems],@"First");
+    mockSlots=@[second];
+    int presses=mockAXPressCount;
+    if(!first || ![manager showItem:first[@"id"] pid:first[@"pid"] click:YES].length || mockAXPressCount!=presses)return 129;
+    mockAXTrusted=NO;manager.sections27[@"sys:6"]=@"hidden";
+    NSDictionary *wifi=findItem([manager agentItems],@"Wi-Fi");
+    if([manager showItem:wifi[@"id"] pid:wifi[@"pid"] click:NO].length)return 130;
+    mockPopupWindows=@[@{(__bridge NSString *)kCGWindowOwnerPID:@201,(__bridge NSString *)kCGWindowNumber:@123,
+                         (__bridge NSString *)kCGWindowLayer:@(NSPopUpMenuWindowLevel)}];
+    if(![manager temporaryInterfaceVisible])return 131;
+    mockPopupWindows=nil;
+    if([manager temporaryInterfaceVisible])return 132;
+    [manager restoreTemporaryItem];mockAXTrusted=YES;
+    mockScreenRecording=YES;
+    mockSlots=@[other];
+    manager.settings=@{@"captureTimeoutSeconds":@1};
+    manager.lastError=@"";
+    captureGate=dispatch_semaphore_create(0);
+    [manager captureAgentItems:[manager agentItems] missingOnly:NO];
+    if(!manager.capturing)return 134;
+    deadline=[NSDate dateWithTimeIntervalSinceNow:2];
+    while(manager.capturing && deadline.timeIntervalSinceNow>0)
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+    dispatch_semaphore_signal(captureGate);
+    if(manager.capturing || ![manager.lastError isEqual:@"部分菜单栏图标捕获超时，可点击刷新重试。"])return 135;
+    mockScreenRecording=NO;
+    [manager stop];
+    return 0;
+}
+
 static int checkRestoration(NSArray *slots, NSDictionary *settings) {
     NSDictionary *wifi=nil,*battery=nil;
     for(NSDictionary *slot in slots){
@@ -296,7 +422,7 @@ static int checkRestoration(NSArray *slots, NSDictionary *settings) {
     manager=[MBManager new];
     for(MockRunningApp27 *app in mockApps)if(app.processIdentifier==301)app.icon=MBControlImage();
     mockSlots=@[wifi];
-    [manager apply:@{@"settings":settings,@"strings":@{}}];
+    [manager apply:@{@"settings":settings,@"strings":@{@"电池":@"Battery"}}];
     NSDictionary *cold=findItem([manager agentItems],@"WeChat");
     int presses=mockAXPressCount;
     NSString *error=[manager showItem:cold[@"id"] pid:cold[@"pid"] click:YES];
@@ -700,10 +826,13 @@ int main(void) {
         }
 
         // 6. Temporary single-item reveal via showItem:pid:click:NO
+        // The synthetic overflow indicator covers WeChat in the discovery fixture.
+        nextSlots=[allLiveSlots filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"identifier != %@",@"menu-bar-overflow-indicator"]];
         NSString *revealErr = [manager showItem:cachedWeChat[@"id"] pid:cachedWeChat[@"pid"] click:NO];
         if (revealErr.length || ![lastAllowedBundles containsObject:@"com.tencent.xinWeChat"] || [lastAllowedSystem containsObject:@0]) {
             fprintf(stderr, "temporary reveal failed: err=%s bundles=%s\n", revealErr.UTF8String, lastAllowedBundles.description.UTF8String); return 17;
         }
+        mockSlots=afterHide;
         // Restore re-conceals WeChat
         [manager restoreTemporaryItem];
         if ([lastAllowedBundles containsObject:@"com.tencent.xinWeChat"]) {
@@ -737,7 +866,7 @@ int main(void) {
         MBManager *restarted = [MBManager new];
         [restarted apply:@{@"settings": settings, @"strings": @{}}];
         NSArray *restartedItems = [restarted state][@"items"];
-        if (![findItem(restartedItems, @"WeChat")[@"section"] isEqualToString:@"hidden"] || ![findItem(restartedItems, @"Battery")[@"section"] isEqualToString:@"alwaysHidden"]) {
+        if (![findItem(restartedItems, @"WeChat")[@"section"] isEqualToString:@"hidden"] || ![findItem(restartedItems, @"电池")[@"section"] isEqualToString:@"alwaysHidden"]) {
             fprintf(stderr, "restarted manager must reconstruct concealed items from saved layout\n"); return 23;
         }
         [restarted stop];
@@ -751,7 +880,7 @@ int main(void) {
         NSDictionary *savedChat = findItem(limited, @"WeChat");
         if ([limitedState[@"accessibility"] boolValue] || limited.count != 4 ||
             ![savedChat[@"section"] isEqual:@"hidden"] ||
-            ![findItem(limited, @"Battery")[@"section"] isEqual:@"alwaysHidden"]) {
+            ![findItem(limited, @"电池")[@"section"] isEqual:@"alwaysHidden"]) {
             fprintf(stderr, "saved hidden groups disappeared without AX: count=%lu\n", (unsigned long)limited.count); return 30;
         }
         int previousPressCount = mockAXPressCount;
@@ -779,6 +908,8 @@ int main(void) {
 
         int result=checkRestoration(allLiveSlots,settings);
         if(result)return result;
+        result=checkTransitions(allLiveSlots,settings);
+        if(result)return result;
 
         // 11. Verify MBStripMenuBarBackground strips opaque light-grey menu bar backdrop
         // for both monochrome glyphs and colorful icons with white interiors.
@@ -797,7 +928,7 @@ int main(void) {
             }
             CGContextRef mctx = CGBitmapContextCreate(monoBuf, W, H, 8, W * 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
             CGImageRef mSrc = CGBitmapContextCreateImage(mctx);
-            CGImageRef mOut = MBStripMenuBarBackground(mSrc);
+            CGImageRef mOut = MBStripMenuBarBackground(mSrc,NO);
             NSImage *icon=MBCapturedIcon(mOut);
             NSImageRep *preview=icon.representations.firstObject;
             if(!NSEqualSizes(icon.size,NSMakeSize(24,24)) || preview.pixelsWide!=12 || preview.pixelsHigh!=12) {
@@ -826,7 +957,7 @@ int main(void) {
             }
             CGContextRef cctx = CGBitmapContextCreate(colBuf, W, H, 8, W * 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
             CGImageRef cSrc = CGBitmapContextCreateImage(cctx);
-            CGImageRef cOut = MBStripMenuBarBackground(cSrc);
+            CGImageRef cOut = MBStripMenuBarBackground(cSrc,NO);
             uint8_t *cCheck = calloc(W * H, 4);
             CGContextRef cc2 = CGBitmapContextCreate(cCheck, W, H, 8, W * 4, cs, (CGBitmapInfo)kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
             CGContextDrawImage(cc2, CGRectMake(0, 0, W, H), cOut);
@@ -835,6 +966,32 @@ int main(void) {
                     cCheck[3], cCheck[(12 * W + 20) * 4 + 3], cCheck[(20 * W + 20) * 4 + 3]); return 25;
             }
             CGContextRelease(cc2); free(cCheck); CGImageRelease(cOut); CGImageRelease(cSrc); CGContextRelease(cctx); free(colBuf);
+            // A fixed activity badge exposes just the colored glyph and a slice
+            // of its full-width, dark system highlight.
+            CGContextRef badge=CGBitmapContextCreate(NULL,W,H,8,W*4,cs,(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+            CGContextSetRGBFillColor(badge,0.78,0.84,0.92,1);
+            CGContextFillRect(badge,CGRectMake(0,0,W,H));
+            CGContextSetRGBFillColor(badge,0.25,0.25,0.25,1);
+            CGContextFillRect(badge,CGRectMake(0,5,W,30));
+            CGContextSetRGBFillColor(badge,0.35,0.45,1,1);
+            CGContextFillRect(badge,CGRectMake(3,12,34,16));
+            CGContextSetRGBFillColor(badge,0.25,0.25,0.25,1);
+            CGContextFillRect(badge,CGRectMake(6,15,28,10));
+            CGImageRef source=CGBitmapContextCreateImage(badge);
+            CGImageRef glyph=MBStripMenuBarBackground(source,YES);
+            NSBitmapImageRep *pixels=[[NSBitmapImageRep alloc] initWithCGImage:glyph];
+            if([pixels colorAtX:0 y:0].alphaComponent>0 || [pixels colorAtX:1 y:10].alphaComponent>0 ||
+               [pixels colorAtX:20 y:20].alphaComponent>0 ||
+               [pixels colorAtX:4 y:20].blueComponent<0.9 || [pixels colorAtX:4 y:20].alphaComponent<0.9){
+                fprintf(stderr,"activity glyph lost its color or retained the opaque gray highlight\n");return 119;
+            }
+            CGImageRef appIcon=MBStripMenuBarBackground(source,NO);
+            NSBitmapImageRep *appPixels=[[NSBitmapImageRep alloc] initWithCGImage:appIcon];
+            if([appPixels colorAtX:20 y:20].alphaComponent<0.9){
+                fprintf(stderr,"activity cleanup affected ordinary app artwork\n");return 120;
+            }
+            CGImageRelease(appIcon);
+            CGImageRelease(glyph);CGImageRelease(source);CGContextRelease(badge);
             CGColorSpaceRelease(cs);
         }
 

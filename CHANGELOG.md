@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.6
+
+- Improve temporary menu bar icon placement on macOS 27 and preserve the hidden panel layout.
+- Fix stale icon frame cropping and refine visible and hidden icon previews.
+
+### 中文
+
+- 改进 macOS 27 菜单栏图标临时显示的位置，保持隐藏栏布局稳定。
+- 修复旧图标坐标导致的裁切问题，调整可见区与隐藏区的图标预览。
+
 ## 0.5.5
 
 - Preserve charge limits and temporary top-up state across built-in updates and deferred restarts, while respecting external changes.

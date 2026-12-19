@@ -1,4 +1,9 @@
 {
+  "时钟": "Clock",
+  "输入源": "Input Sources",
+  "声音": "Sound",
+  "屏幕镜像": "Screen Mirroring",
+  "控制中心": "Control Center",
   "仅可左右移动": "Move left or right only",
   "展开按钮只能在可见区内移动。": "The expand button can only move within Visible.",
   "此版本未包含限充助手。": "This build does not include the charge helper.",

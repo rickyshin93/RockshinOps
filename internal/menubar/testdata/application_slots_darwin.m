@@ -56,6 +56,10 @@ int main(void){@autoreleasepool{
     CGPoint point=CGPointMake(1284,16.5);
     if(!MBAgentHitMatches(point,900002,network))return 4;
     if(MBAgentHitMatches(point,900001,network) || MBAgentHitMatches(point,900002,CGRectOffset(network,3,0)))return 5;
+    // The old frame can miss the center altogether. Require the same element in the fresh slot.
+    fixtureHit=node(900002,@"AXMenuBarItem",CGRectMake(1178,4.5,68,24),@{});
+    if(!MBAgentHitMatches(point,900002,network))return 15;
+    if(MBAgentHitMatches(point,900002,CGRectOffset(network,3,0)))return 16;
     // When window enumeration is empty the agent's extras bar still wraps apps.
     fixtureAgent=@{@"AXExtrasMenuBar":@{@"AXChildren":groups}};
     NSArray *extras=MBScanAgentSlots();
@@ -75,5 +79,23 @@ int main(void){@autoreleasepool{
     NSDictionary *wrong=node(900002,@"AXApplication",CGRectNull,@{@"AXExtrasMenuBar":@{@"AXChildren":@[other]}});
     fixtureAgent=@{@"AXWindows":@[@{@"AXChildren":@[node(getpid(),@"AXGroup",network,@{@"AXChildren":@[wrong]})]}]};
     if(MBScanAgentSlots().count)return 7;
+    // Inserting a system indicator shifts the bar left. A wide status button's
+    // previous frame can still contain the new center and overlap the next disk.
+    CGRect current=CGRectMake(1135,0,88,33),stale=CGRectMake(1178,4.5,68,24);
+    fixtureAgent=@{@"AXWindows":@[@{@"AXChildren":@[appSlot(900002,current,stale)]}]};
+    NSDictionary *shifted=MBScanAgentSlots().firstObject;
+    CGRect crop=MBAgentCaptureRect(MBAgentRect(shifted),CGRectMake(0,0,1728,33));
+    if(!CGRectEqualToRect(crop,current)){
+        fprintf(stderr,"network preview crosses disk boundary by %.1f points\n",CGRectGetMaxX(crop)-CGRectGetMaxX(current));return 11;
+    }
+    fixtureHit=node(900002,@"AXMenuBarItem",stale,@{});
+    if(!MBAgentHitMatches(CGPointMake(1179,16.5),900002,current))return 12;
+    fixtureHit=node(900002,@"AXMenuBarItem",stale,@{@"AXTitle":@"another button"});
+    if(MBAgentHitMatches(CGPointMake(1179,16.5),900002,current))return 13;
+    for(NSString *role in @[@"AXButton",@"AXMenuBarItem"]){
+        NSDictionary *direct=node(900002,role,stale,@{});
+        fixtureAgent=@{@"AXWindows":@[@{@"AXChildren":@[node(getpid(),@"AXGroup",current,@{@"AXChildren":@[direct]})]}]};
+        if(!CGRectEqualToRect(MBAgentRect(MBScanAgentSlots().firstObject),current))return 14;
+    }
     return 0;
 }}

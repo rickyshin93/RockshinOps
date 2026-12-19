@@ -145,6 +145,11 @@ static int checkPanelHover(void) {
     fresh[11]=@{@"id":@12,@"pid":@42,@"name":@"Disk updated",@"owner":@"App",@"section":@"visible",@"width":@64};
     [manager reconcilePanel:fresh.copy];
     if(manager.hoveredButton!=last || !last.hovered){puts("FAIL: visible item update reset panel hover");return 1;}
+    // Same percentage and width, different plug artwork. Keep the active hit target.
+    NSImage *plug=[[FixtureIcon alloc] initWithSize:NSMakeSize(24,24)];
+    manager.images[@[@11,@42]]=plug;
+    [manager reconcilePanel:fresh.copy];
+    if(manager.hoveredButton!=last || last.image!=plug || !last.hovered){puts("FAIL: stale panel artwork");return 1;}
     fresh[10]=@{@"id":@11,@"pid":@42,@"name":@"Updated",@"owner":@"App",@"section":@"hidden",@"width":@38};
     [manager reconcilePanel:fresh.copy];
     if(![manager.hoveredButton.itemTitle isEqual:@"Updated"] || !manager.hoveredButton.hovered || last.hovered) {
