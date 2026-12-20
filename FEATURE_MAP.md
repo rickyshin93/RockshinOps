@@ -12,7 +12,7 @@ The main WebView uses `#navigation [data-page]` to select a page. `src/main.ts` 
 | Wi-Fi, Bluetooth, sound | `devices` | `src/devices-view.ts`, `device_connectivity.go` |
 | External displays (macOS) | `devices` → `[data-display-keys]`, `[data-display-control]` | `src/devices-view.ts`, `src/main.ts`, `device_connectivity.go`, `internal/displays/` |
 | Quick Cleanup, space and trash | `cleanup` | `src/cleanup-view.tsx`, `src/space-view.tsx`, `cleanup.go`, `space.go` |
-| Menu bar and native tray | `menubar`, `.menu-strip[data-section="visible"] [data-toggle]` for the expand arrow, native status item | `src/menu-bar-view.tsx`, `src/menu-bar-layout.ts`, `internal/menubar/native_darwin.m`, `menu_bar.go`, `tray_publisher.go`, `main.go` |
+| Menu bar and native tray | `menubar`, `.menu-strip[data-section="visible"] [data-toggle]` for the expand arrow, native status item | `src/menu-bar-view.tsx`, `src/menu-bar-layout.ts`, `internal/menubar/native_darwin.m`, `menu_bar.go`, `tray_publisher.go`, `desktop_tray.go`, `desktop.go` |
 | Keep Awake (macOS) | Tray → Keep Awake → Automatic Sessions… or Keep Awake with Lid Closed… during a session. End Current Session in either menu. | `keep_awake.go`, `keep_awake_rules.go`, `keep_awake_darwin.go`, `keep_awake_darwin.m`, `keep_awake_lid*.go` |
 | Launcher | `launcher` settings, shortcut opens `launcher.html`, `#launcher-input`, `[data-kind]`, Enter confirms, Esc cancels | `src/launcher.ts`, `launcher.go`, `launcher_actions.go`, `launcher_conversion.go`, `launcher_usage.go`, `internal/fileindex/` |
 | Clipboard and calculator | `clipboard`, Launcher ⌘4, `[data-clipboard-paste]`, `[data-clipboard-plain]`, `calculator` | `src/clipboard-view.ts`, `src/main.ts`, `src/calculator-view.tsx`, `clipboard_history.go`, `clipboard_paste*.go`, `clipboard_paste_darwin.m`, `calculator.go` |
@@ -20,7 +20,13 @@ The main WebView uses `#navigation [data-page]` to select a page. `src/main.ts` 
 | Silent alerts | `settings` → `#alerts-title`, `[data-action^="toggle-alert-"]` | `src/settings-view.tsx`, `alerts.go`, `internal/metrics/monitor.go`, `rockshinops.json` |
 | Updates and relaunch | RockshinOps menu → Check for Updates… | `main.go`, `update_manager.go`, `update_text.go` |
 
-Run the desktop with `bun run dev`. Check chart and sensor behavior with `bun test tests/charts.test.ts tests/history.test.ts tests/sensors.test.ts`. Full local verification on Apple Silicon uses `bun run test:go`, `bun run test:web`, `bun run typecheck`, `bun run build:web` and `sh scripts/mygo.sh build -platform darwin/arm64`. Inspect the packaged app's live tray and close/reopen separately.
+Run `bun run verify:browser` for the main navigation and both auxiliary windows, or select entries with `bun run verify:browser cpu menubar launcher-panel battery-panel`. Use `bun run check:ui` to check the page registry, MyGo imports, layout and translations. `bun run verify` combines these checks, frontend type checking, browser interactions, focused Go tests and native checks on macOS.
+
+On macOS run `bun run verify:native` for AppKit status items, Carbon hotkeys and the main and Launcher window lifecycle. The isolated process uses transparent, nonactivating windows and local hotkey events. Verify physical input and the installed desktop separately.
+
+For an explicit foreground run use `bun run verify:installed` on macOS. It checks the installed Launcher shortcut, keyboard focus and the actual Dock item with `scripts/verify/installed.swift`. A closed app without a Dock tile uses Launch Services for the separate reopen check. Use `--launcher`, `--focus` or `--dock` for one scenario. See README for `--candidate` and the pinned Dock case.
+
+Run the desktop with `bun run dev`. Check chart and sensor behavior with `bun test tests/charts.test.ts tests/history.test.ts tests/sensors.test.ts`. Full local verification on Apple Silicon uses `bun run test:go`, `bun run test:web`, `bun run typecheck`, `bun run build:web` and `sh scripts/mygo.sh build -platform darwin/arm64`.
 
 Check battery care with `sh scripts/go.sh test -race . -run 'Battery|Charge|AppEnergy|Preferences' -count=1` and `bun test tests/battery-care.test.ts tests/battery-popup.test.ts tests/metrics-view.test.ts tests/i18n.test.ts tests/settings-alerts.test.tsx`. These tests use simulated batteries, including the native helper and one-shot script. `bun run build:local` verifies both app and helper signatures. Check approval, repeated writes, idle exit and removal on an installed, approved build. Check the system setting, physical charging, unplug, wake and Quit separately on authorized hardware.
 

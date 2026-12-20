@@ -15,6 +15,11 @@
     "typecheck": "tsc --noEmit",
     "test:go": "sh scripts/go.sh test ./...",
     "test:web": "bun test tests",
+    "check:ui": "bun test tests/ui-contracts.test.ts tests/i18n.test.ts",
+    "verify:browser": "node scripts/verify/browser.mjs",
+    "verify:native": "sh scripts/verify/native.sh",
+    "verify:installed": "sh scripts/verify/installed.sh",
+    "verify": "bun run check:ui && bun run typecheck && sh scripts/go.sh test . ./internal/metrics -run 'Calculator|Charge|MenuBar|Tray|Launcher|Clipboard|Preferences|BackgroundMode' -skip 'TestLauncherCreatesWindowOnlyOnFirstUse|TestQuitWithHiddenLauncher' && bun run verify:native --if-supported && bun run verify:browser",
     "build:website": "bun scripts/build-website.ts"
   },
   "dependencies": {
@@ -30,6 +35,8 @@
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "mygo-cli": "0.11.1",
+    "playwright-core": "1.62.1",
+    "postcss": "8.5.35",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
     "vite": "8.4.2"

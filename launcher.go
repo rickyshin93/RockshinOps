@@ -179,6 +179,7 @@ type launcher struct {
 	lastError  string
 	register   func(string) error
 	unregister func(string)
+	present    func(*mygo.Window, bool)
 
 	panelOnce     sync.Once
 	panel         atomic.Pointer[mygo.Window]
@@ -246,6 +247,14 @@ func writeLauncherPrefs(path string, p launcherPrefs) error {
 	return os.Rename(path+".tmp", path)
 }
 
+// MyGo treats modifier order and case as insignificant. Keep the final key
+// in place so a malformed accelerator still goes through MyGo validation.
+func shortcutIdentity(shortcut string) string {
+	parts := strings.Split(strings.ToLower(shortcut), "+")
+	slices.Sort(parts[:len(parts)-1])
+	return strings.Join(parts, "+")
+}
+
 // apply registers the shortcut p asks for before releasing the old one, so
 // a taken shortcut leaves the working one in place, then starts or stops
 // file indexing. Call with l.mu held.
@@ -254,7 +263,7 @@ func (l *launcher) apply(p launcherPrefs) error {
 	if p.Enabled {
 		want = p.Shortcut
 	}
-	if want != l.active {
+	if shortcutIdentity(want) != shortcutIdentity(l.active) {
 		if want != "" {
 			if err := l.register(want); err != nil {
 				return fmt.Errorf("%s%s (%v)", localization.T("无法注册快捷键："), want, err)
@@ -367,7 +376,7 @@ func newLauncher(path string, defaults launcherPrefs, home string, rules fileind
 	if err != nil {
 		return nil, err
 	}
-	l := &launcher{path: path, prefs: p, unregister: mygo.GlobalShortcut.Unregister, home: home, rules: rules, weChatPaths: weChatPaths, rebuild: rebuild}
+	l := &launcher{present: presentWindow, path: path, prefs: p, unregister: mygo.GlobalShortcut.Unregister, home: home, rules: rules, weChatPaths: weChatPaths, rebuild: rebuild}
 	l.register = func(acc string) error {
 		if err := mygo.GlobalShortcut.Register(acc, l.toggle); err != nil {
 			return err
@@ -428,8 +437,7 @@ func (l *launcher) show(clipboard bool) {
 		panel.SetSize(w, h)
 	}
 	panel.SetPosition(d.WorkArea.X+(d.WorkArea.Width-w)/2, d.WorkArea.Y+d.WorkArea.Height/5)
-	panel.Show()
-	panel.Focus()
+	l.present(panel, true)
 	if err := LauncherShown.Broadcast(clipboard); err != nil {
 		log.Printf("launcher shown: %v", err)
 	}

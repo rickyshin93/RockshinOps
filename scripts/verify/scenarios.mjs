@@ -1,0 +1,197 @@
+import assert from "node:assert/strict";
+
+async function waitForCall(page, name) {
+  await page.waitForFunction(key => window.fixture.calls.some(call => call.name === key), name);
+  return page.evaluate(key => window.fixture.calls.findLast(call => call.name === key).args, name);
+}
+
+async function history(page, key) {
+  await page.locator('[data-range="300"]').click();
+  await page.locator('[data-range="300"][aria-pressed=true]').waitFor();
+  const peak = page.locator(`[data-peak="${key}"]`).first();
+  await peak.click();
+  await page.locator(`[data-peak="${key}"][aria-pressed=true]`).first().waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await peak.getAttribute("aria-pressed"), "false");
+  const pause = page.locator('[data-action="pause"]');
+  await pause.click();
+  await page.locator('[data-action="pause"][aria-pressed=true]').waitFor();
+  if (key === "cpu") {
+    await page.evaluate(() => window.fixture.sampleCPU(73));
+    assert.equal(await page.locator("#nav-cpu").innerText(), "42%");
+  }
+  await pause.click();
+  await page.locator('[data-action="pause"][aria-pressed=false]').waitFor();
+  if (key === "cpu") await page.locator("#nav-cpu").getByText("73%", { exact: true }).waitFor();
+}
+
+export const pages = {
+  overview: async page => {
+    const cpu = page.locator('.metric-card[data-page="cpu"]');
+    assert.match(await cpu.innerText(), /42/);
+    await cpu.click();
+    await page.locator('#navigation [data-page="cpu"][aria-current]').waitFor();
+    await page.locator('#navigation [data-page="overview"]').click();
+    await cpu.waitFor();
+  },
+  cpu: page => history(page, "cpu"),
+  memory: page => history(page, "memory"),
+  gpu: page => history(page, "gpu"),
+  disk: page => history(page, "diskRead"),
+  network: page => history(page, "download"),
+  energy: async page => {
+    const field = page.locator('[data-charge-input="text"]');
+    assert.equal(await field.inputValue(), "80");
+    await page.locator("#charge-management").waitFor();
+    await page.getByText("Atlas", { exact: true }).first().waitFor();
+  },
+  sensors: async page => {
+    const detail = page.locator('[data-sensor-detail="sources"]');
+    await detail.locator("summary").click();
+    assert.ok(await detail.evaluate(el => el.open));
+    await page.locator('[data-range="300"]').click();
+    await page.locator('[data-range="300"][aria-pressed=true]').waitFor();
+    assert.ok(await detail.evaluate(el => el.open));
+  },
+  processes: async page => {
+    await page.locator('[data-select-process="102"]').first().waitFor();
+    await page.locator("#search").fill("Atlas");
+    await page.locator('[data-select-process="102"]').first().waitFor({ state: "hidden" });
+    await page.locator('[data-select-process="101"]').first().click();
+    let dialog;
+    page.once("dialog", async event => {
+      dialog = event;
+      await event.dismiss();
+    });
+    await page.locator('button[data-action="quit-process"]').click();
+    assert.equal(dialog.type(), "confirm");
+    assert.match(dialog.message(), /Atlas.*101/);
+  },
+  connections: async page => {
+    await page.locator("[data-connection-mode=ports]").click();
+    const star = page.locator('[data-favorite-port="4321"]');
+    await star.click();
+    assert.deepEqual(await waitForCall(page, "SaveFavoritePorts"), [[4321]]);
+    await page.locator('[data-favorite-port="4321"][aria-pressed=true]').first().waitFor();
+  },
+  devices: async page => {
+    await page.locator(".device-summary").getByText("Studio WiFi", { exact: true }).waitFor();
+    const disclosure = page.locator(".device-scan");
+    await disclosure.locator("summary").click();
+    assert.ok(await disclosure.evaluate(el => el.open));
+    await disclosure.locator('[data-device-action="scan"]').click();
+    await disclosure.getByText("Guest WiFi", { exact: true }).waitFor();
+  },
+  apps: async page => {
+    await page.locator('[data-action="installed-apps"]').click();
+    await waitForCall(page, "InstalledApps");
+    await page.locator("#page-body").getByText("Atlas", { exact: true }).first().waitFor();
+    await page.locator('[data-action="installed-apps"][aria-pressed=true]').waitFor();
+  },
+  cleanup: async page => {
+    await page.locator(".cleanup-start .primary-button").click();
+    await page.getByText("sample.log", { exact: true }).waitFor();
+    await page.locator(".cleanup-footer .primary-button").click();
+    const dialog = page.locator(".cleanup-dialog[open]");
+    await dialog.waitFor();
+    await dialog.locator(".secondary-button").click();
+    await dialog.waitFor({ state: "hidden" });
+    await page.getByText("sample.log", { exact: true }).waitFor();
+  },
+  menubar: async page => {
+    const visible = page.locator('.menu-strip[data-section="visible"] button');
+    const hidden = page.locator('.menu-strip[data-section="hidden"] button');
+    await visible.waitFor();
+    await hidden.waitFor();
+    await page.locator(".menu-search input").fill("Beacon");
+    await visible.waitFor({ state: "hidden" });
+    assert.match(await hidden.getAttribute("aria-label"), /Beacon/);
+    await page.locator(".menu-search input").clear();
+    await visible.waitFor();
+  },
+  launcher: async page => {
+    await page.locator('[data-launcher-theme="obsidian"]').click();
+    const [choice] = await waitForCall(page, "SetLauncherAppearance");
+    assert.equal(choice.theme, "obsidian");
+    await page.locator('[data-launcher-theme="obsidian"][aria-checked=true]').waitFor();
+  },
+  clipboard: async page => {
+    const item = page.locator('[data-clipboard-id="clip-1"]');
+    await item.waitFor();
+    await page.locator("#search").fill("absent");
+    await item.waitFor({ state: "hidden" });
+    await page.locator("#search").clear();
+    await item.waitFor();
+  },
+  calculator: async page => {
+    for (const key of ["0", "7", "+", "2"]) await page.locator(`[data-key="${key}"]`).click();
+    const input = page.locator(".calculator-expression-input").first();
+    assert.equal((await input.innerText()).replace(/\s/g, ""), "7+2");
+    await page.keyboard.press("Backspace");
+    assert.equal((await input.innerText()).replace(/\s/g, ""), "7+");
+  },
+  about: async page => {
+    const body = page.locator("#page-body");
+    await body.locator(".machine-icon").waitFor();
+    assert.match(await body.innerText(), /Apple M4/);
+    const lang = await page.locator("html").getAttribute("lang");
+    const before = await page.locator("#page-title").innerText();
+    await page.evaluate(locale => window.fixture.emit("mygo:locale", { locale, dir: "ltr" }), lang === "en" ? "zh" : "en");
+    await page.waitForFunction(title => document.querySelector("#page-title").innerText !== title, before);
+    await body.locator(".machine-icon").waitFor();
+  },
+  settings: async page => {
+    const toggle = page.locator('[data-action="toggle-alert-cpu"]');
+    await page.evaluate(() => {
+      window.fixture.rejectPreferences = true;
+    });
+    await toggle.press("Space");
+    const error = page.getByRole("alert").filter({ hasText: "Fixture save rejected" });
+    await error.waitFor();
+    assert.equal(await toggle.getAttribute("aria-checked"), "false");
+    await page.evaluate(() => {
+      window.fixture.rejectPreferences = false;
+    });
+    await toggle.press("Space");
+    await error.waitFor({ state: "hidden" });
+    const [value] = await waitForCall(page, "SavePreferences");
+    assert.equal(value.alerts.cpu, true);
+    assert.equal(value.alerts.disk, false);
+    await page.locator('[data-action="toggle-alert-cpu"][aria-checked=true]').waitFor();
+  },
+};
+
+export const panels = {
+  "launcher-panel": {
+    file: "launcher.html",
+    width: 752,
+    height: 720,
+    async run(page) {
+      const input = page.locator("#launcher-input");
+      await input.fill("a");
+      const selected = page.locator("#launcher-results [aria-selected=true]");
+      assert.match(await selected.innerText(), /Atlas/);
+      await input.press("ArrowDown");
+      assert.match(await selected.innerText(), /Beacon/);
+      await input.press("Escape");
+      assert.equal(await input.inputValue(), "");
+      await input.press("Escape");
+      await waitForCall(page, "LauncherHide");
+    },
+  },
+  "battery-panel": {
+    file: "battery.html",
+    width: 404,
+    height: 490,
+    async run(page) {
+      const [height] = await waitForCall(page, "PresentChargePanel");
+      assert.ok(height > 0 && height <= 490, `Battery panel height ${height}`);
+      const slider = page.locator('[data-charge-input="slider"]');
+      assert.equal(await slider.inputValue(), "80");
+      await page.locator(".power-flow.flow-single").waitFor();
+      assert.equal(await page.locator(".power-flow .flow-link.active").count(), 1);
+      await page.locator('[data-action="charge-options"]').click();
+      await waitForCall(page, "OpenChargeSettings");
+    },
+  },
+};

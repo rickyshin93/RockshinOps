@@ -179,6 +179,22 @@ func (f *fakeShortcuts) unregister(acc string) {
 	}
 }
 
+func TestLauncherShortcutReorderedModifiersKeepRegistration(t *testing.T) {
+	f := &fakeShortcuts{}
+	l := &launcher{path: filepath.Join(t.TempDir(), "launcher.json"), register: f.register, unregister: f.unregister}
+	for _, key := range []string{"Shift+Ctrl+Alt+K", "Ctrl+Alt+Shift+k"} {
+		if _, err := l.set(launcherPrefs{Enabled: true, Shortcut: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !reflect.DeepEqual(f.registered, []string{"Shift+Ctrl+Alt+K"}) {
+		t.Fatalf("replaced equivalent shortcut: %v", f.registered)
+	}
+	if _, err := l.set(launcherPrefs{Shortcut: "Ctrl+Alt+Shift+k"}); err != nil || len(f.registered) != 0 {
+		t.Fatalf("did not unregister original shortcut: %v %v", f.registered, err)
+	}
+}
+
 func TestLauncherShortcutSwitchKeepsOldOnFailure(t *testing.T) {
 	f := &fakeShortcuts{taken: "Cmd+Space"}
 	l := &launcher{path: filepath.Join(t.TempDir(), "launcher.json"), register: f.register, unregister: f.unregister}

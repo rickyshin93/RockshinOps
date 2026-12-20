@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,20 +18,32 @@ import (
 // A subprocess runs the real AppKit loop on its main thread. A unit test of
 // a close predicate would miss MyGo asking hidden windows to close on Quit.
 func TestMain(m *testing.M) {
-	lazyStartup := os.Getenv("ROCKSHINOPS_TEST_LAUNCHER_STARTUP") == "1"
-	if !lazyStartup && os.Getenv("ROCKSHINOPS_TEST_LAUNCHER_QUIT") != "1" {
-		os.Exit(m.Run())
+	if len(os.Args) == 2 {
+		switch os.Args[1] {
+		case "--verify-native":
+			runNativeVerification()
+			return
+		case "--launcher-startup", "--launcher-quit":
+			runLauncherLifecycle(os.Args[1] == "--launcher-startup")
+			return
+		}
 	}
+	os.Exit(m.Run())
+}
+
+func runLauncherLifecycle(lazyStartup bool) {
 	mygo.App.SetName("RockshinOps Lifecycle Test")
+	mygo.App.Dock.Hide()
 	mygo.App.WhenReady(func() {
-		l := &launcher{}
+		l := &launcher{present: showInactive}
 		if lazyStartup {
 			var err error
-			l, err = newLauncher(os.Getenv("ROCKSHINOPS_TEST_LAUNCHER_PREFS"), launcherPrefs{Enabled: true, Shortcut: "Ctrl+Alt+Shift+F18"}, "", fileindex.Rules{}, nil, time.Hour)
+			l, err = newLauncher(filepath.Join(os.Getenv("HOME"), "launcher.json"), launcherPrefs{Enabled: true, Shortcut: "Ctrl+Alt+Shift+F18"}, "", fileindex.Rules{}, nil, time.Hour)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(2)
 			}
+			l.present = showInactive
 			l.start()
 			if l.lastError != "" {
 				fmt.Fprintln(os.Stderr, l.lastError)
@@ -48,7 +62,9 @@ func TestMain(m *testing.M) {
 			fmt.Fprintln(os.Stderr, "first invocation did not create the panel")
 			os.Exit(2)
 		}
-		panel.Show()
+		if !lazyStartup {
+			showInactive(panel, true)
+		}
 		if level := objc.Send[int](objc.ID(panel.NativeHandle()), objc.RegisterName("level")); level <= 29 {
 			fmt.Fprintf(os.Stderr, "launcher window level %d is covered by Launchpad and its Dock (levels 27 and 29)\n", level)
 			os.Exit(2)
@@ -83,30 +99,33 @@ func TestMain(m *testing.M) {
 		})
 		mygo.App.Quit()
 	})
-	go func() {
-		time.Sleep(20 * time.Second)
-		fmt.Fprintln(os.Stderr, "Quit was blocked by the hidden launcher")
-		os.Exit(2)
-	}()
-	if err := mygo.App.Run(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+	err := mygo.App.Run()
+	requireNative(err == nil, "launcher lifecycle: %v", err)
+	fmt.Println("native: explicit quit complete")
+}
+
+func checkAppKitChild(t *testing.T, scenario string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], scenario)
+	home := t.TempDir()
+	cmd.Env = append(os.Environ(), "HOME="+home, "CFFIXED_USER_HOME="+home, "XDG_CONFIG_HOME="+home)
+	out, err := cmd.CombinedOutput()
+	t.Logf("%s", out)
+	if err != nil || !bytes.Contains(out, []byte("native: explicit quit complete")) {
+		t.Fatalf("%s failed: %v (context: %v)", scenario, err, ctx.Err())
 	}
-	os.Exit(0)
 }
 
 func TestLauncherCreatesWindowOnlyOnFirstUse(t *testing.T) {
-	cmd := exec.Command(os.Args[0], "-test.run=^$")
-	cmd.Env = append(os.Environ(), "ROCKSHINOPS_TEST_LAUNCHER_STARTUP=1", "ROCKSHINOPS_TEST_LAUNCHER_PREFS="+filepath.Join(t.TempDir(), "launcher.json"))
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("native launcher startup: %v\n%s", err, output)
-	}
+	checkAppKitChild(t, "--launcher-startup")
 }
 
 func TestQuitWithHiddenLauncher(t *testing.T) {
-	cmd := exec.Command(os.Args[0], "-test.run=^$")
-	cmd.Env = append(os.Environ(), "ROCKSHINOPS_TEST_LAUNCHER_QUIT=1")
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("native launcher lifecycle: %v\n%s", err, output)
-	}
+	checkAppKitChild(t, "--launcher-quit")
+}
+
+func TestNativeDesktop(t *testing.T) {
+	checkAppKitChild(t, "--verify-native")
 }
