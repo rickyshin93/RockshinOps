@@ -269,3 +269,14 @@ test("custom limits require setup only until the helper is approved", () => {
   expect(management).toContain(t("应用内更新保留上限，正常退出恢复至 {{limit}}%。", { limit: 73 }));
   expect(controls({ ...policy, helper: "manual" }, true, "75")).not.toContain('data-action="enable-charge-helper"');
 });
+
+test("SMC backends require helper approval for every limit including presets", () => {
+  for (const backend of ["smc-firmware", "smc-inhibit"] as const) {
+    const html = controls({ backend, customMin: 20, helper: "off", limit: 100 });
+    expect(html).toContain('data-action="enable-charge-helper"');
+    expect(html).toContain(t("此 Mac 通过硬件限充，首次使用需批准助手，之后按需启动。"));
+    const approved = controls({ backend, customMin: 20, helper: "enabled", limit: 80 });
+    expect(approved).not.toContain('data-action="enable-charge-helper"');
+    expect(approved).toContain('data-charge="topUp"');
+  }
+});

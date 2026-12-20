@@ -1,12 +1,30 @@
 #import "Limit.h"
+#import "SMC.h"
 #import <AppKit/AppKit.h>
 #include <notify.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+static ROCChargeResult applySMCLimit(ROCChargeRequest request) {
+    io_connect_t conn = 0;
+    if (!rocSMCOpen(&conn)) return ROCUnsupported;
+    ROCSMCOps ops = rocSMCIOKitOps(&conn);
+    ROCSMCBackend backend = rocSMCDetect(ops);
+    ROCChargeResult result = ROCUnsupported;
+    if (request.op == ROCOpSMCFirmware && backend == ROCSMCFirmware) {
+        result = rocSMCWriteFirmware(ops, request.target, request.expected, ROC_MIN_CHARGE);
+    } else if (request.op == ROCOpSMCInhibit &&
+               (backend == ROCSMCInhibitCHTE || backend == ROCSMCInhibitCH0B)) {
+        result = rocSMCWriteInhibit(ops, backend, request.target, request.expected);
+    }
+    rocSMCClose(conn);
+    return result;
+}
+
 static ROCChargeResult applyLimit(ROCChargeRequest request) {
-    if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion != 27) return ROCUnsupported;
     if ([NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apphousekitchen.aldente-pro"].count) return ROCConflict;
+    if (request.op == ROCOpSMCFirmware || request.op == ROCOpSMCInhibit) return applySMCLimit(request);
+    if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion != 27) return ROCUnsupported;
     CFStringRef domain = CFSTR("com.apple.smartcharging.topoffprotection");
     NSArray *keys = @[@"MCLFeatureState", @"mclLimitValue"];
     CFStringRef user = kCFPreferencesCurrentUser, host = kCFPreferencesAnyHost;

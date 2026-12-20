@@ -7,6 +7,7 @@ package main
 const char *roc_charge_helper_status(int interval);
 char *roc_configure_charge_helper(int enable);
 int roc_send_charge_limit(int target, int expected, int mode);
+int roc_send_smc_charge(int op, int target, int expected);
 */
 import "C"
 
@@ -108,6 +109,35 @@ func writeCustomCharge(st BatteryCare, limit int) error {
 		return errors.New(localization.T("系统不支持这个充电上限。"))
 	default:
 		return errors.New(localization.T("系统未确认充电上限，请检查电池设置。"))
+	}
+}
+
+func writeSMCFirmwareCharge(st BatteryCare, limit int) error {
+	switch st.Helper {
+	case "enabled":
+		return helperWriteError(C.roc_send_smc_charge(C.ROCOpSMCFirmware, C.int(limit), C.int(st.Limit)))
+	case "manual":
+		return errors.New(localization.T("此版本未包含已签名的限充助手，无法写入硬件充电上限。"))
+	default:
+		return errors.New(localization.T("请先在充电管理中启用限充助手。"))
+	}
+}
+
+func writeSMCInhibitCharge(st BatteryCare, inhibit bool) error {
+	var target, expected C.int
+	if inhibit {
+		target = 1
+	}
+	if st.inhibited {
+		expected = 1
+	}
+	switch st.Helper {
+	case "enabled":
+		return helperWriteError(C.roc_send_smc_charge(C.ROCOpSMCInhibit, target, expected))
+	case "manual":
+		return errors.New(localization.T("此版本未包含已签名的限充助手，无法写入硬件充电上限。"))
+	default:
+		return errors.New(localization.T("请先在充电管理中启用限充助手。"))
 	}
 }
 

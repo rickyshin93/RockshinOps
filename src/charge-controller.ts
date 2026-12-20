@@ -90,7 +90,16 @@ export function bindChargeControls(root: HTMLElement, state: BatteryCareState, r
     if (!button || button.disabled) return;
     const action = button.dataset.charge;
     if (action === "topUp" || action === "cancel" || action === "restore") void change(action);
-    if (action === "limit") void change("limit", Number(button.dataset.limit));
+    if (action === "limit") {
+      const target = Number(button.dataset.limit);
+      if (state.care && needsChargeHelper(state.care, target)) {
+        state.chargeDraft = String(target);
+        state.chargeError = "";
+        render();
+      } else {
+        void change("limit", target);
+      }
+    }
     const command = button.dataset.action;
     if (command === "enable-charge-helper") void change("setup");
     if (command === "remove-charge-helper") void change("remove");

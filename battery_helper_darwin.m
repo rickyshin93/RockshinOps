@@ -95,41 +95,58 @@ char *roc_configure_charge_helper(int enable) {
     }
 }
 
+static int sendChargeXPC(xpc_object_t message) {
+    NSString *service = rocScopedChargeService();
+    if (scopedStatus(0) != SMAppServiceStatusEnabled) {
+        if (chargeService().status != SMAppServiceStatusEnabled) return ROCOffline;
+        service = @ROC_CHARGE_ID;
+    }
+    NSString *helper = rocPeerRequirement(service);
+    if (!helper) return ROCOffline;
+    xpc_connection_t connection = xpc_connection_create_mach_service(service.UTF8String, NULL, XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
+    if (!connection) return ROCOffline;
+    if (xpc_connection_set_peer_code_signing_requirement(connection, helper.UTF8String)) {
+        xpc_connection_cancel(connection);
+        xpc_release(connection);
+        return ROCOffline;
+    }
+    xpc_connection_set_event_handler(connection, ^(xpc_object_t event) {});
+    xpc_connection_activate(connection);
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    dispatch_retain(done); // The reply may arrive after the deadline.
+    __block int result = ROCOffline;
+    xpc_connection_send_message_with_reply(connection, message, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(xpc_object_t reply) {
+        if (xpc_get_type(reply) == XPC_TYPE_DICTIONARY) result = (int)xpc_dictionary_get_int64(reply, "result");
+        dispatch_semaphore_signal(done);
+        dispatch_release(done);
+    });
+    long timeout = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+    xpc_connection_cancel(connection);
+    xpc_release(connection);
+    dispatch_release(done);
+    return timeout ? ROCOffline : result;
+}
+
 int roc_send_charge_limit(int target, int expected, int mode) {
     @autoreleasepool {
-        NSString *service = rocScopedChargeService();
-        if (scopedStatus(0) != SMAppServiceStatusEnabled) {
-            if (chargeService().status != SMAppServiceStatusEnabled) return ROCOffline;
-            service = @ROC_CHARGE_ID;
-        }
-        NSString *helper = rocPeerRequirement(service);
-        if (!helper) return ROCOffline;
-        xpc_connection_t connection = xpc_connection_create_mach_service(service.UTF8String, NULL, XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
-        if (!connection) return ROCOffline;
-        if (xpc_connection_set_peer_code_signing_requirement(connection, helper.UTF8String)) {
-            xpc_connection_cancel(connection);
-            xpc_release(connection);
-            return ROCOffline;
-        }
-        xpc_connection_set_event_handler(connection, ^(xpc_object_t event) {});
-        xpc_connection_activate(connection);
         xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
         xpc_dictionary_set_int64(message, "target", target);
         xpc_dictionary_set_int64(message, "expected", expected);
         xpc_dictionary_set_int64(message, "mode", mode);
-        dispatch_semaphore_t done = dispatch_semaphore_create(0);
-        dispatch_retain(done); // The reply may arrive after the deadline.
-        __block int result = ROCOffline;
-        xpc_connection_send_message_with_reply(connection, message, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(xpc_object_t reply) {
-            if (xpc_get_type(reply) == XPC_TYPE_DICTIONARY) result = (int)xpc_dictionary_get_int64(reply, "result");
-            dispatch_semaphore_signal(done);
-            dispatch_release(done);
-        });
+        int result = sendChargeXPC(message);
         xpc_release(message);
-        long timeout = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
-        xpc_connection_cancel(connection);
-        xpc_release(connection);
-        dispatch_release(done);
-        return timeout ? ROCOffline : result;
+        return result;
+    }
+}
+
+int roc_send_smc_charge(int op, int target, int expected) {
+    @autoreleasepool {
+        xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
+        xpc_dictionary_set_int64(message, "op", op);
+        xpc_dictionary_set_int64(message, "target", target);
+        xpc_dictionary_set_int64(message, "expected", expected);
+        int result = sendChargeXPC(message);
+        xpc_release(message);
+        return result;
     }
 }

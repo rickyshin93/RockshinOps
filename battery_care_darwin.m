@@ -1,7 +1,22 @@
 #import "native/charge-helper/PowerUI.h"
+#import "native/charge-helper/SMC.h"
 
 static char *chargeError(NSError *error) {
     return strdup((error.localizedDescription ?: @"PowerUI").UTF8String);
+}
+
+int roc_smc_probe(int *limit, int *inhibited) {
+    io_connect_t conn = 0;
+    if (!rocSMCOpen(&conn)) return ROCSMCNone;
+    ROCSMCOps ops = rocSMCIOKitOps(&conn);
+    ROCSMCBackend backend = rocSMCDetect(ops);
+    if (backend == ROCSMCFirmware) {
+        if (!rocSMCReadFirmware(ops, limit)) backend = ROCSMCNone;
+    } else if (backend == ROCSMCInhibitCHTE || backend == ROCSMCInhibitCH0B) {
+        if (!rocSMCReadInhibit(ops, backend, inhibited)) backend = ROCSMCNone;
+    }
+    rocSMCClose(conn);
+    return (int)backend;
 }
 
 int roc_custom_charge_supported(void) {

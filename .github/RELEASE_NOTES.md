@@ -1,14 +1,14 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.5.9
+### Changes in v0.5.10
 
-- The macOS battery panel and Energy page now hide paths that round to 0.00 W. When the adapter powers only the Mac, the diagram shows a single path. If all paths read zero, the diagram disappears.
-- Refined the power plug, battery and laptop icons to make the power flow easier to read.
+- Added AppleSMC charge-limit fallback for older macOS releases without system charge limits (such as macOS 15 Sequoia and macOS 26.0–26.3). RockshinOps probes hardware firmware limits (`bfF0`/`bfD0`/`bfE0`, e.g. macOS 15.8+) first and falls back to the SMC charging switch (`CHTE` or `CH0B`/`CH0C`) with 2% hysteresis while running and automatic restoration on normal Quit.
+- Extended the on-demand charge helper XPC protocol to validate and verify SMC writes with readback and rollback, and updated the battery UI to guide helper approval and explain hardware-mode behavior.
 
 ### 中文
 
-- macOS 电池浮窗和能耗页自动收起显示为 0.00 W 的支路。电源只给 Mac 供电时，功率图只显示一条路径。所有支路都为零时，整张功率图自动隐藏。
-- 更新电源插头、电池和电脑图标，让供电方向更容易辨认。
+- 兼容没有系统充电上限的旧版 macOS（如 macOS 15 Sequoia、macOS 26.0–26.3）：运行时自动探测 AppleSMC，优先使用硬件固件限充（`bfF0`/`bfD0`/`bfE0`，如 macOS 15.8+），否则回退到 SMC 充电开关（`CHTE` 或 `CH0B`/`CH0C`，运行期间以 2% 回差维持，正常退出时自动恢复允许充电）。
+- 扩展按需启动的限充助手 XPC 协议以支持 SMC 校验写入、回读核验与失败回滚，并更新电池界面引导批准助手和说明硬件限充行为。
 
 ### Upgrade notice / 升级说明
 
@@ -28,7 +28,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.5.9-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.5.10-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

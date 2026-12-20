@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.10
+
+- Added AppleSMC charge-limit fallback for older macOS releases without system charge limits (such as macOS 15 Sequoia and macOS 26.0–26.3). RockshinOps probes hardware firmware limits (`bfF0`/`bfD0`/`bfE0`, e.g. macOS 15.8+) first and falls back to the SMC charging switch (`CHTE` or `CH0B`/`CH0C`) with 2% hysteresis while running and automatic restoration on normal Quit.
+- Extended the on-demand charge helper XPC protocol to validate and verify SMC writes with readback and rollback, and updated the battery UI to guide helper approval and explain hardware-mode behavior.
+
+### 中文
+
+- 兼容没有系统充电上限的旧版 macOS（如 macOS 15 Sequoia、macOS 26.0–26.3）：运行时自动探测 AppleSMC，优先使用硬件固件限充（`bfF0`/`bfD0`/`bfE0`，如 macOS 15.8+），否则回退到 SMC 充电开关（`CHTE` 或 `CH0B`/`CH0C`，运行期间以 2% 回差维持，正常退出时自动恢复允许充电）。
+- 扩展按需启动的限充助手 XPC 协议以支持 SMC 校验写入、回读核验与失败回滚，并更新电池界面引导批准助手和说明硬件限充行为。
+
 ## 0.5.9
 
 - The macOS battery panel and Energy page now hide paths that round to 0.00 W. When the adapter powers only the Mac, the diagram shows a single path. If all paths read zero, the diagram disappears.

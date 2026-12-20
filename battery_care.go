@@ -16,9 +16,17 @@ import (
 	"rockshinops/internal/metrics"
 )
 
+const (
+	chargeBackendPowerUI     = "powerui"
+	chargeBackendSMCFirmware = "smc-firmware"
+	chargeBackendSMCInhibit  = "smc-inhibit"
+	smcInhibitHysteresis     = 2
+)
+
 type BatteryCare struct {
 	Energy          *AppEnergyReport `json:"energy"`
 	MaximumCapacity int              `json:"maximumCapacity"`
+	Backend         string           `json:"backend,omitempty"`
 	Limit           int              `json:"limit"`
 	Levels          []int            `json:"levels"`
 	CustomMin       int              `json:"customMin"`
@@ -29,10 +37,19 @@ type BatteryCare struct {
 	Temporary       bool             `json:"temporary"`
 	Conflict        bool             `json:"conflict"`
 	Error           string           `json:"error"`
+	inhibited       bool
 }
 
 func (st BatteryCare) custom(limit int) bool {
 	return st.CustomMin > 0 && limit >= st.CustomMin && limit < 100 && !slices.Contains(st.Levels, limit)
+}
+
+func (st BatteryCare) isSMC() bool {
+	return st.Backend == chargeBackendSMCFirmware || st.Backend == chargeBackendSMCInhibit
+}
+
+func (st BatteryCare) needsHelper(limit int) bool {
+	return st.isSMC() || st.custom(limit)
 }
 
 type nativeChargeDevice struct {
@@ -43,6 +60,7 @@ type nativeChargeDevice struct {
 type chargeDevice interface {
 	read() (BatteryCare, error)
 	write(before BatteryCare, limit int, temporary bool) error
+	writeInhibit(before BatteryCare, inhibit bool) error
 }
 
 type chargeController struct {
@@ -60,6 +78,20 @@ func (c *chargeController) read() (BatteryCare, error) {
 	st, err := c.device.read()
 	if err != nil {
 		return st, err
+	}
+	if st.Backend == chargeBackendSMCInhibit {
+		if c.applied != 0 {
+			st.Limit = c.applied
+			st.Temporary = c.topUpFrom != 0
+		} else {
+			st.Limit = 100
+			st.Temporary = false
+		}
+		st.Original, st.TopUpFrom, st.Error = c.original, c.topUpFrom, c.restoreError
+		return st, nil
+	}
+	if st.Backend == chargeBackendSMCFirmware && c.topUpFrom != 0 && st.Limit == 100 {
+		st.Temporary = true
 	}
 	// A change in System Settings transfers ownership back to the user.
 	if c.applied != 0 && (st.Limit != c.applied || st.Temporary != (c.topUpFrom != 0)) {
@@ -81,17 +113,39 @@ func (c *chargeController) record(limit, topUpFrom int) {
 	}
 }
 
-func (c *chargeController) apply(st BatteryCare, limit, topUpFrom int) error {
+func (c *chargeController) apply(st BatteryCare, limit, topUpFrom int, percent float64) error {
 	if st.Conflict {
 		return errors.New(localization.T("请先退出 AlDente，避免同时控制充电。"))
 	}
 	if !slices.Contains(st.Levels, limit) && !st.custom(limit) {
 		return errors.New(localization.T("系统不支持这个充电上限。"))
 	}
+	if st.Backend == chargeBackendSMCInhibit {
+		wantInhibit := limit < 100 && topUpFrom == 0 && percent >= float64(limit)
+		if err := c.device.writeInhibit(st, wantInhibit); err != nil {
+			return err
+		}
+		got, err := c.device.read()
+		if err == nil && got.inhibited != wantInhibit {
+			return errors.New(localization.T("系统未确认充电上限，请检查电池设置。"))
+		}
+		if c.original == 0 {
+			c.original = st.Limit
+		}
+		if err != nil {
+			c.applied, c.topUpFrom = limit, topUpFrom
+			return err
+		}
+		c.record(limit, topUpFrom)
+		return nil
+	}
 	if err := c.device.write(st, limit, topUpFrom != 0); err != nil {
 		return err
 	}
 	got, err := c.device.read()
+	if err == nil && got.Backend == chargeBackendSMCFirmware && topUpFrom != 0 && got.Limit == 100 {
+		got.Temporary = true
+	}
 	if err == nil && (got.Limit != limit || got.Temporary != (topUpFrom != 0)) {
 		// If the system ignored a second request, we still own the first.
 		if got.Limit != st.Limit || got.Temporary != st.Temporary {
@@ -126,21 +180,21 @@ func (c *chargeController) change(action string, limit, expected int, b metrics.
 	}
 	switch action {
 	case "limit":
-		if st.Temporary || limit == st.Limit {
+		if st.Temporary || (limit == st.Limit && !(st.Backend == chargeBackendSMCInhibit && st.inhibited && limit == 100)) {
 			break
 		}
-		return c.apply(st, limit, 0)
+		return c.apply(st, limit, 0, b.Percent)
 	case "topUp":
 		if !st.Temporary && st.Limit < 100 && b.ExternalPower && b.Percent < 100 {
-			return c.apply(st, 100, st.Limit)
+			return c.apply(st, 100, st.Limit, b.Percent)
 		}
 	case "cancel":
 		if c.topUpFrom != 0 {
-			return c.apply(st, c.topUpFrom, 0)
+			return c.apply(st, c.topUpFrom, 0, b.Percent)
 		}
 	case "restore":
 		if c.original != 0 {
-			return c.apply(st, c.original, 0)
+			return c.apply(st, c.original, 0, b.Percent)
 		}
 	}
 	return errors.New(localization.T("当前无法执行此充电操作。"))
@@ -161,11 +215,43 @@ func (c *chargeController) sample(b metrics.Battery, notify bool) int {
 	}
 	st, err := c.read()
 	if err == nil && endTopUp && c.topUpFrom != 0 && c.restoreError == "" {
-		if st.custom(c.topUpFrom) && st.Helper != "enabled" {
+		if st.needsHelper(c.topUpFrom) && st.Helper != "enabled" {
 			// macOS owns the temporary override. Never request authorization from a timer.
 			err = errors.New(localization.T("系统尚未恢复自定义上限，请点击「恢复限充」。"))
 		} else {
-			err = c.apply(st, c.topUpFrom, 0)
+			err = c.apply(st, c.topUpFrom, 0, b.Percent)
+		}
+	} else if err == nil && st.Backend == chargeBackendSMCInhibit && c.applied > 0 && c.applied < 100 && c.topUpFrom == 0 {
+		resumeAt := max(1, c.applied-smcInhibitHysteresis)
+		want := st.inhibited
+		if b.Percent >= float64(c.applied) && !st.inhibited {
+			want = true
+		} else if b.Percent <= float64(resumeAt) && st.inhibited {
+			want = false
+		}
+		if want != st.inhibited {
+			if st.Helper != "enabled" {
+				if c.restoreError == "" {
+					c.restoreError = localization.T("限充助手未启用，无法维持充电上限。")
+				}
+			} else {
+				writeErr := c.device.writeInhibit(st, want)
+				if writeErr == nil {
+					if got, readErr := c.device.read(); readErr != nil {
+						writeErr = readErr
+					} else if got.inhibited != want {
+						writeErr = errors.New(localization.T("系统未确认充电上限，请检查电池设置。"))
+					}
+				}
+				if writeErr != nil {
+					if c.restoreError == "" {
+						c.restoreError = writeErr.Error()
+						log.Printf("maintain battery charge limit: %v", writeErr)
+					}
+				} else {
+					c.restoreError = ""
+				}
+			}
 		}
 	}
 	if err != nil {
@@ -204,10 +290,14 @@ func (c *chargeController) endSession(updates *updateManager) error {
 			}
 		})
 	}
-	if st.custom(c.original) && st.Helper != "enabled" {
+	if st.Backend == chargeBackendSMCInhibit && c.original == 100 && !st.inhibited {
+		c.record(0, 0)
+		return nil
+	}
+	if st.needsHelper(c.original) && st.Helper != "enabled" {
 		return errors.New(localization.T("恢复自定义上限需要授权，请在「能耗」的「电源管理」中点击「恢复原值」。"))
 	}
-	return c.apply(st, c.original, 0)
+	return c.apply(st, c.original, 0, 0)
 }
 
 func (s *System) ControlCharge(action string, limit, expected int) error {

@@ -356,9 +356,14 @@ function energyView(state: ViewState): string {
   const sysPowerBody = b.systemWatts != null
     ? `<div class="hw-hero"><div class="detail-value hw-hero-value">${metricValue(b.systemWatts, "W", 1)}</div></div>${chart(state, "power", t("系统负载功率"), 0)}`
     : unavailable(t("当前硬件未提供系统功率遥测"));
+  const careInfo = state.care?.backend === "smc-firmware"
+    ? t("通过硬件 SMC 固件限充，睡眠时也保持生效。建议在系统电池设置中关闭「优化电池充电」。高温提醒只发送通知。")
+    : state.care?.backend === "smc-inhibit"
+      ? t("通过硬件 SMC 开关维持上限，保持 RockshinOps 运行生效，正常退出自动恢复充电。建议在系统电池设置中关闭「优化电池充电」。高温提醒只发送通知。")
+      : t("使用 macOS 系统限充。接电后可临时充满，系统有时也会充满以校准电量。高温提醒只发送通知。");
   const care = isMac(state) && b.present ? hwPanel(t("电源管理"), "energy", chargeManagement(state), "energy", {
     extra: "charge-card",
-    info: t("使用 macOS 系统限充。接电后可临时充满，系统有时也会充满以校准电量。高温提醒只发送通知。"),
+    info: careInfo,
   }) : "";
   if (!b.present) return empty(t("未检测到内置电池"), t("当前设备未报告内置电池；进程 CPU 活动仍可查看。")) + powerView(state);
   const hero = hwPanel(t("电池"), "battery", batteryHero, "memory", { extra: "span-two", info: maximum ? t("系统最大容量来自 macOS 系统信息。") : isMac(state) && b.health != null ? t("原始容量比为当前满充容量与设计容量之比。") : undefined });

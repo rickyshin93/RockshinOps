@@ -1,6 +1,132 @@
 // Unprivileged harness. Only the fake client and in-memory preferences are used.
 #import "Limit.h"
+#import "SMC.h"
 #include <assert.h>
+
+typedef struct {
+    uint32_t key;
+    uint32_t size;
+    uint8_t bytes[4];
+} FakeSMCEntry;
+
+typedef struct {
+    FakeSMCEntry entries[8];
+    int count;
+    int failWriteAt;
+    int failWriteCode;
+    int writes;
+} FakeSMC;
+
+static int fakeSMCRead(void *ctx, uint32_t key, uint32_t size, uint8_t *out) {
+    FakeSMC *s = (FakeSMC *)ctx;
+    for (int i = 0; i < s->count; i++) {
+        if (s->entries[i].key == key && s->entries[i].size == size) {
+            memcpy(out, s->entries[i].bytes, size);
+            return ROC_SMC_OK;
+        }
+    }
+    return ROC_SMC_ERROR;
+}
+
+static int fakeSMCWrite(void *ctx, uint32_t key, uint32_t size, const uint8_t *in) {
+    FakeSMC *s = (FakeSMC *)ctx;
+    s->writes++;
+    if (s->failWriteAt > 0 && s->writes == s->failWriteAt) {
+        s->failWriteAt = 0;
+        return s->failWriteCode;
+    }
+    for (int i = 0; i < s->count; i++) {
+        if (s->entries[i].key == key && s->entries[i].size == size) {
+            memcpy(s->entries[i].bytes, in, size);
+            return ROC_SMC_OK;
+        }
+    }
+    return ROC_SMC_ERROR;
+}
+
+static void fakeSMCSet(FakeSMC *s, const char k[4], uint32_t size, const uint8_t *bytes) {
+    uint32_t key = rocSMCKey(k);
+    for (int i = 0; i < s->count; i++) {
+        if (s->entries[i].key == key) {
+            s->entries[i].size = size;
+            memcpy(s->entries[i].bytes, bytes, size);
+            return;
+        }
+    }
+    s->entries[s->count].key = key;
+    s->entries[s->count].size = size;
+    memcpy(s->entries[s->count].bytes, bytes, size);
+    s->count++;
+}
+
+static void testSMC(void) {
+    FakeSMC empty = {0};
+    ROCSMCOps emptyOps = {.ctx = &empty, .read = fakeSMCRead, .write = fakeSMCWrite};
+    assert(rocSMCDetect(emptyOps) == ROCSMCNone);
+
+    // Firmware-managed limit (bfF0 / bfD0 / bfE0)
+    FakeSMC fw = {0};
+    uint8_t zero1[1] = {0}, zero4[4] = {0};
+    fakeSMCSet(&fw, "bfF0", 1, zero1);
+    fakeSMCSet(&fw, "bfD0", 4, zero4);
+    fakeSMCSet(&fw, "bfE0", 4, zero4);
+    ROCSMCOps fwOps = {.ctx = &fw, .read = fakeSMCRead, .write = fakeSMCWrite};
+    assert(rocSMCDetect(fwOps) == ROCSMCFirmware);
+    int limit = 0;
+    assert(rocSMCReadFirmware(fwOps, &limit) && limit == 100);
+    assert(rocSMCWriteFirmware(fwOps, 80, 90, 20) == ROCChanged);
+    assert(rocSMCWriteFirmware(fwOps, 19, 100, 20) == ROCUnsupported);
+    assert(rocSMCWriteFirmware(fwOps, 80, 100, 20) == ROCSaved);
+    assert(rocSMCReadFirmware(fwOps, &limit) && limit == 80);
+    uint8_t lower[4] = {0};
+    assert(fakeSMCRead(&fw, rocSMCKey("bfE0"), 4, lower) == ROC_SMC_OK && rocReadLE32(lower) == 78);
+    // Rollback on mid-sequence write failure preserves previous 80% limit.
+    fw.writes = 0;
+    fw.failWriteAt = 3;
+    fw.failWriteCode = ROC_SMC_ERROR;
+    assert(rocSMCWriteFirmware(fwOps, 65, 80, 20) == ROCFailed);
+    assert(rocSMCReadFirmware(fwOps, &limit) && limit == 80);
+    // Permission denial maps to ROCUnsupported.
+    fw.writes = 0;
+    fw.failWriteAt = 1;
+    fw.failWriteCode = ROC_SMC_UNSUPPORTED;
+    assert(rocSMCWriteFirmware(fwOps, 100, 80, 20) == ROCUnsupported);
+    assert(rocSMCWriteFirmware(fwOps, 100, 80, 20) == ROCSaved);
+    assert(rocSMCReadFirmware(fwOps, &limit) && limit == 100);
+
+    // CHTE charge inhibit
+    FakeSMC chte = {0};
+    fakeSMCSet(&chte, "CHTE", 4, zero4);
+    ROCSMCOps chteOps = {.ctx = &chte, .read = fakeSMCRead, .write = fakeSMCWrite};
+    assert(rocSMCDetect(chteOps) == ROCSMCInhibitCHTE);
+    int inhibited = -1;
+    assert(rocSMCReadInhibit(chteOps, ROCSMCInhibitCHTE, &inhibited) && inhibited == 0);
+    assert(rocSMCWriteInhibit(chteOps, ROCSMCInhibitCHTE, 1, 1) == ROCChanged);
+    assert(rocSMCWriteInhibit(chteOps, ROCSMCInhibitCHTE, 1, 0) == ROCSaved);
+    assert(rocSMCReadInhibit(chteOps, ROCSMCInhibitCHTE, &inhibited) && inhibited == 1);
+    chte.writes = 0;
+    chte.failWriteAt = 1;
+    chte.failWriteCode = ROC_SMC_UNSUPPORTED;
+    assert(rocSMCWriteInhibit(chteOps, ROCSMCInhibitCHTE, 0, -1) == ROCUnsupported);
+    assert(rocSMCWriteInhibit(chteOps, ROCSMCInhibitCHTE, 0, -1) == ROCSaved);
+    assert(rocSMCReadInhibit(chteOps, ROCSMCInhibitCHTE, &inhibited) && inhibited == 0);
+
+    // CH0B + CH0C charge inhibit with paired write and rollback
+    FakeSMC legacy = {0};
+    fakeSMCSet(&legacy, "CH0B", 1, zero1);
+    fakeSMCSet(&legacy, "CH0C", 1, zero1);
+    ROCSMCOps legacyOps = {.ctx = &legacy, .read = fakeSMCRead, .write = fakeSMCWrite};
+    assert(rocSMCDetect(legacyOps) == ROCSMCInhibitCH0B);
+    assert(rocSMCWriteInhibit(legacyOps, ROCSMCInhibitCH0B, 1, 0) == ROCSaved);
+    assert(rocSMCReadInhibit(legacyOps, ROCSMCInhibitCH0B, &inhibited) && inhibited == 1);
+    legacy.writes = 0;
+    legacy.failWriteAt = 2;
+    legacy.failWriteCode = ROC_SMC_ERROR;
+    assert(rocSMCWriteInhibit(legacyOps, ROCSMCInhibitCH0B, 0, 1) == ROCFailed);
+    assert(rocSMCReadInhibit(legacyOps, ROCSMCInhibitCH0B, &inhibited) && inhibited == 1);
+    assert(rocSMCWriteInhibit(legacyOps, ROCSMCInhibitCH0B, 0, 1) == ROCSaved);
+    assert(rocSMCReadInhibit(legacyOps, ROCSMCInhibitCH0B, &inhibited) && inhibited == 0);
+}
 
 @interface FakeClient : NSObject
 @property int mode, limit;
@@ -23,7 +149,7 @@
 - (BOOL)disableMCL:(NSError **)error { self.mode = 0; self.limit = 100; return YES; }
 - (BOOL)temporarilyDisableMCL:(NSError **)error { self.mode = 3; self.limit = 100; return YES; }
 - (ROCChargeResult)apply:(int)target from:(int)expected mode:(int)mode {
-    return rocSetLimit((ROCChargeRequest){target, expected, mode}, (id)self,
+    return rocSetLimit((ROCChargeRequest){ROCOpPowerUI, target, expected, mode}, (id)self,
         ^{ return self.prefs; }, ^BOOL(NSDictionary *values) {
             self.writes++;
             self.prefs = values;
@@ -76,5 +202,28 @@ int main(void) {
         assert([client apply:72 from:73 mode:1] == ROCChanged);
         assert([client.prefs[@"mclLimitValue"] intValue] == 90 && client.writes == 8);
         assert([client apply:70 from:73 mode:1] == ROCChanged && client.writes == 8);
+
+        // Decode SMC firmware and inhibit XPC requests
+        xpc_object_t smcMsg = xpc_dictionary_create(NULL, NULL, 0);
+        xpc_dictionary_set_int64(smcMsg, "op", ROCOpSMCFirmware);
+        xpc_dictionary_set_int64(smcMsg, "target", 80);
+        xpc_dictionary_set_int64(smcMsg, "expected", 100);
+        assert(rocDecode(smcMsg, &decoded) && decoded.op == ROCOpSMCFirmware && decoded.target == 80 && decoded.expected == 100);
+        xpc_dictionary_set_int64(smcMsg, "target", 100);
+        xpc_dictionary_set_int64(smcMsg, "expected", 80);
+        assert(rocDecode(smcMsg, &decoded) && decoded.target == 100);
+        xpc_dictionary_set_int64(smcMsg, "target", 19);
+        assert(!rocDecode(smcMsg, &decoded));
+        xpc_dictionary_set_int64(smcMsg, "op", ROCOpSMCInhibit);
+        xpc_dictionary_set_int64(smcMsg, "target", 1);
+        xpc_dictionary_set_int64(smcMsg, "expected", 0);
+        assert(rocDecode(smcMsg, &decoded) && decoded.op == ROCOpSMCInhibit && decoded.target == 1 && decoded.expected == 0);
+        xpc_dictionary_set_int64(smcMsg, "target", 0);
+        xpc_dictionary_set_int64(smcMsg, "expected", -1);
+        assert(rocDecode(smcMsg, &decoded) && decoded.target == 0 && decoded.expected == -1);
+        xpc_dictionary_set_int64(smcMsg, "target", 2);
+        assert(!rocDecode(smcMsg, &decoded));
+
+        testSMC();
     }
 }

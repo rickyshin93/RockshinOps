@@ -21,7 +21,7 @@ case "$action" in
     mkdir -p "$(dirname "$binary")" "$(dirname "$plist")"
     /usr/bin/xcrun clang -arch "$arch" -mmacosx-version-min=15.0 -fobjc-arc -Os -Wall -Wextra -Werror \
       -DROC_MIN_CHARGE="$min" -DROC_IDLE_SECONDS="$idle" native/charge-helper/main.m \
-      -framework AppKit -framework Security -o "$binary"
+      -framework AppKit -framework IOKit -framework Security -o "$binary"
     cp "native/charge-helper/$id.plist" "$plist"
     ;;
   resign|verify) ;;
@@ -76,7 +76,7 @@ EOF
     native/charge-helper/registrar.m -framework Foundation -framework Security -framework ServiceManagement -o "$registrar_binary"
   /usr/bin/xcrun clang -arch "$arch" -mmacosx-version-min=15.0 -fobjc-arc -Os -Wall -Wextra -Werror \
     -DROC_MIN_CHARGE="$min" -DROC_IDLE_SECONDS="$idle" -DROC_SCOPED_SERVICE native/charge-helper/main.m \
-    -framework AppKit -framework Security -o "$scoped_binary"
+    -framework AppKit -framework IOKit -framework Security -o "$scoped_binary"
   cat > "$scoped_plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

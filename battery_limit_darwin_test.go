@@ -114,6 +114,18 @@ func TestChargeHelperFailsClosed(t *testing.T) {
 		if err := writeCustomCharge(BatteryCare{Limit: 80, Helper: state}, 75); err == nil {
 			t.Fatalf("accepted %q without approval", state)
 		}
+		if err := writeSMCFirmwareCharge(BatteryCare{Backend: chargeBackendSMCFirmware, Limit: 100, Helper: state}, 80); err == nil {
+			t.Fatalf("accepted SMC firmware %q without approval", state)
+		}
+		if err := writeSMCInhibitCharge(BatteryCare{Backend: chargeBackendSMCInhibit, Helper: state}, true); err == nil {
+			t.Fatalf("accepted SMC inhibit %q without approval", state)
+		}
+	}
+	if err := writeSMCFirmwareCharge(BatteryCare{Backend: chargeBackendSMCFirmware, Limit: 100, Helper: "manual"}, 80); err == nil {
+		t.Fatal("accepted SMC firmware without signed helper")
+	}
+	if err := writeSMCInhibitCharge(BatteryCare{Backend: chargeBackendSMCInhibit, Helper: "manual"}, true); err == nil {
+		t.Fatal("accepted SMC inhibit without signed helper")
 	}
 	if helperWriteError(0) == nil || helperWriteError(-1) == nil {
 		t.Fatal("unrecognized helper response treated as success")
@@ -122,8 +134,8 @@ func TestChargeHelperFailsClosed(t *testing.T) {
 
 func TestNativeChargeHelper(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "charge-helper-test")
-	cmd := exec.Command("/usr/bin/xcrun", "clang", "-fobjc-arc", "-DROC_MIN_CHARGE=20",
-		"native/charge-helper/tests.m", "-framework", "Foundation", "-framework", "Security", "-o", bin)
+	cmd := exec.Command("/usr/bin/xcrun", "clang", "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror", "-DROC_MIN_CHARGE=20",
+		"native/charge-helper/tests.m", "-framework", "Foundation", "-framework", "IOKit", "-framework", "Security", "-o", bin)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build helper test: %v %s", err, out)
 	}

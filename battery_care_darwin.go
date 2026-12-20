@@ -1,11 +1,13 @@
 package main
 
 /*
+#cgo LDFLAGS: -framework IOKit
 #include <stdlib.h>
 char *roc_read_charge(int *limit, int *mode, int *levels);
 char *roc_write_charge(int limit, int temporary);
 int roc_custom_charge_supported(void);
 int roc_limit_registered(const char *body, int limit);
+int roc_smc_probe(int *limit, int *inhibited);
 */
 import "C"
 import (
@@ -45,8 +47,32 @@ func (d nativeChargeDevice) read() (BatteryCare, error) {
 		}
 	}
 	if len(st.Levels) == 0 {
-		return BatteryCare{}, errors.New(localization.T("此 Mac 的系统充电上限不可用。"))
+		var smcLimit, smcInhibited C.int
+		switch C.roc_smc_probe(&smcLimit, &smcInhibited) {
+		case 1:
+			return BatteryCare{
+				Backend:   chargeBackendSMCFirmware,
+				Limit:     int(smcLimit),
+				Levels:    []int{80, 85, 90, 95, 100},
+				CustomMin: d.min,
+				Helper:    chargeHelperStatus(d.helperCheckSeconds),
+				Conflict:  awakeAppRunning("com.apphousekitchen.aldente-pro"),
+			}, nil
+		case 2, 3:
+			return BatteryCare{
+				Backend:   chargeBackendSMCInhibit,
+				Limit:     100,
+				Levels:    []int{80, 85, 90, 95, 100},
+				CustomMin: d.min,
+				Helper:    chargeHelperStatus(d.helperCheckSeconds),
+				Conflict:  awakeAppRunning("com.apphousekitchen.aldente-pro"),
+				inhibited: smcInhibited != 0,
+			}, nil
+		default:
+			return BatteryCare{}, errors.New(localization.T("此 Mac 的系统充电上限不可用。"))
+		}
 	}
+	st.Backend = chargeBackendPowerUI
 	if C.roc_custom_charge_supported() != 0 {
 		st.CustomMin = d.min
 		st.Helper = chargeHelperStatus(d.helperCheckSeconds)
@@ -69,6 +95,9 @@ func limitRegistered(output string, limit int) bool {
 }
 
 func (nativeChargeDevice) write(before BatteryCare, limit int, temporary bool) error {
+	if before.Backend == chargeBackendSMCFirmware {
+		return writeSMCFirmwareCharge(before, limit)
+	}
 	if before.custom(limit) {
 		return writeCustomCharge(before, limit)
 	}
@@ -77,6 +106,10 @@ func (nativeChargeDevice) write(before BatteryCare, limit int, temporary bool) e
 		topUp = 1
 	}
 	return chargeError(C.roc_write_charge(C.int(limit), topUp))
+}
+
+func (nativeChargeDevice) writeInhibit(before BatteryCare, inhibit bool) error {
+	return writeSMCInhibitCharge(before, inhibit)
 }
 
 func (s *System) BatteryCare() BatteryCare {
@@ -95,10 +128,10 @@ func (s *System) chargePolicy(b metrics.Battery) BatteryCare {
 	energy := s.appEnergy.current(s.config.AppEnergy, s.Preferences().EnergyThreshold, readAppEnergy, notifyChargePolicyChanged)
 	s.charge.mu.Lock()
 	st, err := s.charge.read()
-	if err == nil && st.custom(st.Limit) && b.ExternalPower {
+	if err == nil && !st.isSMC() && st.custom(st.Limit) && b.ExternalPower {
 		st.Pending = !s.charge.confirmed(st.Limit, s.config)
 	} else {
-		st.Pending = err == nil && st.custom(st.Limit)
+		st.Pending = err == nil && !st.isSMC() && st.custom(st.Limit)
 		s.charge.checkedLimit = 0
 	}
 	s.charge.mu.Unlock()

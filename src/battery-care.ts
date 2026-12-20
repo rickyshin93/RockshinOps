@@ -31,8 +31,12 @@ export function chargeTarget(c: BatteryCare, draft: string): number | null {
   return c.levels.includes(n) || (c.customMin && n >= c.customMin && n < 100) ? n : null;
 }
 
+function isSMC(c?: BatteryCare) {
+  return c?.backend === "smc-firmware" || c?.backend === "smc-inhibit";
+}
+
 export function needsChargeHelper(c: BatteryCare, target: number) {
-  return !!c.helper && c.helper !== "manual" && c.helper !== "enabled" && !c.levels.includes(target);
+  return !!c.helper && c.helper !== "manual" && c.helper !== "enabled" && (isSMC(c) || !c.levels.includes(target));
 }
 
 function helperAction(c: BatteryCare) {
@@ -41,7 +45,9 @@ function helperAction(c: BatteryCare) {
 
 function setupInEditor(state: BatteryCareState): boolean {
   const c = state.care;
-  if (!c || c.temporary || c.conflict || state.paused || state.chargeDraft == null) return false;
+  if (!c || c.temporary || c.conflict || state.paused) return false;
+  if (isSMC(c) && c.helper && c.helper !== "manual" && c.helper !== "enabled") return true;
+  if (state.chargeDraft == null) return false;
   const target = chargeTarget(c, state.chargeDraft);
   return target != null && target !== c.limit && needsChargeHelper(c, target);
 }
@@ -64,7 +70,9 @@ function chargeEditor(state: ChargePanelState, c: BatteryCare, popup: boolean): 
   const setup = setupInEditor(state);
   const invalid = target == null && draft.length >= 2;
   const hint = state.paused ? t("恢复实时视图后可调整上限。")
-    : setup ? c.helper === "approval" ? t("请在系统设置中允许 RockshinOps 在后台运行。") : t("首次使用自定义上限需批准助手，之后按需启动。")
+    : setup ? c.helper === "approval" ? t("请在系统设置中允许 RockshinOps 在后台运行。")
+      : isSMC(c) ? t("此 Mac 通过硬件限充，首次使用需批准助手，之后按需启动。")
+      : t("首次使用自定义上限需批准助手，之后按需启动。")
     : invalid ? c.customMin
       ? t("请输入 {{min}} 到 100 之间的整数。", { min: minimum }) : t("请选择系统支持的档位。")
     : c.pending ? b.externalPower ? t("已保存，尚未确认系统执行此上限。") : t("已保存，接电后确认限充状态。")
@@ -115,7 +123,7 @@ function chargeOptions(state: BatteryCareState): string {
   const c = state.care;
   const hint = c?.topUpFrom ? t("充满或拔电后恢复至 {{limit}}%。", { limit: c.topUpFrom })
     : c?.temporary ? t("系统已临时暂停限充。")
-    : c?.original && c.customMin && c.helper !== "enabled" && !c.levels.includes(c.original) ? t("恢复原上限 {{limit}}% 需要手动授权。", { limit: c.original })
+    : c?.original && c.helper !== "enabled" && (isSMC(c) || (c.customMin && !c.levels.includes(c.original))) ? t("恢复原上限 {{limit}}% 需要手动授权。", { limit: c.original })
     : c?.original ? t("应用内更新保留上限，正常退出恢复至 {{limit}}%。", { limit: c.original })
     : "";
   return `<div class="charge-policy" aria-busy="${!!state.chargeBusy}">

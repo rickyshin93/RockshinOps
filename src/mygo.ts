@@ -103,6 +103,7 @@ export interface Battery {
 export interface BatteryCare {
   energy: AppEnergyReport | null;
   maximumCapacity: number;
+  backend?: string;
   limit: number;
   levels: number[];
   customMin: number;

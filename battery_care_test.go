@@ -12,6 +12,7 @@ import (
 type fakeCharger struct {
 	state        BatteryCare
 	writes       []int
+	inhibits     []bool
 	deny, ignore bool
 	readErr      error
 }
@@ -23,7 +24,22 @@ func (d *fakeCharger) write(_ BatteryCare, n int, temporary bool) error {
 		return errors.New("denied")
 	}
 	if !d.ignore {
-		d.state.Limit, d.state.Temporary = n, temporary
+		d.state.Limit = n
+		if d.state.Backend != chargeBackendSMCFirmware {
+			d.state.Temporary = temporary
+		} else {
+			d.state.Temporary = false
+		}
+	}
+	return nil
+}
+func (d *fakeCharger) writeInhibit(_ BatteryCare, inhibit bool) error {
+	d.inhibits = append(d.inhibits, inhibit)
+	if d.deny {
+		return errors.New("denied")
+	}
+	if !d.ignore {
+		d.state.inhibited = inhibit
 	}
 	return nil
 }
@@ -328,5 +344,129 @@ func TestApprovedChargeHelperRestoresCustomLimits(t *testing.T) {
 				t.Fatalf("unexpected unattended write: %v, exit %v", d.writes, err)
 			}
 		})
+	}
+}
+
+func TestSMCFirmwareTopUpAndExternalChange(t *testing.T) {
+	d := &fakeCharger{state: BatteryCare{
+		Backend: chargeBackendSMCFirmware, Limit: 100,
+		Levels: []int{80, 85, 90, 95, 100}, CustomMin: 20, Helper: "enabled",
+	}}
+	c := &chargeController{device: d}
+	b := metrics.Battery{Present: true, ExternalPower: true, Percent: 72}
+	if err := c.change("limit", 80, 100, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.change("topUp", 0, 80, b); err != nil {
+		t.Fatal(err)
+	}
+	st, err := c.read()
+	if err != nil || st.Limit != 100 || !st.Temporary || st.TopUpFrom != 80 {
+		t.Fatalf("firmware top-up state: %+v %v", st, err)
+	}
+	b.Percent = 100
+	if got := c.sample(b, true); got != 100 || d.state.Limit != 80 {
+		t.Fatalf("top-up did not restore firmware limit: got=%d state=%+v", got, d.state)
+	}
+	if st, err := c.read(); err != nil || st.Limit != 80 || st.Temporary || st.TopUpFrom != 0 {
+		t.Fatalf("post-restore state: %+v %v", st, err)
+	}
+	// Removing helper blocks unattended quit restoration on SMC firmware.
+	d.state.Helper = "off"
+	if c.finish(nil) == nil {
+		t.Fatal("quit restored SMC firmware without helper")
+	}
+	d.state.Helper = "enabled"
+	if err := c.finish(nil); err != nil || d.state.Limit != 100 {
+		t.Fatalf("quit restore failed: %v %+v", err, d.state)
+	}
+	// External firmware change relinquishes ownership.
+	c2 := &chargeController{device: d}
+	if err := c2.change("limit", 80, 100, b); err != nil {
+		t.Fatal(err)
+	}
+	d.state.Limit = 85
+	if st, err := c2.read(); err != nil || st.Limit != 85 || st.Original != 0 {
+		t.Fatalf("external change not relinquished: %+v %v", st, err)
+	}
+	writes := len(d.writes)
+	if err := c2.finish(nil); err != nil || len(d.writes) != writes {
+		t.Fatalf("overwrote external firmware change: %v", d.writes)
+	}
+}
+
+func TestSMCInhibitMaintainsHysteresisTopUpAndQuit(t *testing.T) {
+	d := &fakeCharger{state: BatteryCare{
+		Backend: chargeBackendSMCInhibit, Limit: 100,
+		Levels: []int{80, 85, 90, 95, 100}, CustomMin: 20, Helper: "enabled",
+	}}
+	c := &chargeController{device: d}
+	b := metrics.Battery{Present: true, ExternalPower: true, Percent: 75}
+	// Setting 80% while at 75% keeps charging allowed and verifies SMC write access.
+	if err := c.change("limit", 80, 100, b); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(d.inhibits, []bool{false}) || d.state.inhibited {
+		t.Fatalf("unexpected initial inhibit: %v", d.inhibits)
+	}
+	// Reaching 80% pauses charging.
+	b.Percent = 80
+	if got := c.sample(b, false); got != 80 || !d.state.inhibited {
+		t.Fatalf("did not inhibit at upper bound: got=%d inhibited=%v", got, d.state.inhibited)
+	}
+	// 79% stays inside the hysteresis band without rewriting SMC.
+	b.Percent = 79
+	writes := len(d.inhibits)
+	c.sample(b, false)
+	if len(d.inhibits) != writes || !d.state.inhibited {
+		t.Fatalf("chattered inside hysteresis band: %v", d.inhibits)
+	}
+	// Dropping to 78% resumes charging.
+	b.Percent = 78
+	c.sample(b, false)
+	if d.state.inhibited {
+		t.Fatal("did not resume charging at lower hysteresis bound")
+	}
+	// Reach 80% again, then top up to 100% and verify unplug restores 80% + inhibit.
+	b.Percent = 82
+	c.sample(b, false)
+	if !d.state.inhibited {
+		t.Fatal("expected inhibit above limit")
+	}
+	if err := c.change("topUp", 0, 80, b); err != nil {
+		t.Fatal(err)
+	}
+	if d.state.inhibited {
+		t.Fatal("top-up did not release inhibit")
+	}
+	b.ExternalPower = false
+	c.sample(b, false)
+	if !d.state.inhibited || c.topUpFrom != 0 || c.applied != 80 {
+		t.Fatalf("unplug did not restore limit+inhibit: inhibited=%v topUp=%d applied=%d", d.state.inhibited, c.topUpFrom, c.applied)
+	}
+	// Removing helper while inhibited blocks quit so charging is not left stuck off.
+	d.state.Helper = "off"
+	if c.finish(nil) == nil {
+		t.Fatal("quit left SMC inhibited without helper")
+	}
+	d.state.Helper = "enabled"
+	if err := c.finish(nil); err != nil || d.state.inhibited {
+		t.Fatalf("quit did not release inhibit: %v inhibited=%v", err, d.state.inhibited)
+	}
+}
+
+func TestSMCInhibitQuitSkipsHelperWhenAlreadyAllowed(t *testing.T) {
+	d := &fakeCharger{state: BatteryCare{
+		Backend: chargeBackendSMCInhibit, Limit: 100,
+		Levels: []int{80, 85, 90, 95, 100}, CustomMin: 20, Helper: "enabled",
+	}}
+	c := &chargeController{device: d}
+	b := metrics.Battery{Present: true, ExternalPower: true, Percent: 60}
+	if err := c.change("limit", 80, 100, b); err != nil {
+		t.Fatal(err)
+	}
+	d.state.Helper = "off"
+	if err := c.finish(nil); err != nil {
+		t.Fatalf("quit should succeed without helper when charging is not inhibited: %v", err)
 	}
 }

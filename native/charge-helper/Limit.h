@@ -1,10 +1,31 @@
 #import "../../battery_helper_protocol_darwin.h"
 #import "PowerUI.h"
 
-typedef struct { int target, expected, mode; } ROCChargeRequest;
+typedef struct { ROCChargeOp op; int target, expected, mode; } ROCChargeRequest;
 
 static BOOL rocDecode(xpc_object_t message, ROCChargeRequest *request) {
     if (xpc_get_type(message) != XPC_TYPE_DICTIONARY || xpc_dictionary_get_count(message) != 3) return NO;
+    xpc_object_t opField = xpc_dictionary_get_value(message, "op");
+    if (opField) {
+        for (const char **key = (const char *[]){"op", "target", "expected", NULL}; *key; key++) {
+            xpc_object_t field = xpc_dictionary_get_value(message, *key);
+            if (!field || xpc_get_type(field) != XPC_TYPE_INT64) return NO;
+        }
+        int64_t op = xpc_dictionary_get_int64(message, "op");
+        int64_t target = xpc_dictionary_get_int64(message, "target");
+        int64_t expected = xpc_dictionary_get_int64(message, "expected");
+        if (op == ROCOpSMCFirmware) {
+            if (target < ROC_MIN_CHARGE || target > 100 || expected < 1 || expected > 100 || target == expected) return NO;
+            *request = (ROCChargeRequest){ROCOpSMCFirmware, (int)target, (int)expected, 0};
+            return YES;
+        }
+        if (op == ROCOpSMCInhibit) {
+            if ((target != 0 && target != 1) || (expected != -1 && expected != 0 && expected != 1)) return NO;
+            *request = (ROCChargeRequest){ROCOpSMCInhibit, (int)target, (int)expected, 0};
+            return YES;
+        }
+        return NO;
+    }
     for (const char **key = (const char *[]){"target", "expected", "mode", NULL}; *key; key++) {
         xpc_object_t field = xpc_dictionary_get_value(message, *key);
         if (!field || xpc_get_type(field) != XPC_TYPE_INT64) return NO;
@@ -16,7 +37,7 @@ static BOOL rocDecode(xpc_object_t message, ROCChargeRequest *request) {
     if (mode == 1) {
         if (expected < ROC_MIN_CHARGE || expected >= 100) return NO;
     } else if ((mode != 0 && mode != 3) || expected != 100) return NO;
-    *request = (ROCChargeRequest){(int)target, (int)expected, (int)mode};
+    *request = (ROCChargeRequest){ROCOpPowerUI, (int)target, (int)expected, (int)mode};
     return YES;
 }
 
