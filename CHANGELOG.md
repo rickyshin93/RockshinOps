@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.14
+
+- The macOS native and color battery styles now place the plug or lightning bolt in the center of the battery. The menu bar keeps a consistent width when power changes.
+
+### 中文
+
+- 「macOS 原生」和「macOS 彩色」电池图标将插头和闪电放回电池中央，接电状态变化时保持菜单栏宽度不变。
+
 ## 0.5.13
 
 - The macOS menu bar now refreshes when the power source changes. The plug and lightning bolt sit beside the battery gauge. The color style uses green for charging, blue for plugged in without charging, and a monochrome fill on battery power. Low battery and Low Power Mode colors still take priority when applicable.

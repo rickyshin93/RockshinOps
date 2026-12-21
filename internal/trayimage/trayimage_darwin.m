@@ -21,12 +21,12 @@ static void drawPower(CGFloat x, CGFloat y, CGFloat scale, BOOL charging, NSColo
 	[transform concat];
 	NSBezierPath *path = [NSBezierPath bezierPath];
 	if (charging) {
-		[path moveToPoint:NSMakePoint(4, 13)];
-		[path lineToPoint:NSMakePoint(-8, -1)];
-		[path lineToPoint:NSMakePoint(-1, -1)];
-		[path lineToPoint:NSMakePoint(-4, -13)];
-		[path lineToPoint:NSMakePoint(8, 2)];
-		[path lineToPoint:NSMakePoint(1, 2)];
+		[path moveToPoint:NSMakePoint(4.5, 11)];
+		[path lineToPoint:NSMakePoint(-7, -1)];
+		[path lineToPoint:NSMakePoint(0, -1)];
+		[path lineToPoint:NSMakePoint(-4.5, -11)];
+		[path lineToPoint:NSMakePoint(7, 1)];
+		[path lineToPoint:NSMakePoint(0, 1)];
 		[path closePath];
 	} else {
 		[path moveToPoint:NSMakePoint(-7, 7)];
@@ -36,23 +36,27 @@ static void drawPower(CGFloat x, CGFloat y, CGFloat scale, BOOL charging, NSColo
 		[path closePath];
 		[path appendBezierPath:rounded(-5, 6, 3, 7, 1.5)];
 		[path appendBezierPath:rounded(2, 6, 3, 7, 1.5)];
-		[path appendBezierPath:rounded(-1.5, -13, 3, 9, 1)];
+		[path appendBezierPath:rounded(-2, -13, 4, 9, 0.5)];
 	}
 	path.lineJoinStyle = NSLineJoinStyleRound;
-	path.lineWidth = 4;
+	path.lineWidth = charging ? 6 : 4;
 	[NSGraphicsContext saveGraphicsState];
 	CGContextSetBlendMode(NSGraphicsContext.currentContext.CGContext, kCGBlendModeClear);
 	[path stroke];
 	[NSGraphicsContext restoreGraphicsState];
-	[ink setFill];
+	[ink set];
 	[path fill];
+	if (charging) {
+		path.lineWidth = 2;
+		[path stroke];
+	}
 	[NSGraphicsContext restoreGraphicsState];
 }
 
 static NSImage *batteryImage(NSString *style, NSString *value, BOOL hidePercent, BOOL charging, BOOL plugged, BOOL lowPower, NSColor *ink) {
 	BOOL brand = [style isEqual:@"rockshin"], status = [style isEqual:@"status"], ios = [style isEqual:@"ios"];
 	BOOL powered = charging || plugged;
-	CGFloat width = brand || status ? 38 : powered ? 78 : 62;
+	CGFloat width = brand || status ? 38 : ios && powered ? 78 : 62;
 	NSInteger percent = MIN(100, MAX(0, value.integerValue));
 	NSColor *fill = ink;
 	if (lowPower) fill = NSColor.systemYellowColor;
@@ -107,19 +111,20 @@ static NSImage *batteryImage(NSString *style, NSString *value, BOOL hidePercent,
 				[digits drawAtPoint:NSMakePoint(round(28-size.width/2), round(18-size.height/2)) withAttributes:attrs];
 			}
 			[NSGraphicsContext restoreGraphicsState];
+			if (powered) drawPower(68, 18, 0.9, charging, ink);
 		} else {
 			[[ink colorWithAlphaComponent:0.54] set];
-			NSBezierPath *shell = rounded(6, 7, 44, 22, 5.5);
+			NSBezierPath *shell = rounded(6, 7, 44, 22, 6);
 			shell.lineWidth = 2;
 			[shell stroke];
 			[rounded(53, 14, 3, 8, 1.5) fill];
 			if (percent > 0) {
-				CGFloat level = MAX(2, round(36 * percent / 100.0));
+				CGFloat level = MAX(2, 38 * percent / 100.0);
 				[fill setFill];
-				[rounded(10, 11, level, 14, MIN(4, level / 2)) fill];
+				[rounded(9, 10, level, 16, MIN(4, level / 2)) fill];
 			}
+			if (powered) drawPower(28, charging ? 18 : 19, 1, charging, ink);
 		}
-		if (powered && !brand && !status) drawPower(68, 18, 0.9, charging, ink);
 		return YES;
 	}];
 }

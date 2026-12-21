@@ -115,17 +115,32 @@ func TestBatteryStyleRendering(t *testing.T) {
 		t.Fatal("power transition reused stale image")
 	}
 	gauge := decode(base)
-	for name, powered := range map[string]image.Image{"plug": decode(connected), "bolt": decode(bolt)} {
+	center := image.Rect(18, 4, 38, 32)
+	plugImage, boltImage := decode(connected), decode(bolt)
+	for name, powered := range map[string]image.Image{"plug": plugImage, "bolt": boltImage} {
+		if powered.Bounds() != gauge.Bounds() {
+			t.Fatalf("%s changed menu bar width from %d to %d", name, gauge.Bounds().Dx(), powered.Bounds().Dx())
+		}
 		for y := range gauge.Bounds().Dy() {
 			for x := range gauge.Bounds().Dx() {
-				if _, _, _, a := gauge.At(x, y).RGBA(); a != 0 && gauge.At(x, y) != powered.At(x, y) {
-					t.Fatalf("%s obscured the battery at (%d, %d)", name, x, y)
+				if !image.Pt(x, y).In(center) && gauge.At(x, y) != powered.At(x, y) {
+					t.Fatalf("%s changed the gauge outside the center at (%d, %d)", name, x, y)
 				}
 			}
 		}
-		if _, _, _, a := powered.At(powered.Bounds().Dx()-10, 18).RGBA(); a < 0xd000 {
-			t.Fatalf("missing %s beside the battery", name)
+	}
+	for _, p := range []image.Point{{24, 5}, {31, 5}, {28, 29}} {
+		if _, _, _, a := plugImage.At(p.X, p.Y).RGBA(); a < 0xd000 {
+			t.Errorf("missing plug prong or stem at %v", p)
 		}
+	}
+	for _, p := range []image.Point{{32, 7}, {23, 28}} {
+		if _, _, _, a := boltImage.At(p.X, p.Y).RGBA(); a < 0xd000 {
+			t.Errorf("missing bolt tip at %v", p)
+		}
+	}
+	if _, _, _, a := plugImage.At(20, 15).RGBA(); a != 0 {
+		t.Error("plug blends into the battery fill")
 	}
 	yellow := Battery{Style: "macos", LowPower: true, HidePercent: true}
 	if yellow.Template() {
@@ -152,6 +167,9 @@ func TestBatteryColorReflectsPowerState(t *testing.T) {
 			img, err := png.Decode(bytes.NewReader(data))
 			if err != nil {
 				t.Fatal(err)
+			}
+			if img.Bounds().Dx() != 62 {
+				t.Errorf("color battery width = %d, want 62 with or without power", img.Bounds().Dx())
 			}
 			fill := img.At(12, 18)
 			r, g, b, a := fill.RGBA()
