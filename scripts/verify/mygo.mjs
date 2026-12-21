@@ -151,6 +151,7 @@ export function installMyGo({ language, defaults }) {
   }));
   const preferences = {
     language,
+    chargeManagement: defaults.defaultChargeManagement,
     energyThreshold: defaults.appEnergy.defaultLevel,
     batteryIcon: defaults.defaultBatteryIcon,
     alerts: defaults.defaultAlerts,
@@ -250,6 +251,10 @@ export function installMyGo({ language, defaults }) {
   window.fixture = {
     calls,
     unexpected,
+    setChargeManagement(enabled) {
+      preferences.chargeManagement = enabled;
+      this.emit("chargePolicyChanged", true);
+    },
     emit(event, value) {
       for (const listener of listeners.get(event) ?? []) listener(structuredClone(value));
     },
@@ -301,8 +306,10 @@ export function installMyGo({ language, defaults }) {
     RefreshDevices: () => devices,
     DisplayControls: () => ({ items: [], access: false, listening: false, error: "" }),
     ScanWiFi: () => [{ ssid: "Guest WiFi", signal: -65, channel: 6, band: "2.4 GHz", secure: true }],
-    BatteryCare: () => care,
-    ChargePanel: () => ({ battery, care }),
+    BatteryCare: () => preferences.chargeManagement
+      ? { ...care, managementEnabled: true }
+      : { managementEnabled: false, energy: care.energy, maximumCapacity: care.maximumCapacity, levels: [], limit: 0 },
+    ChargePanel: () => ({ battery, care: handlers.BatteryCare() }),
     PresentChargePanel() {},
     OpenChargeSettings() {},
     MenuBarConfiguration: () => ({ settings, state }),

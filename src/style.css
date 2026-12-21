@@ -2124,13 +2124,17 @@ section.sensor-surface { padding: 24px; }
 }
 .charge-card { container-type: inline-size; }
 #charge-management { display: grid; gap: 20px; }
+.charge-master { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--color-line); }
+.charge-master > div { display: grid; gap: 4px; font-size: var(--text-body); }
+.charge-master .charge-error { margin: 0; }
+#charge-management .charge-row:first-child { border-top: 0; padding-top: 0; }
 #charge-management .charge-controls { min-width: 0; gap: 15px; justify-content: flex-start; margin-inline: -6px; padding-inline: 6px; }
 #charge-management .charge-meter { height: 28px; }
 #charge-management .charge-thumb { height: 38px; width: 5px; }
 #charge-management .charge-hint { margin: 0; }
 #charge-management .charge-activity { border-radius: 12px; }
 @container (min-width: 650px) {
-  #charge-management { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 26px; }
+  #charge-management { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); column-gap: 26px; }
   #charge-management .charge-options { padding-left: 25px; border-left: 1px solid var(--color-line); }
 }
 .charge-options { align-content: start; display: grid; gap: 12px; font-size: var(--text-caption); }
@@ -2153,6 +2157,7 @@ section.sensor-surface { padding: 24px; }
 .charge-row { justify-content: space-between; border-top: 1px solid var(--color-line); padding-top: 10px; font-size: var(--text-body); }
 
 .charge-controls {
+  position: relative;
   --charge-fill: #008cff;
   --charge-tile: #f1f1f3;
   display: flex; flex-direction: column; gap: 18px; justify-content: space-between;

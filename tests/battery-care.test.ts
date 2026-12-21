@@ -14,14 +14,37 @@ afterEach(() => { globalThis.document = original; });
 function controls(partial: Partial<BatteryCare>, connected = true, chargeDraft?: string) {
   const state = {
     snapshot: { battery: { externalPower: connected, percent: 65 }, topCPU: [] },
-    chargeDraft, care: { limit: 80, levels: [80, 90, 100], ...partial },
+    chargeDraft, care: { managementEnabled: true, limit: 80, levels: [80, 90, 100], ...partial },
   } as ChargePanelState;
   return chargeControls(state);
 }
 
 function settings(partial: Partial<BatteryCare>) {
-  return chargeManagement({ snapshot: { battery: { externalPower: true, percent: 65, watts: -18.01 }, topCPU: [] }, care: { limit: 80, levels: [80, 90, 100], ...partial } } as ViewState);
+  return chargeManagement({ preferences: { chargeManagement: true }, snapshot: { battery: { externalPower: true, percent: 65, watts: -18.01 }, topCPU: [] }, care: { managementEnabled: true, limit: 80, levels: [80, 90, 100], ...partial } } as ViewState);
 }
+
+test("turning management off removes writes and discards queued edits while keeping monitoring", () => {
+  const state = {
+    snapshot: { battery: { percent: 62, watts: -18.01 } },
+    preferences: { chargeManagement: false }, menuBarDraft: ["battery"],
+    care: { managementEnabled: true, limit: 80, levels: [80, 100], helper: "enabled", original: 95 },
+    chargeDraft: "75", applyWhenIdle: true, chargeError: "stale",
+  } as ViewState;
+  const main = chargeManagement(state);
+  expect(main).toContain('data-action="toggle-charge-management" aria-checked="false"');
+  expect(main).toContain('data-metric="battery" aria-checked="true"');
+  expect(main).toContain(t("充满时提醒"));
+  receiveChargePolicy(state, { ...state.care!, managementEnabled: false });
+  expect(state.chargeDraft).toBeUndefined();
+  expect(state.applyWhenIdle).toBe(false);
+  expect(state.chargeError).toBe("");
+  const popup = chargeControls({ ...state, snapshot: state.snapshot! });
+  for (const html of [main, popup]) {
+    expect(html).toContain("18.01 W");
+    expect(html).toContain("charge-activity");
+    expect(html).not.toMatch(/data-charge[=-]|data-action="charge-options"|charge-helper|charge-edit-hint|macOS 电池设置|stale/);
+  }
+});
 
 test("charge buttons use only native choices and lock on conflicts and foreign overrides", () => {
   const normal = settings({});
@@ -60,7 +83,7 @@ test("a custom draft moves only the marker and never rounds to a native preset",
 test("the submitted marker stays put across old samples until readback, and newer input wins", () => {
   const state = {
     snapshot: { battery: { externalPower: true, percent: 75 }, topCPU: [] },
-    care: { customMin: 20, helper: "enabled", limit: 66, levels: [80, 100] },
+    care: { managementEnabled: true, customMin: 20, helper: "enabled", limit: 66, levels: [80, 100] },
     chargeBusy: true, writingLimit: 57,
   } as ChargePanelState;
   for (const n of [66, 57]) {
@@ -75,7 +98,7 @@ test("the submitted marker stays put across old samples until readback, and newe
 });
 
 test("readback keeps queued edits but a change in the other window cancels stale writes", () => {
-  const care = { customMin: 20, limit: 66, levels: [80, 100] } as BatteryCare;
+  const care = { managementEnabled: true, customMin: 20, limit: 66, levels: [80, 100] } as BatteryCare;
   const state = { care, chargeDraft: "73", applyWhenIdle: true, writingLimit: 57 } as ChargePanelState;
   for (const limit of [66, 57]) {
     receiveChargePolicy(state, { ...care, limit });
@@ -92,7 +115,7 @@ test("readback keeps queued edits but a change in the other window cancels stale
 test("an accepted limit does not imply charging has stopped", () => {
   const state = {
     snapshot: { battery: { externalPower: true, charging: true, percent: 77 }, topCPU: [] },
-    care: { customMin: 20, limit: 75, levels: [80, 100] },
+    care: { managementEnabled: true, customMin: 20, limit: 75, levels: [80, 100] },
   } as ChargePanelState;
   const hint = t("上限已设定，电池仍在充电。");
   expect(chargeControls(state)).toContain(hint);
@@ -157,7 +180,7 @@ test("charging and app energy are independent of the CPU ranking and watt readin
       battery: { externalPower: true, percent: 57, charging: true, watts: 61.23 },
       topCPU: [{ name: "CPU only", cpuReady: true, cpu: 142 }],
     },
-    care: { customMin: 20, limit: 75, levels: [80, 100], energy: {
+    care: { managementEnabled: true, customMin: 20, limit: 75, levels: [80, 100], energy: {
       source: "macOS SystemStats", error: "", apps: [
         { name: "Test <App>", path: "/Applications/Test App.app", impact: 40001.3 },
         { name: "Second", path: "/Applications/Second.app", impact: 25000 },
@@ -190,8 +213,8 @@ test("charging and app energy are independent of the CPU ranking and watt readin
 
 test("energy thresholds are accessible in power management and stay out of the popup", () => {
   const state = {
-    snapshot: { battery: { percent: 75 } }, care: { levels: [80, 100], limit: 80 },
-    preferences: { energyThreshold: 1 }, energyThresholdDraft: 2,
+    snapshot: { battery: { percent: 75 } }, care: { managementEnabled: true, levels: [80, 100], limit: 80 },
+    preferences: { chargeManagement: true, energyThreshold: 1 }, energyThresholdDraft: 2,
   } as ViewState;
   const html = chargeManagement(state);
   expect(html.match(/data-energy-threshold=/g)).toHaveLength(3);
@@ -236,7 +259,7 @@ test("a single live path keeps its direction, including low power", () => {
 });
 
 test("power management offers the same editor and top-up without a recursive settings link", () => {
-  const html = chargeManagement({ snapshot: { battery: { percent: 65, externalPower: true, watts: -18.01 }, topCPU: [] }, care: { levels: [80, 85, 90, 95, 100], limit: 75, customMin: 20, helper: "enabled" }, menuBarDraft: ["battery"], alertDraft: { batteryHeat: true, charged: false }, preferences: {} } as ViewState);
+  const html = chargeManagement({ snapshot: { battery: { percent: 65, externalPower: true, watts: -18.01 }, topCPU: [] }, care: { managementEnabled: true, levels: [80, 85, 90, 95, 100], limit: 75, customMin: 20, helper: "enabled" }, menuBarDraft: ["battery"], alertDraft: { batteryHeat: true, charged: false }, preferences: { chargeManagement: true } } as ViewState);
   expect(html).toContain('data-metric="battery" aria-checked="true"');
   expect(html).toContain('data-action="toggle-alert-batteryHeat" aria-checked="true"');
   expect(html).toContain("toggle-alert-charged");

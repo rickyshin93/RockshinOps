@@ -81,6 +81,15 @@ func menuLabel(menu objc.ID, index int) string {
 	return nativeText(menu.Send(objc.RegisterName("itemAtIndex:"), index), "title")
 }
 
+func chargeMenuVisible(menu objc.ID) bool {
+	for i := 0; i < objc.Send[int](menu, objc.RegisterName("numberOfItems")); i++ {
+		if menuLabel(menu, i) == localization.T("充电管理…") {
+			return !objc.Send[bool](menu.Send(objc.RegisterName("itemAtIndex:"), i), objc.RegisterName("isHidden"))
+		}
+	}
+	return false
+}
+
 func performMenuAction(menu objc.ID, label string) {
 	for i := 0; i < objc.Send[int](menu, objc.RegisterName("numberOfItems")); i++ {
 		if menuLabel(menu, i) == localization.T(label) {
@@ -136,6 +145,7 @@ func verifyDesktop(ctx context.Context, d *desktop, item objc.ID) {
 		menu = item.Send(objc.RegisterName("menu"))
 		button = item.Send(objc.RegisterName("button"))
 		requireNative(button != 0 && menu != 0, "missing status menu or button")
+		requireNative(!chargeMenuVisible(menu), "charging menu visible by default")
 		capacity, tip := menuLabel(menu, 0), nativeText(button, "toolTip")
 		fmt.Printf("native: %s | %s | %s | %s\n", capacity, menuLabel(menu, 1), menuLabel(menu, 2), tip)
 		volume := snapshot.Disk.Volume
@@ -150,6 +160,7 @@ func verifyDesktop(ctx context.Context, d *desktop, item objc.ID) {
 		prefs := s.Preferences()
 		prefs.MenuBarItems = []string{"cpu"}
 		prefs.Language = "zh"
+		prefs.ChargeManagement = true
 		_, err := s.SavePreferences(prefs)
 		requireNative(err == nil, "save tray settings: %v", err)
 		requireNative(nativeText(button, "toolTip") == tip, "menu updated while tracking")
@@ -157,9 +168,18 @@ func verifyDesktop(ctx context.Context, d *desktop, item objc.ID) {
 	})
 	waitNative("deferred menu update", func() bool {
 		menu = item.Send(objc.RegisterName("menu"))
-		return nativeText(button, "toolTip") == "RockshinOps · "+menuBarTitle(s.Preferences(), snapshot) &&
+		return chargeMenuVisible(menu) && nativeText(button, "toolTip") == "RockshinOps · "+menuBarTitle(s.Preferences(), snapshot) &&
 			strings.HasPrefix(menuLabel(menu, 0), "剩余 ") && strings.HasPrefix(menuLabel(menu, 2), "更新于 ")
 	})
+	prefs := s.Preferences()
+	prefs.ChargeManagement = false
+	_, err := s.SavePreferences(prefs)
+	requireNative(err == nil, "disable charging controls: %v", err)
+	waitNative("hide charging controls", func() bool {
+		menu = item.Send(objc.RegisterName("menu"))
+		return !chargeMenuVisible(menu)
+	})
+	fmt.Println("native: charging menu hidden by default, shown on enable and hidden on disable")
 	mygo.RunOnMain(func() { performMenuAction(menu, "打开 RockshinOps") })
 	waitNative("first open", func() bool { return d.mainWin != nil && d.mainWin.IsVisible() && s.mainVisible.Load() })
 	mygo.RunOnMain(func() {

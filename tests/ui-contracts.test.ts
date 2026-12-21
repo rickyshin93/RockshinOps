@@ -17,6 +17,7 @@ test("browser scenarios cover every navigation entry and window", () => {
 const runtimeHelpers = new Set(["isMyGo", "locale", "onLocaleChange", "Channel"]);
 const labels = new Set(["aria-label", "title", "placeholder", "alt"]);
 const stickyClass = /(?:^|[\s:])!?sticky(?=[\s!]|$)/;
+const generatedBindings = (file: string) => file.replaceAll("\\", "/") === "src/mygo.ts";
 function sourceIssues(file: string, source: string) {
   const { program, errors } = parseSync(file, source);
   const issues = errors.map(error => file + ": " + error.message);
@@ -81,7 +82,7 @@ function styleIssues(file: string, source: string) {
 test("UI code uses the typed bridge, catalog keys and bounded layouts", () => {
   const issues: string[] = [];
   for (const file of new Bun.Glob("src/**/*.{ts,tsx,css}").scanSync(".")) {
-    if (file === "src/mygo.ts") continue;
+    if (generatedBindings(file)) continue;
     const source = readFileSync(file, "utf8");
     issues.push(...(file.endsWith(".css") ? styleIssues(file, source) : sourceIssues(file, source)));
   }
@@ -90,6 +91,9 @@ test("UI code uses the typed bridge, catalog keys and bounded layouts", () => {
 });
 
 test("reject bypasses without treating comments or translation variables as violations", () => {
+  expect(generatedBindings("src/mygo.ts")).toBe(true);
+  expect(generatedBindings("src\\mygo.ts")).toBe(true);
+  expect(generatedBindings("src/other.ts")).toBe(false);
   const check = (source: string) => sourceIssues("sample.tsx", source);
   expect(check('import { call as invoke } from "mygo-runtime"')).toHaveLength(1);
   expect(check('window.mygo.call("System.Initialize")')).toHaveLength(1);

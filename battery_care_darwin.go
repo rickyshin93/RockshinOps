@@ -127,6 +127,10 @@ func (s *System) chargePolicy(b metrics.Battery) BatteryCare {
 	}
 	energy := s.appEnergy.current(s.config.AppEnergy, s.Preferences().EnergyThreshold, readAppEnergy, notifyChargePolicyChanged)
 	s.charge.mu.Lock()
+	defer s.charge.mu.Unlock()
+	if !s.charge.enabled {
+		return BatteryCare{Energy: energy}
+	}
 	st, err := s.charge.read()
 	if err == nil && !st.isSMC() && st.custom(st.Limit) && b.ExternalPower {
 		st.Pending = !s.charge.confirmed(st.Limit, s.config)
@@ -134,7 +138,7 @@ func (s *System) chargePolicy(b metrics.Battery) BatteryCare {
 		st.Pending = err == nil && !st.isSMC() && st.custom(st.Limit)
 		s.charge.checkedLimit = 0
 	}
-	s.charge.mu.Unlock()
+	st.ManagementEnabled = true
 	st.Energy = energy
 	if err != nil {
 		st.Error = err.Error()

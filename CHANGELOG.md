@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.11
+
+- Charging controls now default to off and can be enabled from Settings → General or Energy → Power management. Both switches stay in sync. Turning them off restores the original charge policy when RockshinOps owns it. Battery monitoring remains available.
+- Existing charge sessions carried across in-app updates remain enabled to preserve their original policy.
+- Added AppleSMC charge-limit fallback for older macOS versions without system charge limits, with verified helper writes and restoration on normal Quit.
+- Fixed a Windows path handling issue in frontend validation that blocked the v0.5.10 release.
+
+### 中文
+
+- 充电管理默认关闭，可在「设置 → 通用」或「能耗 → 电源管理」开启，两处状态同步。关闭时恢复 RockshinOps 接管前的充电策略，电池监测仍可使用。
+- 应用内更新时已有的限充会话保持开启，以便恢复原充电策略。
+- 为没有系统充电上限的旧版 macOS 增加 AppleSMC 限充支持，助手写入后会校验，正常退出时恢复原策略。
+- 修复前端检查对 Windows 路径的处理，解决 v0.5.10 发布受阻的问题。
+
 ## 0.5.10
 
 - Added AppleSMC charge-limit fallback for older macOS releases without system charge limits (such as macOS 15 Sequoia and macOS 26.0–26.3). RockshinOps probes hardware firmware limits (`bfF0`/`bfD0`/`bfE0`, e.g. macOS 15.8+) first and falls back to the SMC charging switch (`CHTE` or `CH0B`/`CH0C`) with 2% hysteresis while running and automatic restoration on normal Quit.

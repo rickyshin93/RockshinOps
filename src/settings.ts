@@ -1,5 +1,10 @@
 import type { LauncherSettings, MenuBarPreview, Preferences, StartupSettings } from "./mygo";
-import type { Language } from "./i18n";
+import { t, type Language } from "./i18n";
+
+export function batteryMenuHint(managed: boolean, hidden: boolean): string {
+  if (!managed) return t(hidden ? "选择图标样式或开启百分比以显示电池。" : "点击菜单栏电池图标，查看电量和功耗。");
+  return t(hidden ? "电池已隐藏，可从 RockshinOps 菜单打开「充电管理」。" : "点击菜单栏电池图标，调节上限或临时充满。");
+}
 
 export const alertKinds = ["cpu", "disk", "power", "batteryHeat", "charged"] as const;
 
@@ -20,6 +25,8 @@ export interface SettingsState {
   launcherBusy: boolean;
   launcherError: string;
   preferences: Preferences | null;
+  chargeManagementDraft: boolean;
+  chargeBusy?: boolean;
   alertDraft: Preferences["alerts"];
   alertError: string;
   menuBarDraft: string[];
@@ -34,9 +41,18 @@ export interface SettingsState {
   preferencesError: string;
 }
 
+export function chargeManagementSwitch(state: SettingsState) {
+  const managed = !!state.preferences?.chargeManagement;
+  const switching = !!state.preferencesBusy && state.chargeManagementDraft !== managed;
+  const disabled = !state.preferences || !!state.chargeBusy || state.preferencesBusy;
+  const hint = switching ? t("正在保存…") : managed ? t("关闭后恢复原充电上限。") : t("仅监测电池状态。开启后可设置充电上限或临时充满。");
+  return { managed, switching, disabled, hint };
+}
+
 export function preferencesDirty(state: SettingsState): boolean {
   const saved = state.preferences;
   return !!saved && (
+    state.chargeManagementDraft !== saved.chargeManagement ||
     alertKinds.some(kind => state.alertDraft[kind] !== saved.alerts[kind]) ||
     state.energyThresholdDraft !== saved.energyThreshold ||
     state.batteryIconDraft.style !== saved.batteryIcon.style ||
@@ -53,6 +69,7 @@ export function preferencesDirty(state: SettingsState): boolean {
 
 // A later edit can arrive while the native write is waiting for disk access.
 export function restoreFailedPreferences(state: SettingsState, saved: Preferences, pending: Preferences) {
+  if (state.chargeManagementDraft === pending.chargeManagement) state.chargeManagementDraft = saved.chargeManagement;
   if (state.energyThresholdDraft === pending.energyThreshold) state.energyThresholdDraft = saved.energyThreshold;
   if (state.languageDraft === pending.language) state.languageDraft = saved.language as Language;
   if (state.displayKeysDraft === pending.displayKeys) state.displayKeysDraft = saved.displayKeys;

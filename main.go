@@ -357,6 +357,7 @@ func main() {
 		service.updates.setCheckInterval(time.Duration(cfg.UpdateIntervalSeconds) * time.Second)
 	}
 	service.charge.device = nativeChargeDevice{min: cfg.CustomChargeMinimum, helperCheckSeconds: cfg.PowerAssertionIntervalSeconds}
+	service.charge.enabled = preferences.ChargeManagement
 	service.monitor.SetBackgroundProcesses(preferences.Alerts.CPU)
 	service.monitor.SetSensorsDetailed(false)
 	service.devices.SetActive(false)
@@ -408,7 +409,12 @@ func main() {
 	mygo.App.WhenReady(func() {
 		if service.updates != nil {
 			if !mygo.IsDev() {
-				service.updates.resumeCharge(&service.charge)
+				service.updates.resumeCharge(&service.charge, func() error {
+					prefs := service.Preferences()
+					prefs.ChargeManagement = true
+					_, err := service.SavePreferences(prefs)
+					return err
+				})
 			}
 			service.updates.start()
 		}

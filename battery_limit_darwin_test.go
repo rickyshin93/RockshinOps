@@ -6,7 +6,25 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"rockshinops/internal/metrics"
 )
+
+func TestChargeManagementOffKeepsEnergyReadOnly(t *testing.T) {
+	cfg, err := parseConfig(configJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &System{config: cfg, preferences: cfg.defaultPreferences()}
+	s.appEnergy.at = time.Now()
+	s.appEnergy.report.Source = "fixture"
+	// A device read would panic. The disabled view only needs the energy cache.
+	st := s.chargePolicy(metrics.Battery{Present: true, ExternalPower: true})
+	if st.ManagementEnabled || st.Energy == nil || st.Energy.Source != "fixture" || len(st.Levels) != 0 || st.Error != "" {
+		t.Fatalf("disabled panel %+v", st)
+	}
+}
 
 func TestChargeHelperRegistrationErrorKeepsCause(t *testing.T) {
 	denied := errors.New("Error Domain=SMAppServiceErrorDomain Code=1 operation not permitted")

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,6 +52,24 @@ func useTestUpdateLocale(t *testing.T, locale string) {
 	t.Cleanup(func() { updateLocale = old })
 }
 
+func TestChargeManagementOffPreservesUpdateHandoff(t *testing.T) {
+	u, _ := testUpdateManager(t, updateState{}, nil, nil, nil)
+	if err := u.updateState(func(state *updateState) {
+		state.Charge = &chargeHandoff{Version: u.version(), Original: 95, Applied: 80}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c := &chargeController{}
+	u.resumeCharge(c, func() error { return errors.New("cannot save preference") })
+	if c.enabled || c.original != 0 || u.state.Charge == nil {
+		t.Fatal("failed preference save must retain the handoff")
+	}
+	u.resumeCharge(c, func() error { return nil })
+	if !c.enabled || c.original != 95 || c.applied != 80 || u.state.Charge != nil {
+		t.Fatal("active legacy limit was not preserved")
+	}
+}
+
 func TestChargeLimitAcrossInstalledUpdate(t *testing.T) {
 	useTestUpdateLocale(t, "en")
 	up := &availableUpdate{Version: "0.2.3", install: func(context.Context, func(int64, int64)) error { return nil }}
@@ -73,8 +92,8 @@ func TestChargeLimitAcrossInstalledUpdate(t *testing.T) {
 		t.Fatalf("updater exit changed the charge limit: %v", d.writes)
 	}
 	next := &updateManager{file: u.file, version: func() string { return up.Version }}
-	resumed := &chargeController{device: d}
-	next.resumeCharge(resumed)
+	resumed := &chargeController{device: d, enabled: true}
+	next.resumeCharge(resumed, nil)
 	st, err := resumed.read()
 	if err != nil || st.Original != 100 || st.Limit != 75 || len(d.writes) != 1 {
 		t.Fatalf("charge after update: %+v %v, writes %v", st, err, d.writes)
@@ -123,8 +142,8 @@ func TestChargeUpdateDeferredRelaunch(t *testing.T) {
 			}
 			d.state.Limit, d.state.Temporary = tc.limit, tc.temporary
 			next := &updateManager{file: u.file, version: func() string { return "0.2.3" }}
-			resumed := &chargeController{device: d}
-			next.resumeCharge(resumed)
+			resumed := &chargeController{device: d, enabled: true}
+			next.resumeCharge(resumed, nil)
 			st, err := resumed.read()
 			if err != nil || st.Original != tc.wantOriginal || (st.TopUpFrom == 80) != tc.temporary || len(d.writes) != 2 {
 				t.Fatalf("top-up after relaunch: %+v %v, writes %v", st, err, d.writes)
@@ -169,8 +188,8 @@ func TestChargeUpdateRequiresSuccessfulInstallAndSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	other := &updateManager{file: u.file, version: func() string { return "0.2.4" }}
-	resumed := &chargeController{device: d}
-	other.resumeCharge(resumed)
+	resumed := &chargeController{device: d, enabled: true}
+	other.resumeCharge(resumed, nil)
 	if resumed.original != 0 || other.state.Charge != nil {
 		t.Fatal("different version kept a stale charge handoff")
 	}

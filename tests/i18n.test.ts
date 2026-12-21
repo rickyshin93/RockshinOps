@@ -17,9 +17,12 @@ describe("language selection", () => {
   test("changing an individual preference makes settings saveable", () => {
     const sidebarTools = { calculator: true, clipboard: true };
     const alerts = { cpu: false, disk: false, power: false };
-    const preferences = { alerts, energyThreshold: 1, language: "system", batteryIcon: defaultBatteryIcon, menuBarItems: ["disk"], displayKeys: false, updateUseSystemProxy: false, sidebarTools };
-    const state: SettingsState = { startup: { enabled: true, available: true, error: "" }, startupBusy: false, startupError: "", launcher: null, launcherBusy: false, launcherError: "", preferences, energyThresholdDraft: 1, alertDraft: { ...alerts }, alertError: "", languageDraft: "system", batteryIconDraft: defaultBatteryIcon, menuBarDraft: ["disk"], displayKeysDraft: false, trayPreview: null, updateProxyDraft: false, sidebarToolsDraft: { ...sidebarTools }, preferencesBusy: false, preferencesError: "" };
+    const preferences = { chargeManagement: false, alerts, energyThreshold: 1, language: "system", batteryIcon: defaultBatteryIcon, menuBarItems: ["disk"], displayKeys: false, updateUseSystemProxy: false, sidebarTools };
+    const state: SettingsState = { startup: { enabled: true, available: true, error: "" }, startupBusy: false, startupError: "", launcher: null, launcherBusy: false, launcherError: "", preferences, chargeManagementDraft: false, energyThresholdDraft: 1, alertDraft: { ...alerts }, alertError: "", languageDraft: "system", batteryIconDraft: defaultBatteryIcon, menuBarDraft: ["disk"], displayKeysDraft: false, trayPreview: null, updateProxyDraft: false, sidebarToolsDraft: { ...sidebarTools }, preferencesBusy: false, preferencesError: "" };
     expect(preferencesDirty(state)).toBe(false);
+    state.chargeManagementDraft = true;
+    expect(preferencesDirty(state)).toBe(true);
+    state.chargeManagementDraft = false;
     state.energyThresholdDraft = 0;
     expect(preferencesDirty(state)).toBe(true);
     state.energyThresholdDraft = preferences.energyThreshold;

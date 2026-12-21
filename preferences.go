@@ -29,6 +29,7 @@ func (p BatteryIconPreferences) hidden() bool {
 }
 
 type Preferences struct {
+	ChargeManagement     bool                   `json:"chargeManagement"`
 	EnergyThreshold      int                    `json:"energyThreshold"`
 	BatteryIcon          BatteryIconPreferences `json:"batteryIcon"`
 	Alerts               AlertPreferences       `json:"alerts"`
@@ -130,7 +131,8 @@ func readPreferences(path string, defaults Preferences) (Preferences, error) {
 	return p, nil
 }
 
-func writePreferences(path string, p Preferences) error {
+func (s *System) savePreferences(p Preferences) error {
+	path := s.preferencesPath
 	if err := validatePreferences(p); err != nil {
 		return err
 	}
@@ -143,6 +145,14 @@ func writePreferences(path string, p Preferences) error {
 	}
 	if err := os.WriteFile(path+".tmp", append(data, '\n'), 0600); err != nil {
 		return fmt.Errorf("write preferences: %w", err)
+	}
+	if !p.ChargeManagement && s.charge.original != 0 {
+		if err := s.charge.endSession(nil, true); err != nil {
+			if cleanup := os.Remove(path + ".tmp"); cleanup != nil {
+				err = errors.Join(err, cleanup)
+			}
+			return fmt.Errorf("%s: %w", localization.T("未能恢复原充电上限"), err)
+		}
 	}
 	if err := os.Rename(path+".tmp", path); err != nil {
 		return fmt.Errorf("save preferences: %w", err)
@@ -159,11 +169,16 @@ func (s *System) Preferences() Preferences {
 }
 
 func (s *System) SavePreferences(p Preferences) (Preferences, error) {
-	s.mu.Lock()
-	if err := writePreferences(s.preferencesPath, p); err != nil {
-		s.mu.Unlock()
+	// Serialize the restore and preference commit with panel actions and sampling.
+	// Do not hold the monitor lock while a restore is waiting for authorization.
+	s.charge.mu.Lock()
+	changed := s.charge.enabled != p.ChargeManagement
+	if err := s.savePreferences(p); err != nil {
+		s.charge.mu.Unlock()
 		return Preferences{}, err
 	}
+	s.charge.enabled = p.ChargeManagement
+	s.mu.Lock()
 	if p.DisplayKeys != s.preferences.DisplayKeys {
 		s.displays.Enable(p.DisplayKeys)
 	}
@@ -175,8 +190,12 @@ func (s *System) SavePreferences(p Preferences) (Preferences, error) {
 	s.preferences.MenuBarItems = append([]string{}, p.MenuBarItems...)
 	frame, publish := s.trayFrameLocked(s.monitor.Current())
 	s.mu.Unlock()
+	s.charge.mu.Unlock()
 	if publish != nil {
 		publish(frame)
+	}
+	if changed {
+		notifyChargePolicyChanged()
 	}
 	return p, nil
 }

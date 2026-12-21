@@ -35,6 +35,7 @@ type Config struct {
 	BatteryHealthIntervalSeconds    int                             `json:"batteryHealthIntervalSeconds"`
 	ChargeHelperIdleSeconds         int                             `json:"chargeHelperIdleSeconds"`
 	CustomChargeMinimum             int                             `json:"customChargeMinimum"`
+	DefaultChargeManagement         bool                            `json:"defaultChargeManagement"`
 	DefaultDisplayKeys              bool                            `json:"defaultDisplayKeys"`
 	DisplayStepPercent              int                             `json:"displayStepPercent"`
 	DeviceRefreshSeconds            int                             `json:"deviceRefreshSeconds"`
@@ -68,6 +69,7 @@ type Config struct {
 func (c Config) defaultPreferences() Preferences {
 	return Preferences{
 		Alerts:               c.DefaultAlerts,
+		ChargeManagement:     c.DefaultChargeManagement,
 		EnergyThreshold:      c.AppEnergy.DefaultLevel,
 		DisplayKeys:          c.DefaultDisplayKeys,
 		UpdateUseSystemProxy: c.DefaultUpdateUseSystemProxy,

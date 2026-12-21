@@ -101,6 +101,7 @@ export interface Battery {
 }
 
 export interface BatteryCare {
+  managementEnabled: boolean;
   energy: AppEnergyReport | null;
   maximumCapacity: number;
   backend?: string;
@@ -502,6 +503,7 @@ export interface PowerAssertions {
 }
 
 export interface Preferences {
+  chargeManagement: boolean;
   energyThreshold: number;
   batteryIcon: BatteryIconPreferences;
   alerts: AlertPreferences;

@@ -13,6 +13,10 @@ import (
 
 var testBatteryIcon = BatteryIconPreferences{Style: "macos", ShowPercent: true, LowPowerColor: true}
 
+func writePreferences(path string, p Preferences) error {
+	return (&System{preferencesPath: path}).savePreferences(p)
+}
+
 func TestPreferencesPersistAndKeepExplicitEmpty(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "RockshinOps", "preferences.json")
 	defaults := Preferences{BatteryIcon: testBatteryIcon, Language: "system", MenuBarItems: []string{"disk"}}

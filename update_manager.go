@@ -193,7 +193,7 @@ func (u *updateManager) updateState(fn func(*updateState)) error {
 
 // Consume once, before sampling starts. The controller checks the live policy
 // on its next read and relinquishes ownership if anything changed externally.
-func (u *updateManager) resumeCharge(c *chargeController) {
+func (u *updateManager) resumeCharge(c *chargeController, activate func() error) {
 	u.load()
 	u.mu.Lock()
 	h := u.state.Charge
@@ -201,19 +201,31 @@ func (u *updateManager) resumeCharge(c *chargeController) {
 	if h == nil {
 		return
 	}
-	if err := u.updateState(func(s *updateState) { s.Charge = nil }); err != nil {
-		return
-	}
 	if h.Version == "" || h.Version != u.version() {
+		_ = u.updateState(func(s *updateState) { s.Charge = nil })
 		return
 	}
 	if h.Original < 1 || h.Original > 100 || h.Applied < 1 || h.Applied > 100 ||
 		h.TopUpFrom < 0 || h.TopUpFrom >= 100 || (h.TopUpFrom != 0 && h.Applied != 100) {
 		log.Print("Ignoring invalid charge limit in updater state")
+		_ = u.updateState(func(s *updateState) { s.Charge = nil })
 		return
+	}
+	// Older releases can hand off an active limit without the new preference.
+	// Persist ownership before consuming the handoff so restoration remains possible.
+	if !c.enabled {
+		if activate == nil {
+			return
+		}
+		if err := activate(); err != nil {
+			log.Printf("Preserve charge session after update: %v", err)
+			return
+		}
+		c.enabled = true
 	}
 	c.original = h.Original
 	c.record(h.Applied, h.TopUpFrom)
+	_ = u.updateState(func(s *updateState) { s.Charge = nil })
 }
 
 func (u *updateManager) begin(user bool) {

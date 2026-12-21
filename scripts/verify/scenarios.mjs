@@ -40,10 +40,28 @@ export const pages = {
   disk: page => history(page, "diskRead"),
   network: page => history(page, "download"),
   energy: async page => {
+    const toggle = page.locator('[data-action="toggle-charge-management"]');
     const field = page.locator('[data-charge-input="text"]');
-    assert.equal(await field.inputValue(), "80");
-    await page.locator("#charge-management").waitFor();
     await page.getByText("Atlas", { exact: true }).first().waitFor();
+    assert.equal(await toggle.getAttribute("aria-checked"), "false");
+    assert.equal(await field.count(), 0);
+    await toggle.press("Space");
+    assert.equal(await field.inputValue(), "80");
+    assert.equal(await toggle.getAttribute("aria-checked"), "true");
+    await page.evaluate(() => { window.fixture.rejectPreferences = true; });
+    await toggle.click();
+    const error = page.getByRole("alert").filter({ hasText: "Fixture save rejected" });
+    await error.waitFor();
+    assert.equal(await toggle.getAttribute("aria-checked"), "true");
+    assert.equal(await field.inputValue(), "80");
+    await page.evaluate(() => { window.fixture.rejectPreferences = false; });
+    await toggle.click();
+    await error.waitFor({ state: "hidden" });
+    await field.waitFor({ state: "detached" });
+    assert.equal(await toggle.getAttribute("aria-checked"), "false");
+    assert.equal(await page.locator('#charge-management [data-charge], #charge-management [data-action$="charge-helper"]').count(), 0);
+    await page.locator('#charge-management .power-flow').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.fixture.calls.filter(c => c.name === "SavePreferences").map(c => c.args[0].chargeManagement)), [true, false, false]);
   },
   sensors: async page => {
     const detail = page.locator('[data-sensor-detail="sources"]');
@@ -158,6 +176,26 @@ export const pages = {
     assert.equal(value.alerts.cpu, true);
     assert.equal(value.alerts.disk, false);
     await page.locator('[data-action="toggle-alert-cpu"][aria-checked=true]').waitFor();
+    const charge = page.locator('.settings-page [data-action="toggle-charge-management"]');
+    const energy = page.locator('#charge-management [data-action="toggle-charge-management"]');
+    const battery = page.locator('.settings-page [data-metric="battery"]');
+    await battery.click();
+    await page.locator('.settings-page [data-metric="battery"][aria-checked=false]').waitFor();
+    assert.equal(await charge.getAttribute("aria-checked"), "false");
+    await charge.press("Space");
+    await page.locator('.settings-page [data-action="toggle-charge-management"][aria-checked=true]').waitFor();
+    await page.locator('#navigation [data-page="energy"]').click();
+    await page.locator('[data-charge-input="slider"]').waitFor();
+    assert.equal(await energy.getAttribute("aria-checked"), "true");
+    await energy.click();
+    await page.locator('[data-charge-input="slider"]').waitFor({ state: "detached" });
+    await page.locator('#navigation [data-page="settings"]').click();
+    assert.equal(await charge.getAttribute("aria-checked"), "false");
+    assert.equal(await battery.getAttribute("aria-checked"), "false");
+    const [saved] = await waitForCall(page, "SavePreferences");
+    assert.equal(saved.chargeManagement, false);
+    assert.deepEqual(saved.menuBarItems, ["disk"]);
+    assert.equal(saved.alerts.cpu, true);
   },
 };
 
@@ -187,11 +225,18 @@ export const panels = {
       const [height] = await waitForCall(page, "PresentChargePanel");
       assert.ok(height > 0 && height <= 490, `Battery panel height ${height}`);
       const slider = page.locator('[data-charge-input="slider"]');
+      assert.equal(await slider.count(), 0);
+      await page.locator(".power-flow.flow-single").waitFor();
+      await page.evaluate(() => window.fixture.setChargeManagement(true));
       assert.equal(await slider.inputValue(), "80");
       await page.locator(".power-flow.flow-single").waitFor();
       assert.equal(await page.locator(".power-flow .flow-link.active").count(), 1);
       await page.locator('[data-action="charge-options"]').click();
       await waitForCall(page, "OpenChargeSettings");
+      await page.evaluate(() => window.fixture.setChargeManagement(false));
+      await slider.waitFor({ state: "detached" });
+      assert.equal(await page.locator("[data-charge], [data-action=charge-options]").count(), 0);
+      await page.locator(".charge-activity").waitFor();
     },
   },
 };

@@ -3,6 +3,7 @@ import { escapeHTML as e } from "./format";
 import { t } from "./i18n";
 import { appIcon, icon } from "./icons";
 import type { Battery, BatteryCare, ChargePanelSnapshot } from "./mygo";
+import { batteryMenuHint, chargeManagementSwitch } from "./settings";
 import type { ViewState } from "./views";
 
 export interface BatteryCareState {
@@ -52,6 +53,10 @@ function setupInEditor(state: BatteryCareState): boolean {
   return target != null && target !== c.limit && needsChargeHelper(c, target);
 }
 
+function batteryStatus(b: Battery) {
+  return b.charging ? t("正在充电") : b.externalPower ? t("已连接电源") : t("使用电池");
+}
+
 function chargeEditor(state: ChargePanelState, c: BatteryCare, popup: boolean): string {
   const b = state.snapshot.battery;
   const disabled = state.paused || c.conflict || c.temporary || (state.chargeBusy && state.writingLimit == null);
@@ -62,7 +67,7 @@ function chargeEditor(state: ChargePanelState, c: BatteryCare, popup: boolean): 
   const minimum = c.customMin || c.levels[0]!;
   const topUp = c.topUpFrom;
   const canTopUp = b.externalPower && b.percent < 100 && (state.writingLimit ?? c.limit) < 100;
-  const status = b.charging ? t("正在充电") : b.externalPower ? t("已连接电源") : t("使用电池");
+  const status = batteryStatus(b);
   const level = Math.min(100, Math.max(0, b.percent));
   const center = Math.max(26, level / 2);
   const statusAt = Math.abs(mark - center) < 13 ? 75 : center;
@@ -105,8 +110,19 @@ function chargePresets(state: BatteryCareState, c: BatteryCare): string {
   return `<div class="charge-levels" role="group" aria-label="${t("充电上限")}">${levels}</div>`;
 }
 
+function batteryOverview(state: ChargePanelState): string {
+  const b = state.snapshot.battery;
+  return `<section class="charge-controls${state.paused ? " flow-paused" : ""}" aria-label="${t("电池")}">
+    ${b.error ? `<p class="charge-error" role="alert">${e(b.error)}</p>` :
+      `<div class="charge-toolbar"><strong>${t("电池")} ${Math.round(b.percent)}%</strong><span class="charge-hint">${batteryStatus(b)}</span></div>
+      ${powerFlow(b)}`}
+    ${energyActivity(state)}
+  </section>`;
+}
+
 export function chargeControls(state: ChargePanelState, popup = true): string {
   const c = state.care;
+  if (!c?.managementEnabled) return batteryOverview(state);
   const error = state.chargeError || state.careReadError || c?.error;
   const fallback = popup ? `<div class="charge-toolbar"><strong>${t("充电上限")}</strong><button data-action="charge-options">${t("电源管理")}</button></div>` : "";
   return `<section class="charge-controls${state.paused ? " flow-paused" : ""}" aria-label="${t("充电上限")}" aria-busy="${!!state.chargeBusy}">
@@ -138,18 +154,26 @@ function chargeOptions(state: BatteryCareState): string {
 }
 
 export function chargeManagement(state: ViewState): string {
+  const { managed, switching, disabled, hint } = chargeManagementSwitch(state);
+  const panel = { ...state, snapshot: state.snapshot!, chargeBusy: state.chargeBusy || switching };
   const enabled = state.menuBarDraft?.includes("battery") ?? false;
   const hidden = state.batteryIconDraft?.style === "none" && !state.batteryIconDraft.showPercent;
   const toggle = (kind: "charged" | "batteryHeat", label: string) =>
     `<div class="charge-row"><span id="charge-${kind}">${e(label)}</span><button type="button" class="switch" role="switch" data-action="toggle-alert-${kind}" aria-checked="${!!state.alertDraft?.[kind]}" aria-labelledby="charge-${kind}" ${state.preferences ? "" : "disabled"}><span></span></button></div>`;
-  const error = state.preferencesError || (state.alertError && (state.alertError === "denied" ? t("上次通知被拒绝。请在系统设置中允许 RockshinOps 发送通知。") : t("通知暂不可用，请检查系统设置。")));
+  const alertError = state.alertError && (state.alertError === "denied" ? t("上次通知被拒绝。请在系统设置中允许 RockshinOps 发送通知。") : t("通知暂不可用，请检查系统设置。"));
   return `<div id="charge-management" tabindex="-1">
-    ${chargeControls({ ...state, snapshot: state.snapshot! }, false)}
+    <div class="charge-master" aria-busy="${switching}">
+      <div><span id="charge-master-label">${t("充电管理")}</span>
+        <p id="charge-master-hint" class="charge-hint">${hint}</p>
+        ${state.preferencesError ? `<p class="charge-error" role="alert">${e(state.preferencesError)}</p>` : ""}
+      </div>
+      <button type="button" class="switch" role="switch" data-action="toggle-charge-management" aria-checked="${managed}" aria-labelledby="charge-master-label" aria-describedby="charge-master-hint" ${disabled ? "disabled" : ""}><span></span></button>
+    </div>
+    ${managed ? chargeControls(panel, false) : batteryOverview(panel)}
     <div class="charge-options">
-      ${chargeOptions(state)}
+      ${managed && state.care?.managementEnabled ? chargeOptions(panel) : ""}
       <div class="charge-row"><span id="battery-tray-label">${t("菜单栏电池")}</span><button type="button" class="switch" role="switch" data-metric="battery" aria-checked="${enabled}" aria-labelledby="battery-tray-label" ${state.preferences ? "" : "disabled"}><span></span></button></div>
-      <p class="charge-hint">${t(hidden ? "电池已隐藏，可从 RockshinOps 菜单打开「充电管理」。" : "点击菜单栏电池图标，调节上限或临时充满。")}</p>
-      ${error ? `<p class="charge-error" role="alert">${e(error)}</p>` : ""}
+      <p class="charge-hint">${batteryMenuHint(managed, hidden)}</p>
       <div class="charge-row"><span id="energy-threshold">${t("高功耗阈值")}</span>
         <div class="charge-levels energy-threshold" role="group" aria-labelledby="energy-threshold">
           ${[t("低"), t("中"), t("高")].map((label, level) => {
@@ -159,7 +183,8 @@ export function chargeManagement(state: ViewState): string {
         </div>
       </div>
       <p class="charge-hint">${t("按最近 {{seconds}} 秒的能耗影响判断。阈值越高，显示的应用越少。", { seconds: appEnergy.windowSeconds })}</p>
-      ${toggle("charged", t("达到上限或充满时提醒"))}
+      ${alertError ? `<p class="charge-error" role="alert">${e(alertError)}</p>` : ""}
+      ${toggle("charged", managed ? t("达到上限或充满时提醒") : t("充满时提醒"))}
       ${toggle("batteryHeat", t("电池高温提醒（{{temp}}°C）", { temp: alertRules.batteryCelsius }))}
     </div>
   </div>`;

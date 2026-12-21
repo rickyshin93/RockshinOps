@@ -4,12 +4,13 @@ import { type BatteryCare, System } from "./mygo";
 
 export function receiveChargePolicy(state: BatteryCareState, care: BatteryCare | undefined, error = "") {
   const changed = state.care?.limit !== care?.limit && care?.limit !== state.writingLimit;
-  if (state.chargeDraft != null && (changed || care?.temporary || care?.conflict || !care?.levels?.length)) {
+  if (state.chargeDraft != null && (changed || !care?.managementEnabled || care.temporary || care.conflict || !care.levels?.length)) {
     state.applyWhenIdle = false;
     state.chargeDraft = undefined;
-    if (care && !care.conflict) state.chargeError = t("系统充电策略已变化，请核对后重试。");
+    if (care?.managementEnabled && !care.conflict) state.chargeError = t("系统充电策略已变化，请核对后重试。");
   }
   state.care = care;
+  if (care && !care.managementEnabled) state.chargeError = "";
   state.careReadError = error;
 }
 
@@ -21,7 +22,7 @@ export function syncChargeInputs(root: HTMLElement) {
 
 export function bindChargeControls(root: HTMLElement, state: BatteryCareState, render: () => void, read: (force: boolean) => Promise<void>) {
   async function change(action: "limit" | "topUp" | "cancel" | "restore" | "setup" | "remove", limit = 0) {
-    if (!state.care || state.chargeBusy) return;
+    if (!state.care?.managementEnabled || state.chargeBusy) return;
     if ((state.care.conflict || state.paused) && action !== "setup" && action !== "remove") return;
     const expected = state.care.limit;
     if (action !== "setup") state.chargeDraft = undefined;

@@ -31,7 +31,7 @@ const state: ViewState = {
   devices: null, deviceBusy: "", deviceError: "", deviceNetworks: null, deviceVolumeDraft: null,
   startup: null, startupBusy: false, startupError: "",
   launcher: null, launcherBusy: false, launcherError: "",
-  energyThresholdDraft: appEnergy.defaultLevel,
+  energyThresholdDraft: appEnergy.defaultLevel, chargeManagementDraft: false,
   preferences: null, displayKeysDraft: false, updateProxyDraft: false, menuBarDraft: [], batteryIconDraft: defaultBatteryIcon, trayPreview: null, languageDraft: "system", preferencesBusy: false, preferencesError: "",
   sidebarToolsDraft: { calculator: false, clipboard: false },
   alertDraft: { cpu: false, disk: false, power: false, batteryHeat: false, charged: false }, alertError: "",
@@ -326,6 +326,7 @@ async function receive(snapshot: Snapshot) {
   const epoch = navigationEpoch;
   const hadSnapshot = !!state.snapshot;
   const prevDisk = state.snapshot?.disk;
+  const hadBattery = state.snapshot?.battery.present;
   try {
     await readHistory(snapshot, true);
     if (state.paused || stopped) return;
@@ -338,7 +339,8 @@ async function receive(snapshot: Snapshot) {
         || prevDisk.volume.available !== snapshot.disk.volume.available
         || prevDisk.volume.total !== snapshot.disk.volume.total
       );
-      if (!hadSnapshot || metricPages.includes(state.page) || state.page === "about" || cleanupDiskChanged) {
+      if (!hadSnapshot || metricPages.includes(state.page) || state.page === "about" || cleanupDiskChanged ||
+        (state.page === "settings" && hadBattery !== snapshot.battery.present)) {
         render();
       } else {
         renderSidebarMetrics();
@@ -891,6 +893,7 @@ async function refreshTrayPreview() {
   }
 }
 function resetSettingsDrafts(saved: Preferences) {
+  state.chargeManagementDraft = saved.chargeManagement;
   state.energyThresholdDraft = saved.energyThreshold;
   state.batteryIconDraft = saved.batteryIcon;
   state.alertDraft = { ...saved.alerts };
@@ -911,6 +914,7 @@ async function saveSettings() {
   try {
     while (state.preferences && preferencesDirty(state)) {
       const pending = {
+        chargeManagement: state.chargeManagementDraft,
         alerts: { ...state.alertDraft },
         displayKeys: state.displayKeysDraft,
         menuBarItems: [...state.menuBarDraft],
@@ -920,14 +924,19 @@ async function saveSettings() {
         updateUseSystemProxy: state.updateProxyDraft,
         sidebarTools: { ...state.sidebarToolsDraft },
       };
+      const managementChanged = pending.chargeManagement !== state.preferences.chargeManagement;
       try {
         const thresholdChanged = pending.energyThreshold !== state.preferences.energyThreshold;
         state.preferences = await System.savePreferences(pending);
-        if (thresholdChanged && state.page === "energy") void loadBatteryCare(true);
+        if (managementChanged && state.page !== "energy") state.care = undefined;
+        if ((thresholdChanged || managementChanged) && state.page === "energy") void loadBatteryCare(true);
       } catch (reason) {
         restoreFailedPreferences(state, state.preferences, pending);
+        if (managementChanged && state.page === "energy") void loadBatteryCare(true);
         renderSidebarTools();
-        state.preferencesError = `${t("保存失败，设置已恢复：")}${String(reason)}${t("。请重试。")}`;
+        state.preferencesError = managementChanged
+          ? t(pending.chargeManagement ? "充电管理未开启。{{error}}" : "充电管理未关闭。{{error}}", { error: String(reason) })
+          : `${t("保存失败，设置已恢复：")}${String(reason)}${t("。请重试。")}`;
       }
     }
   } finally { state.preferencesBusy = false; render(); void refreshTrayPreview(); }
@@ -998,6 +1007,13 @@ document.addEventListener("click", event => {
   if (button.dataset.action === "toggle-launcher-wechat" && state.launcher) { void setLauncherWeChat(!state.launcher.weChat); return; }
   if (button.dataset.action === "open-shortcut-settings") { void System.openShortcutSettings().catch(reason => { state.launcherError = String(reason); render(); }); return; }
   if (button.dataset.action === "toggle-update-proxy") { state.updateProxyDraft = !state.updateProxyDraft; render(); void saveSettings(); return; }
+  if (button.dataset.action === "toggle-charge-management") {
+    if (!state.preferences || state.chargeBusy || state.preferencesBusy) return;
+    state.chargeManagementDraft = !state.preferences.chargeManagement;
+    state.chargeDraft = undefined;
+    state.chargeError = "";
+    render(); void saveSettings(); return;
+  }
   const alertKind = alertKinds.find(kind => button.dataset.action === `toggle-alert-${kind}`);
   if (alertKind) {
     state.alertDraft[alertKind] = !state.alertDraft[alertKind];
@@ -1129,7 +1145,7 @@ document.addEventListener("keydown", event => {
 });
 const refreshChartInspection = bindChartInspection(el("page-body"), state);
 bindAppUninstall(el("page-body"), render);
-bindChargeControls(el("page-body"), state, () => { if (state.page === "energy") render(); }, loadBatteryCare);
+bindChargeControls(el("page-body"), state, () => { if (state.page === "energy" || state.page === "settings") render(); }, loadBatteryCare);
 document.querySelector(".sidebar")!.setAttribute("aria-label", t("RockshinOps 导航"));
 el("navigation").setAttribute("aria-label", t("监控页面"));
 el("machine-detail").textContent = t("正在连接本机…");
@@ -1192,7 +1208,7 @@ if (isMyGo()) {
   // Initialize can flush a queued menu action before the first snapshot returns.
   const initialRefresh = Promise.resolve().then(() => refresh());
   const offChargePolicy = events.chargePolicyChanged.on(() => {
-    if (state.page === "energy" && !state.chargeBusy && !state.paused) void loadBatteryCare(true);
+    if (state.page === "energy" && !state.chargeBusy && !state.paused && state.chargeManagementDraft === state.preferences?.chargeManagement) void loadBatteryCare(true);
   });
   const offChargeSettings = events.chargeSettingsOpened.on(() => { void initialRefresh.then(openChargeSettings); });
   const offMenuBarSettings = events.menuBarSettingsOpened.on(() => { void navigate("menubar"); });

@@ -55,6 +55,9 @@ func (s *System) ConfigureChargeHelper(enable bool) error {
 func (s *System) configureChargeHelper(enable bool) error {
 	s.charge.mu.Lock()
 	defer s.charge.mu.Unlock()
+	if !s.charge.enabled {
+		return errors.New(localization.T("充电管理已关闭。"))
+	}
 	if s.charge.closed || chargeHelperStatus(s.config.PowerAssertionIntervalSeconds) == "manual" {
 		return errors.New(localization.T("此版本未包含限充助手。"))
 	}

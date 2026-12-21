@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -45,7 +47,101 @@ func (d *fakeCharger) writeInhibit(_ BatteryCare, inhibit bool) error {
 }
 func chargerFixture(n int) (*chargeController, *fakeCharger) {
 	d := &fakeCharger{state: BatteryCare{Limit: n, Levels: []int{80, 85, 90, 95, 100}}}
-	return &chargeController{device: d}, d
+	return &chargeController{device: d, enabled: true}, d
+}
+
+func TestChargeManagementPreferences(t *testing.T) {
+	cfg, err := parseConfig(configJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	if err := os.WriteFile(path, []byte(`{"menuBarItems":["battery"],"alerts":{"charged":true}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := readPreferences(path, cfg.defaultPreferences())
+	if err != nil || p.ChargeManagement || cfg.defaultPreferences().ChargeManagement {
+		t.Fatalf("new and existing preferences must default to off: %+v %v", p, err)
+	}
+	s := &System{preferences: p, preferencesPath: path, monitor: metrics.NewMonitor(metrics.Options{})}
+	b := metrics.Battery{Present: true, ExternalPower: true, Percent: 70}
+	c := &s.charge
+	// No device is attached until opt-in. Even a full-charge alert must not probe it.
+	if c.change("limit", 80, 95, b) == nil || c.sample(b, true) != 0 {
+		t.Fatal("disabled controller accepted an action")
+	}
+	_, d := chargerFixture(95)
+	c.device = d
+	save := func(enabled bool) error {
+		p.ChargeManagement = enabled
+		_, err := s.SavePreferences(p)
+		return err
+	}
+	check := func(enabled bool) {
+		t.Helper()
+		saved, err := readPreferences(path, cfg.defaultPreferences())
+		if err != nil || saved.ChargeManagement != enabled || c.enabled != enabled || s.Preferences().ChargeManagement != enabled ||
+			!saved.Alerts.Charged || !slices.Equal(saved.MenuBarItems, []string{"battery"}) {
+			t.Fatalf("expected enabled=%v, persisted=%+v, controller=%v, err=%v", enabled, saved, c.enabled, err)
+		}
+	}
+	if err := save(true); err != nil || len(d.writes) != 0 {
+		t.Fatalf("enable must not change the system limit: %v %v", err, d.writes)
+	}
+	check(true)
+	if err := c.change("limit", 80, 95, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.change("topUp", 0, 80, b); err != nil {
+		t.Fatal(err)
+	}
+	d.deny = true
+	if err := save(false); err == nil || c.original != 95 || c.topUpFrom != 80 {
+		t.Fatalf("failed restore lost policy: %v, original=%d, temporary=%d", err, c.original, c.topUpFrom)
+	}
+	check(true)
+	d.deny = false
+	if err := save(false); err != nil || d.state.Limit != 95 || d.state.Temporary || c.original != 0 || c.applied != 0 || c.topUpFrom != 0 {
+		t.Fatalf("disable did not restore the pre-session limit: %+v %v", d, err)
+	}
+	check(false)
+	if c.sample(b, true) != 0 || c.change("limit", 80, 95, b) == nil || d.state.Limit != 95 {
+		t.Fatal("charging continued after disable")
+	}
+	if err := save(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.change("limit", 80, 95, b); err != nil {
+		t.Fatal(err)
+	}
+	d.state.Limit = 90
+	if err := save(false); err != nil || d.state.Limit != 90 || c.original != 0 {
+		t.Fatalf("disable overwrote an external change: %v %v", d.writes, err)
+	}
+	check(false)
+}
+
+func TestChargeManagementReleasesSMC(t *testing.T) {
+	_, d := chargerFixture(100)
+	d.state.Backend, d.state.Helper = chargeBackendSMCInhibit, "enabled"
+	s := &System{
+		preferences:     Preferences{ChargeManagement: true, BatteryIcon: testBatteryIcon, Language: "system", MenuBarItems: []string{"disk"}},
+		preferencesPath: filepath.Join(t.TempDir(), "prefs.json"), monitor: metrics.NewMonitor(metrics.Options{}),
+		charge: chargeController{device: d, enabled: true},
+	}
+	b := metrics.Battery{Present: true, ExternalPower: true, Percent: 85}
+	if err := s.charge.change("limit", 80, 100, b); err != nil || !d.state.inhibited {
+		t.Fatalf("initial inhibit: %v", err)
+	}
+	p := s.Preferences()
+	p.ChargeManagement = false
+	if _, err := s.SavePreferences(p); err != nil {
+		t.Fatal(err)
+	}
+	s.charge.sample(b, true)
+	if d.state.inhibited || !slices.Equal(d.inhibits, []bool{true, false}) {
+		t.Fatalf("unexpected hardware switch writes %v", d.inhibits)
+	}
 }
 
 func TestChargeOwnsOnlyConfirmedChanges(t *testing.T) {
@@ -352,7 +448,7 @@ func TestSMCFirmwareTopUpAndExternalChange(t *testing.T) {
 		Backend: chargeBackendSMCFirmware, Limit: 100,
 		Levels: []int{80, 85, 90, 95, 100}, CustomMin: 20, Helper: "enabled",
 	}}
-	c := &chargeController{device: d}
+	c := &chargeController{device: d, enabled: true}
 	b := metrics.Battery{Present: true, ExternalPower: true, Percent: 72}
 	if err := c.change("limit", 80, 100, b); err != nil {
 		t.Fatal(err)
@@ -381,7 +477,7 @@ func TestSMCFirmwareTopUpAndExternalChange(t *testing.T) {
 		t.Fatalf("quit restore failed: %v %+v", err, d.state)
 	}
 	// External firmware change relinquishes ownership.
-	c2 := &chargeController{device: d}
+	c2 := &chargeController{device: d, enabled: true}
 	if err := c2.change("limit", 80, 100, b); err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +496,7 @@ func TestSMCInhibitMaintainsHysteresisTopUpAndQuit(t *testing.T) {
 		Backend: chargeBackendSMCInhibit, Limit: 100,
 		Levels: []int{80, 85, 90, 95, 100}, CustomMin: 20, Helper: "enabled",
 	}}
-	c := &chargeController{device: d}
+	c := &chargeController{device: d, enabled: true}
 	b := metrics.Battery{Present: true, ExternalPower: true, Percent: 75}
 	// Setting 80% while at 75% keeps charging allowed and verifies SMC write access.
 	if err := c.change("limit", 80, 100, b); err != nil {
@@ -460,7 +556,7 @@ func TestSMCInhibitQuitSkipsHelperWhenAlreadyAllowed(t *testing.T) {
 		Backend: chargeBackendSMCInhibit, Limit: 100,
 		Levels: []int{80, 85, 90, 95, 100}, CustomMin: 20, Helper: "enabled",
 	}}
-	c := &chargeController{device: d}
+	c := &chargeController{device: d, enabled: true}
 	b := metrics.Battery{Present: true, ExternalPower: true, Percent: 60}
 	if err := c.change("limit", 80, 100, b); err != nil {
 		t.Fatal(err)

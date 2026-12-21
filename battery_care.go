@@ -24,20 +24,21 @@ const (
 )
 
 type BatteryCare struct {
-	Energy          *AppEnergyReport `json:"energy"`
-	MaximumCapacity int              `json:"maximumCapacity"`
-	Backend         string           `json:"backend,omitempty"`
-	Limit           int              `json:"limit"`
-	Levels          []int            `json:"levels"`
-	CustomMin       int              `json:"customMin"`
-	Helper          string           `json:"helper"`
-	Pending         bool             `json:"pending"`
-	Original        int              `json:"original"`
-	TopUpFrom       int              `json:"topUpFrom"`
-	Temporary       bool             `json:"temporary"`
-	Conflict        bool             `json:"conflict"`
-	Error           string           `json:"error"`
-	inhibited       bool
+	ManagementEnabled bool             `json:"managementEnabled"`
+	Energy            *AppEnergyReport `json:"energy"`
+	MaximumCapacity   int              `json:"maximumCapacity"`
+	Backend           string           `json:"backend,omitempty"`
+	Limit             int              `json:"limit"`
+	Levels            []int            `json:"levels"`
+	CustomMin         int              `json:"customMin"`
+	Helper            string           `json:"helper"`
+	Pending           bool             `json:"pending"`
+	Original          int              `json:"original"`
+	TopUpFrom         int              `json:"topUpFrom"`
+	Temporary         bool             `json:"temporary"`
+	Conflict          bool             `json:"conflict"`
+	Error             string           `json:"error"`
+	inhibited         bool
 }
 
 func (st BatteryCare) custom(limit int) bool {
@@ -67,6 +68,7 @@ type chargeController struct {
 	mu                           sync.Mutex
 	device                       chargeDevice
 	original, applied, topUpFrom int
+	enabled                      bool
 	closed                       bool
 	restoreError                 string
 	checkedAt                    time.Time
@@ -168,6 +170,9 @@ func (c *chargeController) apply(st BatteryCare, limit, topUpFrom int, percent f
 func (c *chargeController) change(action string, limit, expected int, b metrics.Battery) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !c.enabled {
+		return errors.New(localization.T("充电管理已关闭。"))
+	}
 	if c.closed || !b.Present || b.Error != "" {
 		return errors.New(localization.T("电池暂不可用"))
 	}
@@ -206,7 +211,7 @@ func (c *chargeController) sample(b metrics.Battery, notify bool) int {
 		return 0
 	}
 	defer c.mu.Unlock()
-	if c.closed || b.Error != "" || !b.Present {
+	if !c.enabled || c.closed || b.Error != "" || !b.Present {
 		return 0
 	}
 	endTopUp := c.topUpFrom != 0 && (!b.ExternalPower || b.Percent >= 100)
@@ -268,7 +273,7 @@ func (c *chargeController) finish(updates *updateManager) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.original != 0 {
-		if err := c.endSession(updates); err != nil {
+		if err := c.endSession(updates, false); err != nil {
 			return err
 		}
 	}
@@ -276,7 +281,7 @@ func (c *chargeController) finish(updates *updateManager) error {
 	return nil
 }
 
-func (c *chargeController) endSession(updates *updateManager) error {
+func (c *chargeController) endSession(updates *updateManager, interactive bool) error {
 	st, err := c.read()
 	if err != nil || c.original == 0 {
 		return err
@@ -294,7 +299,7 @@ func (c *chargeController) endSession(updates *updateManager) error {
 		c.record(0, 0)
 		return nil
 	}
-	if st.needsHelper(c.original) && st.Helper != "enabled" {
+	if !interactive && st.needsHelper(c.original) && st.Helper != "enabled" {
 		return errors.New(localization.T("恢复自定义上限需要授权，请在「能耗」的「电源管理」中点击「恢复原值」。"))
 	}
 	return c.apply(st, c.original, 0, 0)

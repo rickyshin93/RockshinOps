@@ -24,7 +24,8 @@ let calculatorProps: { incoming: CalculatorImport | undefined; language: string 
 let launcherProps: { language: string; isMacOS: boolean; launcher: unknown; busy: boolean; error: string } | null = null;
 let settingsProps: {
   language: string; isMacOS: boolean; version: string; localUpdates: boolean;
-  hasClipboardHistory: boolean; hasPowerReading: boolean;
+  hasClipboardHistory: boolean; hasBattery: boolean; hasPowerReading: boolean;
+  chargeManagementDraft: boolean; chargeBusy: boolean;
   preferences: unknown; preferencesBusy: boolean; preferencesError: string;
   alertCPU: boolean; alertDisk: boolean; alertPower: boolean; alertError: string;
   displayKeysDraft: boolean; updateProxyDraft: boolean;
@@ -106,11 +107,13 @@ export function renderReactPage(container: HTMLElement, state: ViewState, onLang
     calculatorProps = null;
     launcherProps = null;
     const battery = state.snapshot?.battery;
+    const hasBattery = !!battery?.present;
     const hasPowerReading = !!battery?.present && !battery.error && battery.watts != null;
     const version = state.info?.version ?? "";
     const localUpdates = state.info?.localUpdates ?? false;
     const next = {
-      language: i18n.language, isMacOS, version, localUpdates, hasClipboardHistory, hasPowerReading,
+      language: i18n.language, isMacOS, version, localUpdates, hasClipboardHistory, hasBattery, hasPowerReading,
+      chargeManagementDraft: state.chargeManagementDraft, chargeBusy: !!state.chargeBusy,
       preferences: state.preferences, preferencesBusy: state.preferencesBusy, preferencesError: state.preferencesError,
       alertCPU: state.alertDraft.cpu, alertDisk: state.alertDraft.disk, alertPower: state.alertDraft.power, alertError: state.alertError,
       displayKeysDraft: state.displayKeysDraft, updateProxyDraft: state.updateProxyDraft,
@@ -122,6 +125,7 @@ export function renderReactPage(container: HTMLElement, state: ViewState, onLang
     const changed = !p
       || p.language !== next.language || p.isMacOS !== next.isMacOS || p.version !== next.version
       || p.localUpdates !== next.localUpdates || p.hasClipboardHistory !== next.hasClipboardHistory || p.hasPowerReading !== next.hasPowerReading
+      || p.hasBattery !== next.hasBattery || p.chargeManagementDraft !== next.chargeManagementDraft || p.chargeBusy !== next.chargeBusy
       || p.preferences !== next.preferences || p.preferencesBusy !== next.preferencesBusy || p.preferencesError !== next.preferencesError
       || p.alertCPU !== next.alertCPU || p.alertDisk !== next.alertDisk || p.alertPower !== next.alertPower || p.alertError !== next.alertError
       || p.displayKeysDraft !== next.displayKeysDraft || p.updateProxyDraft !== next.updateProxyDraft
@@ -129,7 +133,7 @@ export function renderReactPage(container: HTMLElement, state: ViewState, onLang
       || p.sidebarCalc !== next.sidebarCalc || p.sidebarClip !== next.sidebarClip
       || p.startup !== next.startup || p.startupBusy !== next.startupBusy || p.startupError !== next.startupError || p.trayPreview !== next.trayPreview;
     if (changed) {
-      root.render(wrap(createElement(SettingsView, { state, version, localUpdates, isMacOS, onLanguage, hasClipboardHistory, hasPowerReading })));
+      root.render(wrap(createElement(SettingsView, { state, version, localUpdates, isMacOS, onLanguage, hasClipboardHistory, hasBattery, hasPowerReading })));
       settingsProps = next;
     }
   }

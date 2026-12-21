@@ -15,6 +15,7 @@
     "thresholds": [10000, 20000, 35000],
     "defaultLevel": 1
   },
+  "defaultChargeManagement": false,
   "customChargeMinimum": 20,
   "chargeHelperIdleSeconds": 15,
   "defaultAlerts": { "cpu": false, "disk": false, "power": false, "batteryHeat": false, "charged": false },

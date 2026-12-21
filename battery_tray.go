@@ -71,6 +71,7 @@ type chargeTray struct {
 	panel          *mygo.Window
 	reading        menuBarReading
 	appearance     trayimage.Battery
+	management     bool
 }
 
 func (t *chargeTray) toggle() {
@@ -128,14 +129,17 @@ func (t *chargeTray) paint(frame trayFrame) []string {
 	if !appearance.Template() {
 		appearance.Dark = t.fallback.Dark()
 	}
-	if t.item != nil && reading == t.reading && appearance == t.appearance {
+	if t.item != nil && reading == t.reading && appearance == t.appearance && t.management == frame.preferences.ChargeManagement {
 		return rest
 	}
 	image := menuBarImage(battery, frame.snapshot, false, appearance)
 	if image == nil && t.item == nil {
 		return items
 	}
-	tip := localization.T("充电管理") + " · " + reading.label + reading.value
+	tip := reading.label + reading.value
+	if frame.preferences.ChargeManagement {
+		tip = localization.T("充电管理") + " · " + tip
+	}
 	if t.item == nil {
 		item, err := mygo.NewTray(mygo.TrayOptions{ID: "rockshinops.charge", Icon: image, IconIsTemplate: appearance.Template(), ToolTip: tip})
 		if err != nil {
@@ -156,5 +160,6 @@ func (t *chargeTray) paint(frame trayFrame) []string {
 		}
 	}
 	t.reading, t.appearance = reading, appearance
+	t.management = frame.preferences.ChargeManagement
 	return rest
 }

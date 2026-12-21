@@ -24,8 +24,9 @@ func (d *desktop) installTray(updateItem *mygo.MenuItem) {
 	trayItems := []*mygo.MenuItem{capacityItem, activityItem, updatedItem, mygo.Separator()}
 	awake := service.awake
 	batteryTray := chargeTray{service: service}
+	chargeItem := &mygo.MenuItem{Label: "充电管理…", Hidden: !service.Preferences().ChargeManagement, Click: func(*mygo.MenuItem, *mygo.Window) { batteryTray.toggle() }}
 	if awake != nil {
-		trayItems = append(trayItems, &mygo.MenuItem{Label: "充电管理…", Click: func(*mygo.MenuItem, *mygo.Window) { batteryTray.toggle() }})
+		trayItems = append(trayItems, chargeItem)
 		trayItems = append(trayItems, awake.menu, awake.stopItem, &mygo.MenuItem{Label: "剪贴板历史", Click: func(*mygo.MenuItem, *mygo.Window) {
 			service.launcher.show(true)
 		}}, mygo.Separator())
@@ -99,6 +100,9 @@ func (d *desktop) installTray(updateItem *mygo.MenuItem) {
 		if d.quitting || latest.sequence == 0 || menuTracking() {
 			return
 		}
+		if awake != nil && chargeItem.IsVisible() != latest.preferences.ChargeManagement {
+			chargeItem.SetVisible(latest.preferences.ChargeManagement)
+		}
 		paintIcon(latest)
 		s := latest.snapshot
 		var capacityLabel string
@@ -139,6 +143,7 @@ func (d *desktop) installTray(updateItem *mygo.MenuItem) {
 	var lastDispatchedMenuBar []string
 	var lastDispatchedExternal, lastDispatchedPresent, lastDispatchedCharging bool
 	var lastDispatchedIcon BatteryIconPreferences
+	var lastChargeManagement bool
 	var lastDispatchedAt time.Time
 	var pendingFrame trayFrame
 	var hasPendingFrame bool
@@ -192,6 +197,7 @@ func (d *desktop) installTray(updateItem *mygo.MenuItem) {
 			frame.preferences.Language == lastDispatchedLang &&
 			frame.snapshot.Disk.CapacityError == lastDispatchedCapErr &&
 			frame.preferences.BatteryIcon == lastDispatchedIcon &&
+			frame.preferences.ChargeManagement == lastChargeManagement &&
 			frame.snapshot.Battery.Charging == lastDispatchedCharging &&
 			frame.snapshot.Battery.ExternalPower == lastDispatchedExternal &&
 			frame.snapshot.Battery.Present == lastDispatchedPresent &&
@@ -203,6 +209,7 @@ func (d *desktop) installTray(updateItem *mygo.MenuItem) {
 			lastDispatchedLang = frame.preferences.Language
 			lastDispatchedCapErr = frame.snapshot.Disk.CapacityError
 			lastDispatchedIcon = frame.preferences.BatteryIcon
+			lastChargeManagement = frame.preferences.ChargeManagement
 			lastDispatchedCharging = frame.snapshot.Battery.Charging
 			lastDispatchedExternal = frame.snapshot.Battery.ExternalPower
 			lastDispatchedPresent = frame.snapshot.Battery.Present

@@ -363,7 +363,7 @@ function energyView(state: ViewState): string {
       : t("使用 macOS 系统限充。接电后可临时充满，系统有时也会充满以校准电量。高温提醒只发送通知。");
   const care = isMac(state) && b.present ? hwPanel(t("电源管理"), "energy", chargeManagement(state), "energy", {
     extra: "charge-card",
-    info: careInfo,
+    info: state.preferences?.chargeManagement ? careInfo : undefined,
   }) : "";
   if (!b.present) return empty(t("未检测到内置电池"), t("当前设备未报告内置电池；进程 CPU 活动仍可查看。")) + powerView(state);
   const hero = hwPanel(t("电池"), "battery", batteryHero, "memory", { extra: "span-two", info: maximum ? t("系统最大容量来自 macOS 系统信息。") : isMac(state) && b.health != null ? t("原始容量比为当前满充容量与设计容量之比。") : undefined });
