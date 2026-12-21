@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.12
+
+- RockshinOps now checks whether an approved charge helper actually responds. If the connection fails, choose **Repair helper** in Energy or the battery panel. RockshinOps checks again before replacing the registration. macOS may ask for approval again.
+- On macOS 27, if the helper is unreachable, enter a custom limit and choose **Authorize … once**. The system prompt applies only to that change. Background sampling and Quit never request administrator authorization. Older Macs using AppleSMC still require a working helper.
+
+### 中文
+
+- 修复限充助手已获批准但无法启动时仍显示可用的问题。可在「能耗」或电池弹窗点击「修复助手」。应用会先复查连接，仍无法连接时才重新注册。macOS 可能要求再次批准。
+- 在 macOS 27 上，助手无法连接时，输入自定义上限后可选择「单次授权」。系统授权仅用于本次更改，后台采样和退出时不会弹出授权请求。通过 AppleSMC 限充的旧款 Mac 仍需可用的助手。
+
 ## 0.5.11
 
 - Charging controls now default to off and can be enabled from Settings → General or Energy → Power management. Both switches stay in sync. Turning them off restores the original charge policy when RockshinOps owns it. Battery monitoring remains available.

@@ -3,6 +3,10 @@
 
 typedef struct { ROCChargeOp op; int target, expected, mode; } ROCChargeRequest;
 
+static BOOL rocIsProbe(xpc_object_t message) {
+    return xpc_dictionary_get_count(message) == 1 && xpc_dictionary_get_int64(message, "op") == ROCOpProbe;
+}
+
 static BOOL rocDecode(xpc_object_t message, ROCChargeRequest *request) {
     if (xpc_get_type(message) != XPC_TYPE_DICTIONARY || xpc_dictionary_get_count(message) != 3) return NO;
     xpc_object_t opField = xpc_dictionary_get_value(message, "op");

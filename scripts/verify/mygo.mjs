@@ -69,6 +69,7 @@ export function installMyGo({ language, defaults }) {
     error: "",
   };
   const care = {
+    backend: "powerui",
     limit: 80,
     original: 0,
     topUpFrom: 0,
@@ -255,6 +256,10 @@ export function installMyGo({ language, defaults }) {
       preferences.chargeManagement = enabled;
       this.emit("chargePolicyChanged", true);
     },
+    failChargeHelper() {
+      care.helper = "offline";
+      this.emit("chargePolicyChanged", true);
+    },
     emit(event, value) {
       for (const listener of listeners.get(event) ?? []) listener(structuredClone(value));
     },
@@ -310,6 +315,16 @@ export function installMyGo({ language, defaults }) {
       ? { ...care, managementEnabled: true }
       : { managementEnabled: false, energy: care.energy, maximumCapacity: care.maximumCapacity, levels: [], limit: 0 },
     ChargePanel: () => ({ battery, care: handlers.BatteryCare() }),
+    ConfigureChargeHelper(enable) {
+      if (!enable || care.helper !== "offline") throw new Error("Unexpected helper change");
+      if (window.fixture.rejectRepair) throw new Error("Fixture helper unreachable");
+      care.helper = "enabled";
+    },
+    ControlCharge(action, limit, expected) {
+      const allowed = action === "limit" && care.helper === "enabled" || action === "authorize" && care.helper === "offline";
+      if (!allowed || expected !== care.limit) throw new Error("Unexpected limit write");
+      care.limit = limit;
+    },
     PresentChargePanel() {},
     OpenChargeSettings() {},
     MenuBarConfiguration: () => ({ settings, state }),

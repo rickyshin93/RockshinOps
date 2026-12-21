@@ -184,6 +184,17 @@ func (c *chargeController) change(action string, limit, expected int, b metrics.
 		return errors.New(localization.T("系统充电策略已变化，请核对后重试。"))
 	}
 	switch action {
+	case "authorize":
+		// A separate user action can reuse the one-shot PowerUI flow for
+		// this target only. Neither the device nor background policy changes mode.
+		if st.Backend != chargeBackendPowerUI || st.Helper != "offline" || !st.custom(limit) || limit == st.Limit {
+			break
+		}
+		if st.Temporary && limit != c.topUpFrom && limit != c.original {
+			break
+		}
+		st.Helper = "manual"
+		return c.apply(st, limit, 0, b.Percent)
 	case "limit":
 		if st.Temporary || (limit == st.Limit && !(st.Backend == chargeBackendSMCInhibit && st.inhibited && limit == 100)) {
 			break

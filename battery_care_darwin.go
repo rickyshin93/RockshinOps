@@ -132,6 +132,9 @@ func (s *System) chargePolicy(b metrics.Battery) BatteryCare {
 		return BatteryCare{Energy: energy}
 	}
 	st, err := s.charge.read()
+	if err == nil && st.Helper == "enabled" {
+		st.Helper = macChargeHelper.status(s.config.PowerAssertionIntervalSeconds, s.config.MachineInfoTimeoutSeconds)
+	}
 	if err == nil && !st.isSMC() && st.custom(st.Limit) && b.ExternalPower {
 		st.Pending = !s.charge.confirmed(st.Limit, s.config)
 	} else {

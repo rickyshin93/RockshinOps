@@ -1,18 +1,14 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.5.11
+### Changes in v0.5.12
 
-- Charging controls now default to off. Enable or disable them in Settings → General or Energy → Power management. Disabling restores the charge policy that RockshinOps previously changed. Battery monitoring remains available.
-- An existing charge session carried across an in-app update stays enabled so its original policy can still be restored.
-- Added AppleSMC charge-limit fallback for older macOS releases without system charge limits, with helper write verification and restoration on normal Quit. This includes the unpublished v0.5.10 changes.
-- Fixed a Windows path handling issue in frontend validation.
+- RockshinOps now checks whether an approved charge helper actually responds. If the connection fails, choose **Repair helper** in Energy or the battery panel. RockshinOps checks again before replacing the registration. macOS may ask for approval again.
+- On macOS 27, if the helper is unreachable, enter a custom limit and choose **Authorize … once**. The system prompt applies only to that change. Background sampling and Quit never request administrator authorization. Older Macs using AppleSMC still require a working helper.
 
 ### 中文
 
-- 充电管理默认关闭，可在「设置 → 通用」或「能耗 → 电源管理」开启和关闭。关闭时恢复 RockshinOps 接管前的充电策略，电池监测仍可使用。
-- 应用内更新时已有的限充会话会保持开启，以便之后恢复原充电策略。
-- 为没有系统充电上限的旧版 macOS 增加 AppleSMC 限充支持，助手写入后会校验，正常退出时恢复原策略。本版包含未发布的 v0.5.10 改动。
-- 修复前端检查对 Windows 路径的处理。
+- 修复限充助手已获批准但无法启动时仍显示可用的问题。可在「能耗」或电池弹窗点击「修复助手」。应用会先复查连接，仍无法连接时才重新注册。macOS 可能要求再次批准。
+- 在 macOS 27 上，助手无法连接时，输入自定义上限后可选择「单次授权」。系统授权仅用于本次更改，后台采样和退出时不会弹出授权请求。通过 AppleSMC 限充的旧款 Mac 仍需可用的助手。
 
 ### Upgrade notice / 升级说明
 
@@ -32,7 +28,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.5.11-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.5.12-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 
@@ -40,7 +36,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 System collectors are implemented for macOS, Windows and Linux. All four native CI runners sample CPU, memory, disk, network, processes and a known TCP socket. Interactive desktop acceptance has been performed on macOS Apple Silicon; interactive Windows/Linux desktop verification remains device-dependent.
 
-Charging cutoff from below the target, sleep/wake, full or unplug recovery and permission changes require further hardware verification. This release has not completed interactive Windows/Linux acceptance, multi-display/fullscreen and sleep/wake coverage, or every macOS tray/third-party menu interaction.
+Repair of an installed public helper, one-time authorization on hardware, charging cutoff from below the target, sleep/wake, full or unplug recovery and permission changes require further hardware verification. This release has not completed interactive Windows/Linux acceptance, multi-display/fullscreen and sleep/wake coverage, or every macOS tray/third-party menu interaction.
 
 GPU support: macOS IOKit, Linux AMD sysfs or NVIDIA SMI, Windows NVIDIA SMI. Drivers must expose the relevant counters. Missing GPU, battery or power telemetry is shown as unavailable. Linux displays the first system battery; Windows uses system battery status.
 

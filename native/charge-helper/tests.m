@@ -164,6 +164,12 @@ static void testSMC(void) {
 int main(void) {
     @autoreleasepool {
         ROCChargeRequest decoded;
+        xpc_object_t probe = xpc_dictionary_create(NULL, NULL, 0);
+        xpc_dictionary_set_int64(probe, "op", ROCOpProbe);
+        assert(rocIsProbe(probe) && !rocDecode(probe, &decoded));
+        xpc_dictionary_set_int64(probe, "target", 75);
+        xpc_dictionary_set_int64(probe, "expected", 100);
+        assert(!rocIsProbe(probe) && !rocDecode(probe, &decoded));
         xpc_object_t msg = xpc_dictionary_create(NULL, NULL, 0);
         xpc_dictionary_set_int64(msg, "target", 75);
         xpc_dictionary_set_int64(msg, "expected", 100);

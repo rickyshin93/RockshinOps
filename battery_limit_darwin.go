@@ -3,9 +3,11 @@ package main
 /*
 #cgo LDFLAGS: -framework ServiceManagement -framework Security
 #include <stdlib.h>
+#include <stdbool.h>
 #include "native/charge-helper/Result.h"
 const char *roc_charge_helper_status(int interval);
-char *roc_configure_charge_helper(int enable);
+char *roc_configure_charge_helper(bool enable, bool repair);
+int roc_probe_charge_helper(int timeout);
 int roc_send_charge_limit(int target, int expected, int mode);
 int roc_send_smc_charge(int op, int target, int expected);
 */
@@ -40,8 +42,83 @@ func chargeAuthorization() string {
 end run`
 }
 
+// Serialized by chargeController.mu. A service can remain approved even when
+// launchd can no longer resolve the registered bundle.
+type chargeHelperLink struct {
+	registration func(interval int) string
+	probe        func(timeout int) bool
+	configure    func(enable, repair bool) error
+	service      string
+	health       string
+}
+
+var macChargeHelper = chargeHelperLink{
+	registration: func(interval int) string {
+		return C.GoString(C.roc_charge_helper_status(C.int(interval)))
+	},
+	probe: func(timeout int) bool {
+		return C.roc_probe_charge_helper(C.int(timeout)) == C.ROCReady
+	},
+	configure: func(enable, repair bool) error {
+		return chargeError(C.roc_configure_charge_helper(C.bool(enable), C.bool(repair)))
+	},
+}
+
+func (h *chargeHelperLink) status(interval, probeSeconds int) string {
+	service := h.registration(interval)
+	if h.service != service {
+		h.service, h.health = service, ""
+	}
+	if service != "enabled" && service != "legacy" {
+		return service
+	}
+	// Only the first interactive read starts the helper. Polling and native
+	// samples must let the on-demand service exit after its idle interval.
+	if h.health == "" && probeSeconds > 0 {
+		if h.probe(probeSeconds) {
+			h.health = "enabled"
+		} else {
+			h.offline()
+		}
+	}
+	if h.health == "offline" {
+		return "offline"
+	}
+	return "enabled"
+}
+
+func (h *chargeHelperLink) offline() {
+	h.health = "offline"
+}
+
+func (h *chargeHelperLink) set(enable bool, timeout int) error {
+	repair := enable && h.status(0, 0) == "offline"
+	if repair {
+		service := h.service
+		if h.probe(timeout) {
+			h.health = "enabled"
+			return nil
+		}
+		if h.status(0, 0) != "offline" || h.service != service {
+			return errors.New(localization.T("系统充电策略已变化，请核对后重试。"))
+		}
+	}
+	if err := h.configure(enable, repair); err != nil {
+		return err
+	}
+	h.health = ""
+	if enable {
+		switch h.status(0, timeout) {
+		case "enabled", "approval":
+		default:
+			return errors.New(localization.T("限充助手无法连接，请修复助手后重试。"))
+		}
+	}
+	return nil
+}
+
 func chargeHelperStatus(interval int) string {
-	return C.GoString(C.roc_charge_helper_status(C.int(interval)))
+	return macChargeHelper.status(interval, 0)
 }
 
 func (s *System) ConfigureChargeHelper(enable bool) error {
@@ -61,11 +138,7 @@ func (s *System) configureChargeHelper(enable bool) error {
 	if s.charge.closed || chargeHelperStatus(s.config.PowerAssertionIntervalSeconds) == "manual" {
 		return errors.New(localization.T("此版本未包含限充助手。"))
 	}
-	var flag C.int
-	if enable {
-		flag = 1
-	}
-	err := chargeError(C.roc_configure_charge_helper(flag))
+	err := macChargeHelper.set(enable, s.config.MachineInfoTimeoutSeconds)
 	if enable {
 		return chargeHelperSetupError(err)
 	}
@@ -90,7 +163,7 @@ func writeCustomCharge(st BatteryCare, limit int) error {
 	case "enabled":
 		return helperWriteError(C.roc_send_charge_limit(C.int(limit), C.int(st.Limit), C.int(mode)))
 	case "manual":
-		// Development builds without a bundled daemon use the explicit one-shot flow.
+		// Development builds and explicit one-shot authorizations use the same script.
 	default:
 		return errors.New(localization.T("请先在充电管理中启用限充助手。"))
 	}
@@ -149,7 +222,8 @@ func helperWriteError(code C.int) error {
 	case C.ROCSaved:
 		return nil
 	case C.ROCOffline:
-		return errors.New(localization.T("限充助手不可用，请检查系统授权或重新启用助手。"))
+		macChargeHelper.offline()
+		return errors.New(localization.T("限充助手无法连接，请修复助手后重试。"))
 	case C.ROCConflict:
 		return errors.New(localization.T("请先退出 AlDente，避免同时控制充电。"))
 	case C.ROCChanged:

@@ -293,6 +293,34 @@ test("custom limits require setup only until the helper is approved", () => {
   expect(controls({ ...policy, helper: "manual" }, true, "75")).not.toContain('data-action="enable-charge-helper"');
 });
 
+test("a registered but unreachable charge helper offers repair without hiding removal or system presets", () => {
+  const policy = { customMin: 20, helper: "offline" };
+  const main = settings(policy);
+  expect(main).not.toContain(t("限充助手已启用，按需运行"));
+  expect(main).toContain('data-action="remove-charge-helper"');
+  expect(main).toContain('data-limit="90"');
+  for (const html of [main, controls(policy), controls(policy, true, "75"), controls({ ...policy, backend: "smc-inhibit" })]) {
+    expect(html.match(/data-action="enable-charge-helper"/g)).toHaveLength(1);
+    expect(html).toContain(t("修复助手"));
+    expect(html).not.toContain(t("首次使用自定义上限需批准助手，之后按需启动。"));
+  }
+  expect(controls({ ...policy, topUpFrom: 75, temporary: true, limit: 100 })).toContain(t("修复助手"));
+});
+
+test("one-time approval is offered only for custom PowerUI limits on an unreachable service", () => {
+  const c = { backend: "powerui", customMin: 20, helper: "offline" };
+  expect(controls(c, true, "75")).toContain('data-charge="authorize" data-limit="75"');
+  expect(controls({ ...c, temporary: true, topUpFrom: 73, limit: 100 })).toContain('data-charge="authorize" data-limit="73"');
+  expect(settings({ ...c, original: 66 })).toContain('data-charge="authorize" data-limit="66"');
+  for (const helper of ["enabled", "off", "missing", "approval"]) {
+    expect(controls({ ...c, helper }, true, "75")).not.toContain('data-charge="authorize"');
+  }
+  for (const backend of ["smc-firmware", "smc-inhibit"]) {
+    expect(controls({ ...c, backend }, true, "75")).not.toContain('data-charge="authorize"');
+  }
+  for (const draft of [undefined, "19", "90"]) expect(controls(c, true, draft)).not.toContain('data-charge="authorize"');
+});
+
 test("SMC backends require helper approval for every limit including presets", () => {
   for (const backend of ["smc-firmware", "smc-inhibit"] as const) {
     const html = controls({ backend, customMin: 20, helper: "off", limit: 100 });

@@ -56,9 +56,13 @@ static void handle(xpc_object_t message) {
     ROCChargeResult result = ROCInvalid;
     struct stat console;
     if (stat("/dev/console", &console) == 0 && console.st_uid != 0 &&
-        xpc_connection_get_euid(peer) == console.st_uid && rocDecode(message, &request)) {
-        result = applyLimit(request);
-        armIdleExit();
+        xpc_connection_get_euid(peer) == console.st_uid) {
+        if (rocIsProbe(message)) {
+            result = ROCReady;
+        } else if (rocDecode(message, &request)) {
+            result = applyLimit(request);
+            armIdleExit();
+        }
     }
     xpc_dictionary_set_int64(reply, "result", result);
     xpc_connection_send_message(peer, reply);

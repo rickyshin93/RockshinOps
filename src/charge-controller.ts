@@ -21,14 +21,14 @@ export function syncChargeInputs(root: HTMLElement) {
 }
 
 export function bindChargeControls(root: HTMLElement, state: BatteryCareState, render: () => void, read: (force: boolean) => Promise<void>) {
-  async function change(action: "limit" | "topUp" | "cancel" | "restore" | "setup" | "remove", limit = 0) {
+  async function change(action: "limit" | "authorize" | "topUp" | "cancel" | "restore" | "setup" | "remove", limit = 0) {
     if (!state.care?.managementEnabled || state.chargeBusy) return;
     if ((state.care.conflict || state.paused) && action !== "setup" && action !== "remove") return;
     const expected = state.care.limit;
     if (action !== "setup") state.chargeDraft = undefined;
     if (action === "limit" && limit === expected) { render(); return; }
     // Retain the submitted marker until the post-write sample is ready.
-    state.writingLimit = action === "limit" ? limit : undefined;
+    state.writingLimit = action === "limit" || action === "authorize" ? limit : undefined;
     state.chargeBusy = true;
     state.chargeError = "";
     render();
@@ -37,7 +37,7 @@ export function bindChargeControls(root: HTMLElement, state: BatteryCareState, r
       else await System.controlCharge(action, limit, expected);
     } catch (reason) {
       state.applyWhenIdle = false;
-      state.chargeDraft = undefined;
+      if (action !== "setup") state.chargeDraft = undefined;
       state.chargeError = String(reason);
     }
     await read(true);
@@ -90,6 +90,7 @@ export function bindChargeControls(root: HTMLElement, state: BatteryCareState, r
     const button = (event.target as Element).closest("button");
     if (!button || button.disabled) return;
     const action = button.dataset.charge;
+    if (action === "authorize") void change("authorize", Number(button.dataset.limit));
     if (action === "topUp" || action === "cancel" || action === "restore") void change(action);
     if (action === "limit") {
       const target = Number(button.dataset.limit);

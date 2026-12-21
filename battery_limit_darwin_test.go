@@ -128,7 +128,7 @@ function run() {
 }
 
 func TestChargeHelperFailsClosed(t *testing.T) {
-	for _, state := range []string{"off", "approval", "missing", ""} {
+	for _, state := range []string{"off", "approval", "missing", "offline", ""} {
 		if err := writeCustomCharge(BatteryCare{Limit: 80, Helper: state}, 75); err == nil {
 			t.Fatalf("accepted %q without approval", state)
 		}
@@ -159,5 +159,112 @@ func TestNativeChargeHelper(t *testing.T) {
 	}
 	if out, err := exec.Command(bin).CombinedOutput(); err != nil {
 		t.Fatalf("helper test: %v %s", err, out)
+	}
+}
+
+func TestChargeHelperUnreachableRegistration(t *testing.T) {
+	for _, service := range []string{"enabled", "legacy"} {
+		t.Run(service, func(t *testing.T) {
+			registered, reachable := service, false
+			probes, repairs := 0, 0
+			link := chargeHelperLink{
+				registration: func(int) string { return registered },
+				probe:        func(int) bool { probes++; return reachable },
+				configure: func(enable, repair bool) error {
+					if !enable || !repair {
+						t.Fatal("expected an explicit repair")
+					}
+					repairs++
+					return nil
+				},
+			}
+			// A registration that launchd cannot start must not appear healthy.
+			if got := link.status(10, 1); got != "offline" {
+				t.Fatalf("unreachable helper reported %q", got)
+			}
+			for range 5 {
+				if link.status(10, 1) != "offline" || link.status(10, 0) != "offline" {
+					t.Fatal("lost failure on refresh")
+				}
+			}
+			if probes != 1 || repairs != 0 {
+				t.Fatalf("polling woke the helper: %d probes, %d repairs", probes, repairs)
+			}
+			if link.set(true, 1) == nil || repairs != 1 || link.status(10, 1) != "offline" {
+				t.Fatal("registration without a working connection was accepted")
+			}
+			reachable = true
+			if err := link.set(true, 1); err != nil || repairs != 1 || link.status(10, 1) != "enabled" {
+				t.Fatalf("recovered service should not be unregistered: %v", err)
+			}
+			link.offline()
+			if link.status(10, 1) != "offline" {
+				t.Fatal("write failure did not invalidate health")
+			}
+			registered = "approval"
+			if link.status(10, 1) != "approval" {
+				t.Fatal("revoked approval hidden by stale failure")
+			}
+		})
+	}
+}
+
+func TestChargeHelperRepairReadback(t *testing.T) {
+	for _, after := range []string{"enabled", "approval", "off"} {
+		t.Run(after, func(t *testing.T) {
+			registered := "enabled"
+			probes, repairs := 0, 0
+			link := chargeHelperLink{
+				registration: func(int) string { return registered },
+				probe:        func(int) bool { probes++; return repairs == 1 },
+				configure: func(enable, repair bool) error {
+					if !enable || !repair {
+						t.Fatal("wrong repair request")
+					}
+					registered = after
+					repairs++
+					return nil
+				},
+			}
+			link.status(10, 0)
+			if probes != 0 {
+				t.Fatal("background sample started the helper")
+			}
+			if link.status(10, 1) != "offline" {
+				t.Fatal("expected failed first contact")
+			}
+			err := link.set(true, 1)
+			if (err != nil) != (after == "off") || repairs != 1 || link.status(10, 1) != after {
+				t.Fatalf("repair: status=%s repairs=%d err=%v", after, repairs, err)
+			}
+			want := 2 // initial check and explicit recheck before replacing the registration
+			if after == "enabled" {
+				want++
+			}
+			if probes != want {
+				t.Fatalf("expected %d probes, got %d", want, probes)
+			}
+		})
+	}
+}
+
+func TestChargeHelperRepairStopsWhenRegistrationChangesDuringProbe(t *testing.T) {
+	for _, next := range []string{"off", "approval", "legacy"} {
+		t.Run(next, func(t *testing.T) {
+			registered := "enabled"
+			link := chargeHelperLink{
+				registration: func(int) string { return registered },
+				probe:        func(int) bool { registered = next; return false },
+				configure: func(bool, bool) error {
+					t.Fatal("replaced a different or revoked registration")
+					return nil
+				},
+			}
+			link.status(10, 0)
+			link.offline()
+			if err := link.set(true, 1); err == nil {
+				t.Fatal("accepted a changed registration")
+			}
+		})
 	}
 }

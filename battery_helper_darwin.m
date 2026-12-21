@@ -62,7 +62,7 @@ const char *roc_charge_helper_status(int interval) {
         NSInteger scoped = scopedStatus(interval);
         if (scoped == SMAppServiceStatusEnabled) return "enabled";
         SMAppServiceStatus legacy = chargeService().status;
-        if (legacy == SMAppServiceStatusEnabled) return "enabled";
+        if (legacy == SMAppServiceStatusEnabled) return "legacy";
         switch (scoped) {
             case SMAppServiceStatusRequiresApproval: return "approval";
             case SMAppServiceStatusNotRegistered:
@@ -73,17 +73,20 @@ const char *roc_charge_helper_status(int interval) {
     }
 }
 
-char *roc_configure_charge_helper(int enable) {
+char *roc_configure_charge_helper(bool enable, bool repair) {
     @autoreleasepool {
         SMAppService *legacy = chargeService();
         SMAppServiceStatus status = legacy.status;
-        if (enable && status == SMAppServiceStatusEnabled) return NULL;
-        if (!enable && (status == SMAppServiceStatusEnabled || status == SMAppServiceStatusRequiresApproval)) {
+        BOOL repairScoped = repair && scopedStatus(0) == SMAppServiceStatusEnabled;
+        if (enable && !repair && status == SMAppServiceStatusEnabled) return NULL;
+        // Migrate a broken legacy registration to the certificate-scoped service.
+        if ((!enable && (status == SMAppServiceStatusEnabled || status == SMAppServiceStatusRequiresApproval)) ||
+            (repair && !repairScoped && status == SMAppServiceStatusEnabled)) {
             NSError *error = nil;
             if (![legacy unregisterAndReturnError:&error]) return strdup(error.description.UTF8String ?: "SMAppService.unregister");
         }
         NSString *failure = nil;
-        NSInteger result = registrarStatus(enable ? @"enable" : @"disable", &failure);
+        NSInteger result = registrarStatus(repairScoped ? @"repair" : enable ? @"enable" : @"disable", &failure);
         lastScopedCheck = 0;
         if (result == SMAppServiceStatusRequiresApproval && enable) {
             [SMAppService openSystemSettingsLoginItems];
@@ -95,7 +98,7 @@ char *roc_configure_charge_helper(int enable) {
     }
 }
 
-static int sendChargeXPC(xpc_object_t message) {
+static int sendChargeXPC(xpc_object_t message, int timeoutSeconds) {
     NSString *service = rocScopedChargeService();
     if (scopedStatus(0) != SMAppServiceStatusEnabled) {
         if (chargeService().status != SMAppServiceStatusEnabled) return ROCOffline;
@@ -120,11 +123,21 @@ static int sendChargeXPC(xpc_object_t message) {
         dispatch_semaphore_signal(done);
         dispatch_release(done);
     });
-    long timeout = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC));
+    long timeout = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, timeoutSeconds * NSEC_PER_SEC));
     xpc_connection_cancel(connection);
     xpc_release(connection);
     dispatch_release(done);
     return timeout ? ROCOffline : result;
+}
+
+int roc_probe_charge_helper(int timeout) {
+    @autoreleasepool {
+        xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
+        xpc_dictionary_set_int64(message, "op", ROCOpProbe);
+        int result = sendChargeXPC(message, timeout);
+        xpc_release(message);
+        return result;
+    }
 }
 
 int roc_send_charge_limit(int target, int expected, int mode) {
@@ -133,7 +146,7 @@ int roc_send_charge_limit(int target, int expected, int mode) {
         xpc_dictionary_set_int64(message, "target", target);
         xpc_dictionary_set_int64(message, "expected", expected);
         xpc_dictionary_set_int64(message, "mode", mode);
-        int result = sendChargeXPC(message);
+        int result = sendChargeXPC(message, 10);
         xpc_release(message);
         return result;
     }
@@ -145,7 +158,7 @@ int roc_send_smc_charge(int op, int target, int expected) {
         xpc_dictionary_set_int64(message, "op", op);
         xpc_dictionary_set_int64(message, "target", target);
         xpc_dictionary_set_int64(message, "expected", expected);
-        int result = sendChargeXPC(message);
+        int result = sendChargeXPC(message, 10);
         xpc_release(message);
         return result;
     }

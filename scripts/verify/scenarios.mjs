@@ -5,6 +5,22 @@ async function waitForCall(page, name) {
   return page.evaluate(key => window.fixture.calls.findLast(call => call.name === key).args, name);
 }
 
+async function repairChargeHelper(page, editLimit) {
+  await page.evaluate(() => window.fixture.failChargeHelper());
+  const repair = page.locator('[data-action="enable-charge-helper"]');
+  await repair.waitFor();
+  assert.match(await repair.innerText(), /Repair helper|修复助手/);
+  if (editLimit) await page.locator('[data-charge-input="text"]').fill("75");
+  assert.equal(await page.evaluate(() => window.fixture.calls.some(c => c.name === "ControlCharge")), false);
+  await repair.click();
+  await repair.waitFor({ state: "detached" });
+  if (editLimit) await waitForCall(page, "ControlCharge");
+  const actions = await page.evaluate(() => window.fixture.calls.filter(c => ["ConfigureChargeHelper", "ControlCharge"].includes(c.name)));
+  const expected = [{ name: "ConfigureChargeHelper", args: [true] }];
+  if (editLimit) expected.push({ name: "ControlCharge", args: ["limit", 75, 80] });
+  assert.deepEqual(actions, expected);
+}
+
 async function history(page, key) {
   await page.locator('[data-range="300"]').click();
   await page.locator('[data-range="300"][aria-pressed=true]').waitFor();
@@ -48,6 +64,7 @@ export const pages = {
     await toggle.press("Space");
     assert.equal(await field.inputValue(), "80");
     assert.equal(await toggle.getAttribute("aria-checked"), "true");
+    await repairChargeHelper(page, false);
     await page.evaluate(() => { window.fixture.rejectPreferences = true; });
     await toggle.click();
     const error = page.getByRole("alert").filter({ hasText: "Fixture save rejected" });
@@ -231,6 +248,24 @@ export const panels = {
       assert.equal(await slider.inputValue(), "80");
       await page.locator(".power-flow.flow-single").waitFor();
       assert.equal(await page.locator(".power-flow .flow-link.active").count(), 1);
+      await repairChargeHelper(page, true);
+      assert.equal(await slider.inputValue(), "75");
+      await page.evaluate(() => {
+        window.fixture.rejectRepair = true;
+        window.fixture.failChargeHelper();
+      });
+      const repair = page.locator('[data-action="enable-charge-helper"]');
+      await repair.waitFor();
+      await page.locator('[data-charge-input="text"]').fill("66");
+      await repair.click();
+      await page.getByRole("alert").filter({ hasText: "Fixture helper unreachable" }).waitFor();
+      const writes = () => page.evaluate(() => window.fixture.calls.filter(c => c.name === "ControlCharge").map(c => c.args));
+      assert.deepEqual(await writes(), [["limit", 75, 80]]);
+      await page.locator('[data-charge="authorize"][data-limit="66"]').click();
+      await page.locator('[data-charge="authorize"]').waitFor({ state: "detached" });
+      assert.deepEqual(await writes(), [["limit", 75, 80], ["authorize", 66, 75]]);
+      assert.equal(await slider.inputValue(), "66");
+      assert.ok(await repair.isVisible());
       await page.locator('[data-action="charge-options"]').click();
       await waitForCall(page, "OpenChargeSettings");
       await page.evaluate(() => window.fixture.setChargeManagement(false));

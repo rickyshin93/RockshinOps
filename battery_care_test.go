@@ -13,6 +13,7 @@ import (
 
 type fakeCharger struct {
 	state        BatteryCare
+	writeHelper  string
 	writes       []int
 	inhibits     []bool
 	deny, ignore bool
@@ -20,7 +21,8 @@ type fakeCharger struct {
 }
 
 func (d *fakeCharger) read() (BatteryCare, error) { return d.state, d.readErr }
-func (d *fakeCharger) write(_ BatteryCare, n int, temporary bool) error {
+func (d *fakeCharger) write(before BatteryCare, n int, temporary bool) error {
+	d.writeHelper = before.Helper
 	d.writes = append(d.writes, n)
 	if d.deny {
 		return errors.New("denied")
@@ -417,7 +419,7 @@ func TestChargeCustomBaselineRequiresManualRestore(t *testing.T) {
 }
 
 func TestApprovedChargeHelperRestoresCustomLimits(t *testing.T) {
-	for _, helper := range []string{"enabled", "off", "approval", "missing", "manual"} {
+	for _, helper := range []string{"enabled", "off", "approval", "missing", "manual", "offline"} {
 		t.Run(helper, func(t *testing.T) {
 			c, d := chargerFixture(73)
 			d.state.Helper, d.state.CustomMin = helper, 20
@@ -440,6 +442,50 @@ func TestApprovedChargeHelperRestoresCustomLimits(t *testing.T) {
 				t.Fatalf("unexpected unattended write: %v, exit %v", d.writes, err)
 			}
 		})
+	}
+}
+
+func TestChargeOfflineOneShotRequiresExplicitCustomTarget(t *testing.T) {
+	c, d := chargerFixture(73)
+	d.state.Backend, d.state.CustomMin = chargeBackendPowerUI, 20
+	b := metrics.Battery{Present: true, ExternalPower: true, Percent: 65}
+	for _, helper := range []string{"off", "approval", "missing", "enabled"} {
+		d.state.Helper = helper
+		if c.change("authorize", 75, 73, b) == nil {
+			t.Fatalf("unexpected manual action with helper %s", helper)
+		}
+	}
+	d.state.Helper = "offline"
+	for _, limit := range []int{19, 73, 80, 100} {
+		if c.change("authorize", limit, 73, b) == nil {
+			t.Fatalf("unexpected manual action at %d", limit)
+		}
+	}
+	d.state.Backend = chargeBackendSMCFirmware
+	if c.change("authorize", 75, 73, b) == nil {
+		t.Fatal("one-shot script cannot write SMC limits")
+	}
+	d.state.Backend, d.state.Conflict = chargeBackendPowerUI, true
+	if c.change("authorize", 75, 73, b) == nil || len(d.writes) != 0 {
+		t.Fatal("unsafe authorization")
+	}
+	d.state.Conflict = false
+	if err := c.change("authorize", 75, 73, b); err != nil || d.writeHelper != "manual" || d.state.Helper != "offline" {
+		t.Fatalf("one-time authorization: %v, helper=%s", err, d.writeHelper)
+	}
+	if err := c.change("topUp", 0, 75, b); err != nil || d.writeHelper != "offline" {
+		t.Fatalf("manual authorization carried over: %v", err)
+	}
+	b.ExternalPower = false
+	c.sample(b, false)
+	if len(d.writes) != 2 || c.finish(nil) == nil || c.change("authorize", 71, 100, b) == nil {
+		t.Fatal("unexpected background or unrelated top-up write")
+	}
+	if err := c.change("authorize", 75, 100, b); err != nil || c.applied != 75 || c.topUpFrom != 0 {
+		t.Fatalf("one-shot resume: %v", err)
+	}
+	if err := c.change("authorize", 73, 75, b); err != nil || c.original != 0 || d.state.Limit != 73 {
+		t.Fatalf("one-shot restore: %v", err)
 	}
 }
 

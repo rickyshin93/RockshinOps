@@ -41,16 +41,29 @@ export function needsChargeHelper(c: BatteryCare, target: number) {
 }
 
 function helperAction(c: BatteryCare) {
+  if (c.helper === "offline") return t("修复助手");
   return c.helper === "approval" ? t("前往批准") : t("启用助手");
+}
+
+function helperStatus(c: BatteryCare) {
+  if (c.helper === "offline") return t("限充助手无法连接");
+  if (c.helper === "enabled") return t("限充助手已启用，按需运行");
+  return c.helper === "approval" ? t("限充助手待批准") : t("限充助手未启用");
 }
 
 function setupInEditor(state: BatteryCareState): boolean {
   const c = state.care;
   if (!c || c.temporary || c.conflict || state.paused) return false;
+  if (c.backend === "powerui" && c.helper === "offline") return false;
   if (isSMC(c) && c.helper && c.helper !== "manual" && c.helper !== "enabled") return true;
   if (state.chargeDraft == null) return false;
   const target = chargeTarget(c, state.chargeDraft);
   return target != null && target !== c.limit && needsChargeHelper(c, target);
+}
+
+function authorizeOnce(state: BatteryCareState, c: BatteryCare, target: number | null, primary = false): string {
+  if (c.backend !== "powerui" || c.helper !== "offline" || !target || target === c.limit || c.levels.includes(target)) return "";
+  return `<button ${primary ? 'class="primary-button"' : ""} data-charge="authorize" data-limit="${target}" ${locked(state) ? "disabled" : ""}>${t("单次授权至 {{limit}}%", { limit: target })}</button>`;
 }
 
 function batteryStatus(b: Battery) {
@@ -73,9 +86,12 @@ function chargeEditor(state: ChargePanelState, c: BatteryCare, popup: boolean): 
   const statusAt = Math.abs(mark - center) < 13 ? 75 : center;
   const fullAction = topUp ? t("恢复限充") : t("临时充满");
   const setup = setupInEditor(state);
+  const authorize = authorizeOnce(state, c, topUp || (state.chargeDraft != null ? target : null), true);
   const invalid = target == null && draft.length >= 2;
   const hint = state.paused ? t("恢复实时视图后可调整上限。")
-    : setup ? c.helper === "approval" ? t("请在系统设置中允许 RockshinOps 在后台运行。")
+    : authorize && !topUp ? t("当前上限仍为 {{limit}}%，单次授权仅应用本次更改。", { limit: c.limit })
+    : setup ? c.helper === "offline" ? t("修复将重新注册限充助手，可能需要再次批准。")
+      : c.helper === "approval" ? t("请在系统设置中允许 RockshinOps 在后台运行。")
       : isSMC(c) ? t("此 Mac 通过硬件限充，首次使用需批准助手，之后按需启动。")
       : t("首次使用自定义上限需批准助手，之后按需启动。")
     : invalid ? c.customMin
@@ -86,7 +102,7 @@ function chargeEditor(state: ChargePanelState, c: BatteryCare, popup: boolean): 
   return `<div class="charge-toolbar">
     <label class="charge-edit">${popup ? t("限制：") : t("上限")}<span><input data-charge-input="text" aria-label="${t("充电上限")}" type="text" inputmode="numeric" autocomplete="off" maxlength="3" value="${e(draft)}" aria-invalid="${invalid}" ${disabled ? "disabled" : ""}>%</span></label>
     ${setup ? `<button class="primary-button" data-action="enable-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${helperAction(c)}</button>` :
-    `<button class="charge-full" title="${fullAction}" aria-label="${fullAction}" data-charge="${topUp ? "cancel" : "topUp"}" ${state.writingLimit != null && canTopUp ? "data-writing " : ""}${locked(state) || (!topUp && !canTopUp) ? "disabled" : ""}>${popup && !topUp ? t("充满") : fullAction}${icon(topUp ? "refresh" : "plus-circle")}</button>`}
+    authorize || `<button class="charge-full" title="${fullAction}" aria-label="${fullAction}" data-charge="${topUp ? "cancel" : "topUp"}" ${state.writingLimit != null && canTopUp ? "data-writing " : ""}${locked(state) || (!topUp && !canTopUp) ? "disabled" : ""}>${popup && !topUp ? t("充满") : fullAction}${icon(topUp ? "refresh" : "plus-circle")}</button>`}
     ${popup ? `<button class="charge-settings" data-action="charge-options" aria-label="${t("电源管理")}" title="${t("电源管理")}">${icon("grid")}</button>` : ""}
   </div>
   <div class="charge-meter" data-charging="${b.charging}" style="--level:${level}%;--target:${mark}%;--start:${minimum}%">
@@ -127,6 +143,10 @@ export function chargeControls(state: ChargePanelState, popup = true): string {
   const fallback = popup ? `<div class="charge-toolbar"><strong>${t("充电上限")}</strong><button data-action="charge-options">${t("电源管理")}</button></div>` : "";
   return `<section class="charge-controls${state.paused ? " flow-paused" : ""}" aria-label="${t("充电上限")}" aria-busy="${!!state.chargeBusy}">
     ${c?.levels?.length ? chargeEditor(state, c, popup) : fallback + (error ? "" : t("读取中…"))}
+    ${popup && c.helper === "offline" && !setupInEditor(state) ? `<div class="charge-actions">
+      <span class="charge-hint">${helperStatus(c)}</span>
+      <button data-action="enable-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${helperAction(c)}</button>
+    </div>` : ""}
     ${error || c?.conflict ? `<p class="charge-error" role="alert">${e(error || t("请先退出 AlDente，避免同时控制充电。"))}</p>` : ""}
     ${!popup && c?.levels?.length ? chargePresets(state, c) : ""}
     ${powerFlow(state.snapshot.battery)}
@@ -143,11 +163,11 @@ function chargeOptions(state: BatteryCareState): string {
     : c?.original ? t("应用内更新保留上限，正常退出恢复至 {{limit}}%。", { limit: c.original })
     : "";
   return `<div class="charge-policy" aria-busy="${!!state.chargeBusy}">
-    ${hint ? `<div class="charge-actions"><p class="charge-hint">${e(hint)}</p>${c?.original ? `<button data-charge="restore" ${locked(state) ? "disabled" : ""}>${t("恢复原值")}</button>` : ""}</div>` : ""}
+    ${hint ? `<div class="charge-actions"><p class="charge-hint">${e(hint)}</p>${c?.original ? authorizeOnce(state, c, c.original) || `<button data-charge="restore" ${locked(state) ? "disabled" : ""}>${t("恢复原值")}</button>` : ""}</div>` : ""}
     ${c?.customMin && c.helper && c.helper !== "manual" ? `<div class="charge-actions">
-      <p class="charge-hint">${c.helper === "enabled" ? t("限充助手已启用，按需运行") : c.helper === "approval" ? t("限充助手待批准") : t("限充助手未启用")}</p>
+      <p class="charge-hint">${helperStatus(c)}</p>
       ${c.helper !== "enabled" && !setupInEditor(state) ? `<button data-action="enable-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${helperAction(c)}</button>` : ""}
-      ${c.helper === "enabled" || c.helper === "approval" ? `<button data-action="remove-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${t("移除助手")}</button>` : ""}
+      ${c.helper === "enabled" || c.helper === "approval" || c.helper === "offline" ? `<button data-action="remove-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${t("移除助手")}</button>` : ""}
     </div>` : ""}
     <button class="charge-system" data-action="open-battery-settings">${t("macOS 电池设置")}</button>
   </div>`;
