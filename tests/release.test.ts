@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { collectRelease, verifyUpdate } from "../scripts/collect-release";
 import config from "../mygo.config";
-import { checkRelease } from "../scripts/check-release";
+import { checkRelease, checkReleaseNotes } from "../scripts/check-release";
 import { macHardwareArch } from "../scripts/local-macos";
 
 test("local macOS builds and upgrades select the hardware architecture", () => {
@@ -22,6 +22,13 @@ test("release preflight rejects absent or empty update notes", () => {
   expect(() => checkRelease("v0.2.4", "0.2.4", "# Changelog\n\n## 0.2.4\n\nNew notes")).not.toThrow();
   expect(() => checkRelease("v0.2.4", "0.2.4", "# Changelog\r\n\r\n## 0.2.4\r\n\r\nNew notes")).not.toThrow();
   expect(() => checkRelease("v0.2.3", "0.2.4", "## 0.2.4\nNew notes")).toThrow("must match");
+});
+
+test("GitHub release notes use the tagged version and Windows installer", () => {
+  const notes = "### Changes in v0.5.13\r\n\r\n- `rockshinops-setup-0.5.13-amd64.exe`";
+  expect(() => checkReleaseNotes("0.5.13", notes)).not.toThrow();
+  expect(() => checkReleaseNotes("0.5.13", notes.replace("v0.5.13", "v0.5.12"))).toThrow("heading");
+  expect(() => checkReleaseNotes("0.5.13", notes.replace("setup-0.5.13", "setup-0.5.12"))).toThrow("installer");
 });
 
 test("app and package use the RockshinOps identity", () => {
