@@ -260,6 +260,12 @@ export function installMyGo({ language, defaults }) {
       care.helper = "offline";
       this.emit("chargePolicyChanged", true);
     },
+    sampleBattery(percent, watts, inputWatts, systemWatts) {
+      Object.assign(battery, { percent, charging: watts > 0, watts, inputWatts, systemWatts, powerTelemetry: "AppleSMC" });
+      care.optimizedLimit = 80;
+      this.emit("chargePanelChanged", true);
+      this.sampleCPU(snapshot.cpu.usage);
+    },
     emit(event, value) {
       for (const listener of listeners.get(event) ?? []) listener(structuredClone(value));
     },

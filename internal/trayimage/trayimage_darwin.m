@@ -52,11 +52,15 @@ static void drawPower(CGFloat x, CGFloat y, CGFloat scale, BOOL charging, NSColo
 static NSImage *batteryImage(NSString *style, NSString *value, BOOL hidePercent, BOOL charging, BOOL plugged, BOOL lowPower, NSColor *ink) {
 	BOOL brand = [style isEqual:@"rockshin"], status = [style isEqual:@"status"], ios = [style isEqual:@"ios"];
 	BOOL powered = charging || plugged;
-	CGFloat width = brand || status ? 38 : ios && powered ? 78 : 62;
+	CGFloat width = brand || status ? 38 : powered ? 78 : 62;
 	NSInteger percent = MIN(100, MAX(0, value.integerValue));
 	NSColor *fill = ink;
 	if (lowPower) fill = NSColor.systemYellowColor;
-	else if ([style isEqual:@"color"]) fill = percent <= 20 && !charging ? NSColor.systemRedColor : NSColor.systemGreenColor;
+	else if ([style isEqual:@"color"]) {
+		if (charging) fill = NSColor.systemGreenColor;
+		else if (percent <= 20) fill = NSColor.systemRedColor;
+		else if (plugged) fill = NSColor.systemBlueColor;
+	}
 	return [NSImage imageWithSize:NSMakeSize(width, 36) flipped:NO drawingHandler:^BOOL(NSRect rect) {
 		[fill set];
 		if (brand) {
@@ -103,7 +107,6 @@ static NSImage *batteryImage(NSString *style, NSString *value, BOOL hidePercent,
 				[digits drawAtPoint:NSMakePoint(round(28-size.width/2), round(18-size.height/2)) withAttributes:attrs];
 			}
 			[NSGraphicsContext restoreGraphicsState];
-			if (powered) drawPower(68, 18, 0.9, charging, ink);
 		} else {
 			[[ink colorWithAlphaComponent:0.54] set];
 			NSBezierPath *shell = rounded(6, 7, 44, 22, 5.5);
@@ -115,8 +118,8 @@ static NSImage *batteryImage(NSString *style, NSString *value, BOOL hidePercent,
 				[fill setFill];
 				[rounded(10, 11, level, 14, MIN(4, level / 2)) fill];
 			}
-			if (powered) drawPower(28, 18, 1, charging, ink);
 		}
+		if (powered && !brand && !status) drawPower(68, 18, 0.9, charging, ink);
 		return YES;
 	}];
 }

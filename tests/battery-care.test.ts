@@ -112,6 +112,35 @@ test("readback keeps queued edits but a change in the other window cancels stale
   expect(state.care?.limit).toBe(75);
 });
 
+test("89% remains the user's limit during a delayed restart or an active macOS hold at 80%", () => {
+  const state = {
+    snapshot: { battery: { externalPower: true, charging: false, percent: 73, watts: -21.29 } },
+    care: { managementEnabled: true, backend: "powerui", customMin: 20, limit: 89, levels: [80, 100], optimizedLimit: 80 },
+  } as ChargePanelState;
+  const waiting = t("上限已设为 {{limit}}%，等待系统恢复充电。", { limit: 89 });
+  const hold = t("macOS 优化充电在 {{held}}% 暂停，手动上限仍为 {{limit}}%。", { held: 80, limit: 89 });
+  const b = state.snapshot.battery;
+  expect(chargeControls(state)).toContain(waiting);
+  state.care!.pending = true;
+  expect(chargeControls(state)).not.toContain(waiting);
+  state.care!.pending = false;
+  b.charging = true;
+  expect(chargeControls(state)).not.toContain(waiting);
+  b.percent = 80;
+  expect(chargeControls(state)).not.toContain(hold);
+  b.charging = false;
+  b.watts = 0;
+  expect(chargeControls(state)).toContain(hold);
+  expect(chargeControls(state, false)).toContain(hold);
+  expect(chargeControls(state)).not.toContain(waiting);
+  b.externalPower = false;
+  expect(chargeControls(state)).not.toContain(hold);
+  b.externalPower = true;
+  state.care!.limit = 80;
+  expect(chargeControls(state)).not.toContain(hold);
+  expect(chargeControls(state)).not.toContain(waiting);
+});
+
 test("an accepted limit does not imply charging has stopped", () => {
   const state = {
     snapshot: { battery: { externalPower: true, charging: true, percent: 77 }, topCPU: [] },

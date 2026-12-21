@@ -9,6 +9,8 @@ import (
 	"rockshinops/internal/metrics"
 )
 
+func watchPowerSource() (<-chan struct{}, func()) { return nil, func() {} }
+
 func (nativeChargeDevice) read() (BatteryCare, error) {
 	return BatteryCare{}, errors.New(localization.T("当前系统不支持充电控制。"))
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,32 @@ import (
 
 	"rockshinops/internal/metrics"
 )
+
+func TestPowerSourceChangeRefreshesTrayBeforeNextTick(t *testing.T) {
+	const interval = 2 * time.Second
+	s := &System{monitor: metrics.NewMonitor(metrics.Options{Interval: interval, DiskInterval: time.Minute, HistorySeconds: 60})}
+	s.monitor.SetActive(false)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*interval)
+	defer cancel()
+	var start time.Time
+	s.publishTray = func(frame trayFrame) {
+		if start.IsZero() {
+			start = time.Now()
+			rockshin_power_source_changed()
+			return
+		}
+		cancel()
+		elapsed := time.Since(start)
+		t.Logf("power change callback to tray frame: %v", elapsed)
+		if elapsed >= interval/2 || frame.snapshot.UpdatedAt.Before(start) {
+			t.Error("power source change did not trigger a fresh sample before the periodic tick")
+		}
+	}
+	s.sampleUntil(ctx, interval, false)
+	if ctx.Err() == context.DeadlineExceeded {
+		t.Fatal("no tray update after power source change")
+	}
+}
 
 func TestChargeManagementOffKeepsEnergyReadOnly(t *testing.T) {
 	cfg, err := parseConfig(configJSON)
@@ -51,11 +78,18 @@ func TestChargeRegistration(t *testing.T) {
 	const other = `{ Terminated = 0; chargeSocLimitReason = optimizedBatteryCharging; chargeSocLimitSoc = 80; }`
 	const ended = `{ Terminated = 1; chargeSocLimitReason = manualChargeLimit; chargeSocLimitSoc = 75; }`
 	const stale = `{ Terminated = 0; chargeSocLimitReason = "manualChargeLimit"; chargeSocLimitSoc = 80; }`
-	if !limitRegistered(prefix+"("+other+", "+manual+")", 75) {
+	if ok, optimized := chargeLimits(prefix+"("+other+", "+manual+")", 75); !ok || optimized != 80 {
 		t.Fatal("missing active manual registration")
 	}
+	const custom = `{ Terminated = 0; chargeSocLimitReason = manualChargeLimit; chargeSocLimitSoc = 89; }`
+	if ok, optimized := chargeLimits(prefix+"("+other+", "+custom+", "+other+")", 89); !ok || optimized != 80 {
+		t.Fatalf("manual 89 and optimized 80 should coexist: %v, %d", ok, optimized)
+	}
+	if ok, optimized := chargeLimits(prefix+"("+custom+", "+strings.Replace(other, "Terminated = 0", "Terminated = 1", 1)+")", 89); !ok || optimized != 0 {
+		t.Fatal("expired optimized limit still active")
+	}
 	for _, output := range []string{"", "No battery level limits set", prefix + "()", prefix + "(" + ended + ")", prefix + "(" + manual + "," + stale + ")", prefix + "(" + other + ")", prefix + "(invalid"} {
-		if limitRegistered(output, 75) {
+		if ok, _ := chargeLimits(output, 75); ok {
 			t.Fatalf("unexpected confirmation %s", output)
 		}
 	}

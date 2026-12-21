@@ -299,6 +299,8 @@ func (s *System) refresh(force bool) metrics.Snapshot {
 }
 
 func (s *System) sampleUntil(ctx context.Context, interval time.Duration, initialForce bool) {
+	powerChanges, stop := watchPowerSource()
+	defer stop()
 	s.refresh(initialForce)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -306,9 +308,11 @@ func (s *System) sampleUntil(ctx context.Context, interval time.Duration, initia
 		select {
 		case <-ctx.Done():
 			return
+		case <-powerChanges:
+			ticker.Reset(interval)
 		case <-ticker.C:
-			s.refresh(false)
 		}
+		s.refresh(false)
 	}
 }
 

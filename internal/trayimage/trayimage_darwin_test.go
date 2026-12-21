@@ -114,11 +114,17 @@ func TestBatteryStyleRendering(t *testing.T) {
 	if bytes.Equal(base, connected) || bytes.Equal(connected, bolt) || bytes.Equal(base, bolt) {
 		t.Fatal("power transition reused stale image")
 	}
-	// Bitmap rows run down from the top, opposite AppKit's drawing coordinates.
-	plugImage := decode(connected)
-	for _, point := range []image.Point{{X: 24, Y: 6}, {X: 31, Y: 6}, {X: 28, Y: 29}} {
-		if _, _, _, a := plugImage.At(point.X, point.Y).RGBA(); a < 0xd000 {
-			t.Fatalf("plug missing at %v", point)
+	gauge := decode(base)
+	for name, powered := range map[string]image.Image{"plug": decode(connected), "bolt": decode(bolt)} {
+		for y := range gauge.Bounds().Dy() {
+			for x := range gauge.Bounds().Dx() {
+				if _, _, _, a := gauge.At(x, y).RGBA(); a != 0 && gauge.At(x, y) != powered.At(x, y) {
+					t.Fatalf("%s obscured the battery at (%d, %d)", name, x, y)
+				}
+			}
+		}
+		if _, _, _, a := powered.At(powered.Bounds().Dx()-10, 18).RGBA(); a < 0xd000 {
+			t.Fatalf("missing %s beside the battery", name)
 		}
 	}
 	yellow := Battery{Style: "macos", LowPower: true, HidePercent: true}
@@ -131,5 +137,33 @@ func TestBatteryStyleRendering(t *testing.T) {
 	}
 	if bytes.Equal(render(Battery{Style: "ios"}, "80%", false), render(Battery{Style: "ios", HidePercent: true}, "80%", false)) {
 		t.Fatal("inset percentage did not change")
+	}
+}
+
+func TestBatteryColorReflectsPowerState(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		assertFill := func(icon Battery, level, symbol string, matches func(r, g, b uint32) bool) {
+			t.Helper()
+			icon.Style, icon.Dark, icon.HidePercent = "color", dark, true
+			data, err := Render([]Item{{Symbol: symbol, Text: level, Battery: icon}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			img, err := png.Decode(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			fill := img.At(12, 18)
+			r, g, b, a := fill.RGBA()
+			if a == 0 || !matches(r, g, b) {
+				t.Errorf("%+v %s %s fill = %v", icon, level, symbol, fill)
+			}
+		}
+		const plain, bolt = "battery.0percent", "battery.100percent.bolt"
+		assertFill(Battery{}, "76%", plain, func(r, g, b uint32) bool { return r == g && g == b && (r > 0x8000) == dark })
+		assertFill(Battery{Plugged: true}, "76%", plain, func(r, g, b uint32) bool { return b > g && b > r })
+		assertFill(Battery{}, "76%", bolt, func(r, g, b uint32) bool { return g > r && g > b })
+		assertFill(Battery{}, "15%", plain, func(r, g, b uint32) bool { return r > g && r > b })
+		assertFill(Battery{LowPower: true}, "76%", bolt, func(r, g, b uint32) bool { return r > b && g > b })
 	}
 }

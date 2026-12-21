@@ -448,9 +448,9 @@ lo_battery lo_read_battery(void) {
             b.error = EINVAL; break;
         }
         b.percent = (double)current / maximum * 100;
-        b.charging = boolean(info, CFSTR(kIOPSIsChargingKey));
         CFTypeRef power = CFDictionaryGetValue(info, CFSTR(kIOPSPowerSourceStateKey));
         b.external = power && CFEqual(power, CFSTR(kIOPSACPowerValue));
+        b.charging = b.external && boolean(info, CFSTR(kIOPSIsChargingKey));
         if (b.external) {
             CFDictionaryRef adapter = IOPSCopyExternalPowerAdapterDetails();
             if (adapter) {

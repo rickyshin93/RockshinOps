@@ -168,6 +168,12 @@ func readNative(timeout time.Duration) rawSample {
 			ex.temperature = float64(b.temperature)
 			raw.battery.Temperature = &ex.temperature
 		}
+		if b.watts_valid != 0 || b.system_watts_valid != 0 || b.input_watts >= 0 {
+			raw.battery.PowerTelemetry = "AppleSmartBattery"
+		}
+		if runtime.GOARCH == "arm64" && raw.battery.Present && raw.battery.Error == "" {
+			readBatteryPower(&raw.battery, ex)
+		}
 	}
 	raw.uptime = float64(hw.uptime)
 	return raw

@@ -73,21 +73,22 @@ type Network struct {
 }
 
 type Battery struct {
-	Present       bool     `json:"present"`
-	Percent       float64  `json:"percent"`
-	Charging      bool     `json:"charging"`
-	ExternalPower bool     `json:"externalPower"`
-	Minutes       int      `json:"minutes"`
-	Health        *float64 `json:"health"`
-	Cycles        *int     `json:"cycles"`
-	Watts         *float64 `json:"watts"`
-	SystemWatts   *float64 `json:"systemWatts"`
-	Volts         *float64 `json:"volts"`
-	Amps          *float64 `json:"amps"`
-	AdapterWatts  *float64 `json:"adapterWatts"`
-	InputWatts    *float64 `json:"inputWatts"`
-	Temperature   *float64 `json:"temperature"`
-	Error         string   `json:"error"`
+	Present        bool     `json:"present"`
+	Percent        float64  `json:"percent"`
+	Charging       bool     `json:"charging"`
+	ExternalPower  bool     `json:"externalPower"`
+	Minutes        int      `json:"minutes"`
+	Health         *float64 `json:"health"`
+	Cycles         *int     `json:"cycles"`
+	Watts          *float64 `json:"watts"`
+	SystemWatts    *float64 `json:"systemWatts"`
+	Volts          *float64 `json:"volts"`
+	Amps           *float64 `json:"amps"`
+	AdapterWatts   *float64 `json:"adapterWatts"`
+	InputWatts     *float64 `json:"inputWatts"`
+	PowerTelemetry string   `json:"powerTelemetry,omitempty"`
+	Temperature    *float64 `json:"temperature"`
+	Error          string   `json:"error"`
 }
 
 type Process struct {

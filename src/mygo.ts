@@ -96,6 +96,7 @@ export interface Battery {
   amps: number | null;
   adapterWatts: number | null;
   inputWatts: number | null;
+  powerTelemetry?: string;
   temperature: number | null;
   error: string;
 }
@@ -110,6 +111,7 @@ export interface BatteryCare {
   customMin: number;
   helper: string;
   pending: boolean;
+  optimizedLimit?: number;
   original: number;
   topUpFrom: number;
   temporary: boolean;

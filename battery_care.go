@@ -33,6 +33,7 @@ type BatteryCare struct {
 	CustomMin         int              `json:"customMin"`
 	Helper            string           `json:"helper"`
 	Pending           bool             `json:"pending"`
+	OptimizedLimit    int              `json:"optimizedLimit,omitempty"`
 	Original          int              `json:"original"`
 	TopUpFrom         int              `json:"topUpFrom"`
 	Temporary         bool             `json:"temporary"`
@@ -74,6 +75,7 @@ type chargeController struct {
 	checkedAt                    time.Time
 	checkedLimit                 int
 	registered                   bool
+	optimizedLimit               int
 }
 
 func (c *chargeController) read() (BatteryCare, error) {

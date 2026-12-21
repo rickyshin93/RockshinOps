@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.13
+
+- The macOS menu bar now refreshes when the power source changes. The plug and lightning bolt sit beside the battery gauge. The color style uses green for charging, blue for plugged in without charging, and a monochrome fill on battery power. Low battery and Low Power Mode colors still take priority when applicable.
+- On supported Apple silicon Macs, RockshinOps reads live AppleSMC current and power to keep the charging indicator and power flow in sync when macOS battery readings lag.
+- Energy and the battery panel now show when the Mac is waiting to resume charging and when Optimized Battery Charging pauses below your manual limit. Your macOS charging settings stay unchanged.
+
+### 中文
+
+- 修复插拔电源后菜单栏电池图标更新慢、插头和闪电遮挡电量的问题。「macOS 彩色」在充电时显示绿色，接电未充时显示蓝色，使用电池时显示黑白色，保留低电量和低电量模式的颜色提示。
+- 支持的 Apple 芯片 Mac 直接读取 AppleSMC 的实时电流和功率，减少系统电池读数滞后导致的充电标识和功率流向误报。
+- 「能耗」和电池浮窗会提示正在等待系统恢复充电。若「优化电池充电」提前暂停充电，会同时显示暂停电量和手动上限，保留原有 macOS 充电设置。
+
 ## 0.5.12
 
 - RockshinOps now checks whether an approved charge helper actually responds. If the connection fails, choose **Repair helper** in Energy or the battery panel. RockshinOps checks again before replacing the registration. macOS may ask for approval again.

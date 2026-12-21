@@ -7,6 +7,7 @@ package metrics
 import "C"
 
 import (
+	"encoding/binary"
 	"fmt"
 	"log"
 	"strings"
@@ -151,6 +152,61 @@ func lookupSMC(name string) smcEntry {
 		sensorInfo[name] = entry
 	}
 	return entry
+}
+
+// AppleSmartBattery can keep the previous current for a minute. Sample all
+// four Apple silicon rails together so a new current never meets an old load.
+func readBatteryPower(b *Battery, ex *batteryExtras) {
+	sensorMu.Lock()
+	defer sensorMu.Unlock()
+	if C.lo_smc_open() != 0 {
+		return
+	}
+	var items [4]C.lo_smc_batch_item
+	for i, spec := range [...]struct {
+		key, kind string
+		size      uint32
+	}{{"B0AC", "si16", 2}, {"B0AV", "ui16", 2}, {"PSTR", "flt ", 4}, {"PDTR", "flt ", 4}} {
+		entry := lookupSMC(spec.key)
+		if entry.kind != spec.kind || entry.size != spec.size {
+			return
+		}
+		items[i].key, items[i].size = C.uint32_t(entry.key), C.uint32_t(entry.size)
+	}
+	C.lo_smc_read_batch(&items[0], C.int(len(items)))
+	var data [4][]byte
+	for i := range items {
+		if items[i].status != 0 {
+			return
+		}
+		data[i] = unsafe.Slice((*byte)(unsafe.Pointer(&items[i].bytes[0])), int(items[i].size))
+	}
+	// B0AC/B0AV use little-endian mA/mV, unlike generic SMC integer types.
+	ma := int16(binary.LittleEndian.Uint16(data[0]))
+	mv := binary.LittleEndian.Uint16(data[1])
+	load, loadOK := decodeSMC("flt ", data[2])
+	input, inputOK := decodeSMC("flt ", data[3])
+	if mv > 0 && loadOK && load >= 0 && inputOK && input >= 0 {
+		applyBatteryPower(b, ex, ma, mv, load, input)
+	}
+}
+
+func applyBatteryPower(b *Battery, ex *batteryExtras, ma int16, mv uint16, load, input float64) {
+	if !b.ExternalPower && ma > 0 {
+		return
+	}
+	if b.Charging != (ma > 0) {
+		b.Minutes = -1 // The previous time estimate is for the opposite direction.
+	}
+	b.Charging = ma > 0
+	ex.amps, ex.volts = float64(ma)/1000, float64(mv)/1000
+	ex.watts, ex.systemWatts = ex.amps*ex.volts, load
+	b.Amps, b.Volts, b.Watts, b.SystemWatts = &ex.amps, &ex.volts, &ex.watts, &ex.systemWatts
+	if b.ExternalPower {
+		ex.inputWatts = input
+		b.InputWatts = &ex.inputWatts
+	}
+	b.PowerTelemetry = "AppleSMC"
 }
 
 type resolvedFan struct {

@@ -367,7 +367,8 @@ function energyView(state: ViewState): string {
   }) : "";
   if (!b.present) return empty(t("未检测到内置电池"), t("当前设备未报告内置电池；进程 CPU 活动仍可查看。")) + powerView(state);
   const hero = hwPanel(t("电池"), "battery", batteryHero, "memory", { extra: "span-two", info: maximum ? t("系统最大容量来自 macOS 系统信息。") : isMac(state) && b.health != null ? t("原始容量比为当前满充容量与设计容量之比。") : undefined });
-  const load = hwPanel(t("系统负载功率"), "activity", sysPowerBody, "energy", { extra: "span-two", info: t("来自 AppleSmartBattery 的 PowerTelemetryData.SystemLoad 硬件遥测，非插座测量值。") });
+  const loadSource = b.powerTelemetry === "AppleSMC" ? t("系统负载来自 AppleSMC 的 PSTR 传感器。") : t("来自 AppleSmartBattery 的 PowerTelemetryData.SystemLoad 硬件遥测，非插座测量值。");
+  const load = hwPanel(t("系统负载功率"), "activity", sysPowerBody, "energy", { extra: "span-two", info: loadSource });
   const powerInfo = hwPanel(t("电源信息"), "energy", powerInfoBody, "energy", { extra: "power-info", info: powerNote });
   const cpu = hwCpuSummary(state, state.snapshot!.topCPU);
   return care

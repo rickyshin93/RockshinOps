@@ -2,11 +2,13 @@ package main
 
 /*
 #cgo LDFLAGS: -framework IOKit
+#include <notify.h>
 #include <stdlib.h>
+uint32_t roc_watch_power_source(int *token);
 char *roc_read_charge(int *limit, int *mode, int *levels);
 char *roc_write_charge(int limit, int temporary);
 int roc_custom_charge_supported(void);
-int roc_limit_registered(const char *body, int limit);
+int roc_limit_registered(const char *body, int limit, int *optimized);
 int roc_smc_probe(int *limit, int *inhibited);
 */
 import "C"
@@ -25,6 +27,26 @@ import (
 	"rockshinops/internal/localization"
 	"rockshinops/internal/metrics"
 )
+
+// One pending signal is enough. The sampler reads the current source from IOKit.
+var powerSourceChanges = make(chan struct{}, 1)
+
+//export rockshin_power_source_changed
+func rockshin_power_source_changed() {
+	select {
+	case powerSourceChanges <- struct{}{}:
+	default:
+	}
+}
+
+func watchPowerSource() (<-chan struct{}, func()) {
+	var token C.int
+	if status := C.roc_watch_power_source(&token); status != C.NOTIFY_STATUS_OK {
+		log.Printf("watch power source failed (status %d), using periodic samples", status)
+		return nil, func() {}
+	}
+	return powerSourceChanges, func() { C.notify_cancel(token) }
+}
 
 func chargeError(raw *C.char) error {
 	if raw == nil {
@@ -84,14 +106,16 @@ func (d nativeChargeDevice) read() (BatteryCare, error) {
 	return st, nil
 }
 
-func limitRegistered(output string, limit int) bool {
+func chargeLimits(output string, limit int) (registered bool, optimized int) {
 	body, ok := strings.CutPrefix(strings.TrimSpace(output), "Battery level limits:")
 	if !ok {
-		return false
+		return false, 0
 	}
 	raw := C.CString(body)
 	defer C.free(unsafe.Pointer(raw))
-	return C.roc_limit_registered(raw, C.int(limit)) != 0
+	var held C.int
+	registered = C.roc_limit_registered(raw, C.int(limit), &held) != 0
+	return registered, int(held)
 }
 
 func (nativeChargeDevice) write(before BatteryCare, limit int, temporary bool) error {
@@ -135,10 +159,14 @@ func (s *System) chargePolicy(b metrics.Battery) BatteryCare {
 	if err == nil && st.Helper == "enabled" {
 		st.Helper = macChargeHelper.status(s.config.PowerAssertionIntervalSeconds, s.config.MachineInfoTimeoutSeconds)
 	}
-	if err == nil && !st.isSMC() && st.custom(st.Limit) && b.ExternalPower {
-		st.Pending = !s.charge.confirmed(st.Limit, s.config)
+	custom := st.custom(st.Limit)
+	if err == nil && !st.isSMC() && !st.Temporary && b.ExternalPower &&
+		(custom || (!b.Charging && b.Percent < float64(st.Limit))) {
+		registered, optimized := s.charge.activeLimits(st.Limit, s.config)
+		st.Pending = custom && !registered
+		st.OptimizedLimit = optimized
 	} else {
-		st.Pending = err == nil && !st.isSMC() && st.custom(st.Limit)
+		st.Pending = err == nil && !st.isSMC() && custom
 		s.charge.checkedLimit = 0
 	}
 	st.ManagementEnabled = true
@@ -149,16 +177,23 @@ func (s *System) chargePolicy(b metrics.Battery) BatteryCare {
 	return st
 }
 
-// Query powerd on demand for a custom limit on external power.
-func (c *chargeController) confirmed(limit int, cfg Config) bool {
-	if c.checkedLimit != limit || time.Since(c.checkedAt) >= time.Duration(cfg.PowerAssertionIntervalSeconds)*time.Second {
+// A manual limit and a lower optimized charging limit can both be active.
+func (c *chargeController) activeLimits(limit int, cfg Config) (bool, int) {
+	interval := cfg.PowerAssertionIntervalSeconds
+	if !c.registered && limit < 100 {
+		interval = cfg.MetricsIntervalSeconds
+	}
+	if c.checkedLimit != limit || time.Since(c.checkedAt) >= time.Duration(interval)*time.Second {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.MachineInfoTimeoutSeconds)*time.Second)
 		defer cancel()
 		out, err := exec.CommandContext(ctx, "/usr/bin/pmset", "-g", "battlimit").Output()
-		c.registered = err == nil && limitRegistered(string(out), limit)
+		c.registered, c.optimizedLimit = false, 0
+		if err == nil {
+			c.registered, c.optimizedLimit = chargeLimits(string(out), limit)
+		}
 		c.checkedLimit, c.checkedAt = limit, time.Now()
 	}
-	return c.registered
+	return c.registered, c.optimizedLimit
 }
 
 // macOS can omit raw capacities from AppleSmartBattery. The system estimate

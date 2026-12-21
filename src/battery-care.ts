@@ -70,6 +70,19 @@ function batteryStatus(b: Battery) {
   return b.charging ? t("正在充电") : b.externalPower ? t("已连接电源") : t("使用电池");
 }
 
+function chargeStateHint(b: Battery, c: BatteryCare) {
+  if (c.pending) return b.externalPower ? t("已保存，尚未确认系统执行此上限。") : t("已保存，接电后确认限充状态。");
+  if (!b.externalPower || c.temporary || c.conflict || c.error) return "";
+  if (b.charging) return b.percent >= c.limit && c.limit < 100 ? t("上限已设定，电池仍在充电。") : "";
+  if (b.percent >= c.limit || c.backend !== "powerui") return "";
+  const held = c.optimizedLimit;
+  if (held && b.percent >= held) {
+    return c.limit === 100 ? t("macOS 优化充电在 {{held}}% 暂停。", { held })
+      : t("macOS 优化充电在 {{held}}% 暂停，手动上限仍为 {{limit}}%。", { held, limit: c.limit });
+  }
+  return c.limit < 100 && b.percent < c.limit - 5 ? t("上限已设为 {{limit}}%，等待系统恢复充电。", { limit: c.limit }) : "";
+}
+
 function chargeEditor(state: ChargePanelState, c: BatteryCare, popup: boolean): string {
   const b = state.snapshot.battery;
   const disabled = state.paused || c.conflict || c.temporary || (state.chargeBusy && state.writingLimit == null);
@@ -96,9 +109,7 @@ function chargeEditor(state: ChargePanelState, c: BatteryCare, popup: boolean): 
       : t("首次使用自定义上限需批准助手，之后按需启动。")
     : invalid ? c.customMin
       ? t("请输入 {{min}} 到 100 之间的整数。", { min: minimum }) : t("请选择系统支持的档位。")
-    : c.pending ? b.externalPower ? t("已保存，尚未确认系统执行此上限。") : t("已保存，接电后确认限充状态。")
-    : !c.temporary && b.externalPower && b.charging && b.percent >= saved && saved < 100 ? t("上限已设定，电池仍在充电。")
-    : "";
+    : state.chargeBusy || state.chargeError || state.careReadError || mark !== saved ? "" : chargeStateHint(b, c);
   return `<div class="charge-toolbar">
     <label class="charge-edit">${popup ? t("限制：") : t("上限")}<span><input data-charge-input="text" aria-label="${t("充电上限")}" type="text" inputmode="numeric" autocomplete="off" maxlength="3" value="${e(draft)}" aria-invalid="${invalid}" ${disabled ? "disabled" : ""}>%</span></label>
     ${setup ? `<button class="primary-button" data-action="enable-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${helperAction(c)}</button>` :
