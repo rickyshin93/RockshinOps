@@ -135,6 +135,12 @@ type LauncherSettings struct {
 	Error             string             `json:"error"`
 }
 
+type LauncherPanelState struct {
+	Appearance LauncherAppearance `json:"appearance"`
+	Visible    bool               `json:"visible"`
+	Clipboard  bool               `json:"clipboard"`
+}
+
 type LauncherResult struct {
 	ID                 string `json:"id"`
 	Kind               string `json:"kind"`
@@ -335,8 +341,10 @@ func (l *launcher) setAppearance(a LauncherAppearance) (LauncherAppearance, erro
 			panel.SetSize(newWidth, h)
 		})
 	}
-	if err := LauncherAppearanceChanged.Broadcast(next.Appearance); err != nil {
-		log.Printf("launcher appearance changed: %v", err)
+	if panel != nil {
+		if err := LauncherAppearanceChanged.Emit(panel, next.Appearance); err != nil {
+			log.Printf("launcher appearance changed: %v", err)
+		}
 	}
 	return next.Appearance, nil
 }
@@ -349,12 +357,13 @@ func (l *launcher) panelWidth() int {
 
 func (l *launcher) settings() LauncherSettings {
 	l.mu.Lock()
-	defer l.mu.Unlock()
 	s := LauncherSettings{
 		Enabled: l.prefs.Enabled, Files: l.prefs.Files, WeChat: l.weChat, Shortcut: l.prefs.Shortcut,
 		Appearance: l.prefs.Appearance.withDefaults(LauncherAppearance{}),
-		SpotlightConflict: spotlightHoldsShortcut(l.prefs.Shortcut), Indexing: l.indexing.Load(), Error: l.lastError,
+		Indexing: l.indexing.Load(), Error: l.lastError,
 	}
+	l.mu.Unlock()
+	s.SpotlightConflict = spotlightHoldsShortcut(s.Shortcut)
 	if ix := l.index.Load(); ix != nil {
 		s.FileCount = ix.Len()
 	}
@@ -387,7 +396,17 @@ func newLauncher(path string, defaults launcherPrefs, home string, rules fileind
 	return l, nil
 }
 
-// ensurePanel creates a WebView only on the first shortcut invocation.
+// prewarmPanel is called on the main thread after startup or enabling the shortcut.
+func (l *launcher) prewarmPanel() {
+	l.mu.Lock()
+	enabled := l.active != ""
+	l.mu.Unlock()
+	if enabled {
+		l.ensurePanel()
+	}
+}
+
+// ensurePanel retains the hidden WebView for subsequent invocations.
 func (l *launcher) ensurePanel() {
 	l.panelOnce.Do(func() {
 		panel := mygo.NewWindow(mygo.WindowOptions{
@@ -407,7 +426,7 @@ func (l *launcher) ensurePanel() {
 		})
 		panel.OnBlur(panel.Hide)
 		panel.OnHide(func() {
-			if err := LauncherHidden.Broadcast(true); err != nil {
+			if err := LauncherHidden.Emit(panel, true); err != nil {
 				log.Printf("launcher hidden: %v", err)
 			}
 		})
@@ -430,15 +449,18 @@ func (l *launcher) show(clipboard bool) {
 	l.showClipboard.Store(clipboard)
 	l.ensurePanel()
 	panel := l.panel.Load()
-	d := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())
-	w := l.panelWidth()
-	curW, h := panel.Size()
-	if curW != w {
-		panel.SetSize(w, h)
+	area := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint()).WorkArea
+	current := panel.Bounds()
+	next := current
+	next.Width = l.panelWidth()
+	next.X = area.X + (area.Width-next.Width)/2
+	next.Y = area.Y + area.Height/5
+	if next != current {
+		panel.SetBounds(next)
 	}
-	panel.SetPosition(d.WorkArea.X+(d.WorkArea.Width-w)/2, d.WorkArea.Y+d.WorkArea.Height/5)
-	l.present(panel, true)
-	if err := LauncherShown.Broadcast(clipboard); err != nil {
+	// MyGo Show already makes a macOS panel key without activating the app.
+	l.present(panel, runtime.GOOS != "darwin")
+	if err := LauncherShown.Emit(panel, clipboard); err != nil {
 		log.Printf("launcher shown: %v", err)
 	}
 	go l.loadApps()
@@ -457,8 +479,8 @@ func (l *launcher) loadApps() {
 	changed := !slices.Equal(l.apps, apps)
 	l.apps = apps
 	l.appsMu.Unlock()
-	if changed {
-		if err := LauncherAppsChanged.Broadcast(true); err != nil {
+	if panel := l.panel.Load(); changed && panel != nil {
+		if err := LauncherAppsChanged.Emit(panel, true); err != nil {
 			log.Printf("launcher apps changed: %v", err)
 		}
 	}
@@ -567,33 +589,28 @@ func (l *launcher) open(id, action string) error {
 	if path == "" || isApp && app == nil {
 		return fmt.Errorf("unknown launcher item: %s", id)
 	}
-	var err error
 	switch action {
 	case "reveal":
+		l.hideIfCurrent(version)
 		mygo.Shell.ShowItemInFolder(path)
 	case "copy":
-		err = mygo.Clipboard.Write(transfer.TextData(path))
-	case "open":
-		if app != nil {
-			err = l.launchApp(*app)
-		} else {
-			err = mygo.Shell.OpenPath(path)
+		if err := mygo.Clipboard.Write(transfer.TextData(path)); err != nil {
+			return err
 		}
-		if err == nil && l.usage != nil && (isApp || !l.privateFile(path)) {
+		l.hideIfCurrent(version)
+	case "open":
+		if err := l.launchItem(path, app, version); err != nil {
+			return err
+		}
+		if l.usage != nil && (isApp || !l.privateFile(path)) {
 			if saveErr := l.usage.record(id, time.Now()); saveErr != nil {
 				log.Printf("launcher usage: %v", saveErr)
 			}
 		}
-		if isApp {
-			return err // launchApp owns hiding and restores the panel on failure.
-		}
 	default:
 		return fmt.Errorf("unknown launcher action: %s", action)
 	}
-	if err == nil {
-		l.hideIfCurrent(version)
-	}
-	return err
+	return nil
 }
 
 type scoredApp struct {
@@ -624,7 +641,14 @@ func rankApps(apps []mygo.InstalledApp, q string) []scoredApp {
 
 func (s *System) LauncherSettings() LauncherSettings { return s.launcher.settings() }
 
-func (s *System) LauncherShowingClipboard() bool { return s.launcher.showClipboard.Load() }
+func (s *System) LauncherPanelState() LauncherPanelState {
+	l := s.launcher
+	l.mu.Lock()
+	appearance := l.prefs.Appearance.withDefaults(LauncherAppearance{})
+	l.mu.Unlock()
+	panel := l.panel.Load()
+	return LauncherPanelState{Appearance: appearance, Visible: panel != nil && panel.IsVisible(), Clipboard: l.showClipboard.Load()}
+}
 
 func (s *System) SetLauncherWeChat(enabled bool) (LauncherSettings, error) {
 	if err := s.launcher.setWeChat(enabled); err != nil {
@@ -636,6 +660,9 @@ func (s *System) SetLauncherWeChat(enabled bool) (LauncherSettings, error) {
 func (s *System) SetLauncher(enabled, files bool, shortcut string) (LauncherSettings, error) {
 	if _, err := s.launcher.set(launcherPrefs{Enabled: enabled, Files: files, Shortcut: shortcut}); err != nil {
 		return s.launcher.settings(), err
+	}
+	if enabled {
+		mygo.RunOnMain(s.launcher.prewarmPanel)
 	}
 	return s.launcher.settings(), nil
 }

@@ -1,12 +1,16 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.5.14
+### Changes in v0.5.15
 
-- The macOS native and color battery styles now place the plug or lightning bolt in the center of the battery. The menu bar keeps a consistent width when power changes.
+- The Launcher prepares its search window in the background when its shortcut is enabled, opens and closes without the macOS window animation, and immediately restores the search field and selection on reopen.
+- On macOS, opening a file or folder dismisses the Launcher before handing it to the system. A failed open restores the panel without interrupting a newer invocation.
+- Keyboard actions wait for refreshed results and avoid opening an item that replaced the selected result.
 
 ### 中文
 
-- 「macOS 原生」和「macOS 彩色」电池图标将插头和闪电放回电池中央，接电状态变化时保持菜单栏宽度不变。
+- 启用启动器快捷键后，后台提前准备搜索窗口。macOS 上取消窗口出现和消失动画，重新打开时立即恢复搜索框和选中状态。
+- macOS 打开文件或文件夹时先收起启动器，再交给系统处理。打开失败会恢复窗口，旧请求不会打断新一次唤起。
+- 键盘操作会等待最新结果确认，避免误打开替换原选中项的新结果。
 
 ### Upgrade notice / 升级说明
 
@@ -26,7 +30,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.5.14-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.5.15-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

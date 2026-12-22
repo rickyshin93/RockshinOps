@@ -549,6 +549,7 @@ func main() {
 			verifyAwake()
 			go service.refresh(true)
 		})
+		service.launcher.prewarmPanel()
 		go service.sampleUntil(ctx, time.Duration(cfg.MetricsIntervalSeconds)*time.Second, !openedAtLogin)
 	})
 	if err := mygo.App.Run(); err != nil {

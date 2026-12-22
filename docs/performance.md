@@ -70,9 +70,17 @@ All 64 frontend tests, full Go tests, metrics race tests, TypeScript checking an
 Native macOS arm64 acceptance covered Overview live data/charts, process selection/details, preloaded Connections followed by fresh collection, connection search, lazy Settings/Menu manager, and close/reopen retaining the same process with advancing samples. Actual system-tray readout remains unverified because system UI inspection timed out; Windows/Linux desktop acceptance was not performed. Final package evidence is recorded in STATUS.md. These changes are local; no commit, push or release is implied.
 
 
+## Launcher responsiveness — 2026-12-22
+
+An active shortcut now prewarms one hidden Launcher window. Its initial page reads only the appearance and presentation state. It starts searching when shown. Reopening a search selects the text and first row immediately. Enter waits for the current query and ignores a replacement row. On macOS the panel hides before handing a file or folder to NSWorkspace. An error restores the panel only if the user has not summoned it again.
+
+The isolated macOS arm64 probe used a transparent, non-key panel and the built WebKit page. Each of 24 cycles per condition started on row two of nine `lanya` results. Timing ran from dispatching an in-process Carbon event until Go received the page's acknowledgement of DOM focus, selected text and first row. Both versions used a prewarmed window. The median fell from 2.56 to 1.94 ms, and from 34.05 to 2.33 ms with a synthetic 30 ms query delay. This measures selection readiness. It excludes physical keyboard delivery, actual display and completion of the refreshed search. Shortcut dismissal showed no consistent gain.
+
+Across three isolated runs, prewarming cost 103–121 ms of window creation and 15.5–17.0 MiB of main-process physical footprint before first use. This excludes WebKit child processes. Run `bun run verify:browser launcher-panel` for the delayed refresh, keyboard, failure and clipboard scenarios and `sh scripts/go.sh test . -run 'Test(LauncherPrewarmsHiddenWindow|QuitWithHiddenLauncher)' -count=1 -v` for native lifecycle timing.
+
 ## Launcher startup memory — 2026-11-03
 
-Launcher now registers its shortcut and starts the file index without creating a hidden WebView. The first invocation creates the panel; the frontend focuses and queries on initial load because the first shown event may precede JavaScript loading. Later invocations reuse the same panel. After each full index build, `debug.FreeOSMemory()` collects scan temporaries and returns unused Go heap pages to the OS. Sampling intervals, file-search scope, index representation and result ranking are unchanged by this optimization.
+The November version registered its shortcut and started the file index without creating a hidden WebView. The first invocation created the panel and later invocations reused it. The December responsiveness change above supersedes this startup policy. After each full index build, `debug.FreeOSMemory()` collects scan temporaries and returns unused Go heap pages to the OS. Sampling intervals, file-search scope, index representation and result ranking are unchanged by this optimization.
 
 Local Apple M4 Pro component measurements, using macOS `footprint` physical footprint (MiB), not RSS or a whole-app Activity Monitor comparison:
 

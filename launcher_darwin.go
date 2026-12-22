@@ -6,7 +6,7 @@ package main
 #include <stdlib.h>
 
 int rockshin_lock_screen(void);
-void rockshin_launcher_open_app(const char *path, uintptr_t token);
+void rockshin_launcher_open_item(const char *path, int application, uintptr_t token);
 */
 import "C"
 
@@ -27,27 +27,37 @@ func setLauncherPanelLevel(panel *mygo.Window) {
 	// On Sequoia, Launchpad is at level 27 and its Dock is at 29.
 	const aboveLaunchpad = 30
 	objc.ID(panel.NativeHandle()).Send(objc.RegisterName("setLevel:"), aboveLaunchpad)
+	const noWindowAnimation = 2 // NSWindowAnimationBehaviorNone
+	objc.ID(panel.NativeHandle()).Send(objc.RegisterName("setAnimationBehavior:"), noWindowAnimation)
 }
 
-func (l *launcher) launchApp(app mygo.InstalledApp) error {
+func (l *launcher) launchItem(itemPath string, app *mygo.InstalledApp, version uint64) error {
 	panel := l.panel.Load()
-	var version uint64
 	var started, wasVisible bool
 	result := make(chan error, 1)
 	handle := cgo.NewHandle(result)
-	path := C.CString(app.Path)
+	path := C.CString(itemPath)
 	defer C.free(unsafe.Pointer(path))
+	var application C.int
+	if app != nil {
+		application = 1
+	}
 	mygo.RunOnMain(func() {
+		if l.panelVersion.Load() != version {
+			return
+		}
 		started = true
-		version = l.panelVersion.Load()
 		wasVisible = panel != nil && panel.IsVisible()
 		if wasVisible {
 			panel.Hide()
 		}
-		C.rockshin_launcher_open_app(path, C.uintptr_t(handle))
+		C.rockshin_launcher_open_item(path, application, C.uintptr_t(handle))
 	})
 	if !started {
 		handle.Delete()
+		if l.panelVersion.Load() != version {
+			return errors.New(localization.T("操作已变化，请重新搜索。"))
+		}
 		return errors.New("launcher is shutting down")
 	}
 	err := <-result
@@ -55,16 +65,15 @@ func (l *launcher) launchApp(app mygo.InstalledApp) error {
 		mygo.RunOnMain(func() {
 			// Leave a later invocation in charge if the user reopened the launcher.
 			if l.panelVersion.Load() == version {
-				panel.Show()
-				panel.Focus()
+				l.present(panel, false)
 			}
 		})
 	}
 	return err
 }
 
-//export rockshin_launcher_open_app_completed
-func rockshin_launcher_open_app_completed(token C.uintptr_t, message *C.char) {
+//export rockshin_launcher_open_completed
+func rockshin_launcher_open_completed(token C.uintptr_t, message *C.char) {
 	handle := cgo.Handle(token)
 	result := handle.Value().(chan error)
 	handle.Delete()

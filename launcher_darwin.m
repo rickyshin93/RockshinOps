@@ -1,17 +1,23 @@
 #import <AppKit/AppKit.h>
 #include <stdint.h>
+#include <string.h>
 
-extern void rockshin_launcher_open_app_completed(uintptr_t token, char *message);
+extern void rockshin_launcher_open_completed(uintptr_t token, char *message);
 
-void rockshin_launcher_open_app(const char *path, uintptr_t token) {
+void rockshin_launcher_open_item(const char *path, int application, uintptr_t token) {
     @autoreleasepool {
-        NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:YES relativeToURL:nil];
-        [NSWorkspace.sharedWorkspace openApplicationAtURL:url
-                                            configuration:NSWorkspaceOpenConfiguration.configuration
-                                        completionHandler:^(NSRunningApplication *app, NSError *error) {
+        void (^completed)(NSRunningApplication *, NSError *) = ^(NSRunningApplication *app, NSError *error) {
             const char *message = error ? error.localizedDescription.UTF8String : app ? NULL : "macOS returned no running application";
-            rockshin_launcher_open_app_completed(token, (char *)message);
-        }];
+            rockshin_launcher_open_completed(token, (char *)message);
+        };
+        NSWorkspaceOpenConfiguration *config = NSWorkspaceOpenConfiguration.configuration;
+        if (application) {
+            NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:YES relativeToURL:nil];
+            [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:config completionHandler:completed];
+        } else {
+            NSString *file = [NSFileManager.defaultManager stringWithFileSystemRepresentation:path length:strlen(path)];
+            [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:file] configuration:config completionHandler:completed];
+        }
     }
 }
 

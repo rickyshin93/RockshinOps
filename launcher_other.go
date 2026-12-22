@@ -10,13 +10,17 @@ import (
 
 func setLauncherPanelLevel(*mygo.Window) {}
 
-func (l *launcher) launchApp(app mygo.InstalledApp) error {
-	version := l.panelVersion.Load()
-	if err := mygo.Shell.LaunchApp(app); err != nil {
-		return err
+func (l *launcher) launchItem(path string, app *mygo.InstalledApp, version uint64) error {
+	var err error
+	if app != nil {
+		err = mygo.Shell.LaunchApp(*app)
+	} else {
+		err = mygo.Shell.OpenPath(path)
 	}
-	l.hideIfCurrent(version)
-	return nil
+	if err == nil {
+		l.hideIfCurrent(version)
+	}
+	return err
 }
 
 func spotlightHoldsShortcut(string) bool { return false }

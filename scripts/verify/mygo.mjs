@@ -252,6 +252,9 @@ export function installMyGo({ language, defaults }) {
   window.fixture = {
     calls,
     unexpected,
+    holdLauncherQuery() {
+      this.launcherGate = new Promise(resolve => { this.releaseLauncherQuery = resolve; });
+    },
     setChargeManagement(enabled) {
       preferences.chargeManagement = enabled;
       this.emit("chargePolicyChanged", true);
@@ -355,10 +358,17 @@ export function installMyGo({ language, defaults }) {
     LauncherSettings: () => launcher,
     SetLauncherAppearance: value => Object.assign(launcher, { appearance: value }),
     LauncherResize() {},
-    LauncherShowingClipboard: () => false,
+    LauncherPanelState: () => ({ appearance: launcher.appearance, visible: false, clipboard: false }),
     LauncherHide() {},
+    LauncherOpen() {
+      if (window.fixture.failLauncherOpen) {
+        window.fixture.emit("launcherHidden", true);
+        throw new Error("Fixture could not open file");
+      }
+    },
+    LauncherClipboardQuery: () => ({ ...clipboard, clipboardStatus: "on" }),
     LauncherQuery: query => ({
-      items: query ? items.map(p => ({ id: p.identity, title: p.name, subtitle: "Demo", path: p.app, kind: "app" })) : [],
+      items: query ? window.fixture.launcherItems ?? items.map(p => ({ id: "app:" + p.app, title: p.name, subtitle: "Demo", path: p.app, kind: "app" })) : [],
     }),
     CalculatorSheet: () => ({ format: { grouping: "none", decimalPlaces: 2 }, history: [], maxDecimalPlaces: 12 }),
   };
@@ -377,6 +387,10 @@ export function installMyGo({ language, defaults }) {
         throw new Error("Unmodeled MyGo call: " + method);
       }
       calls.push({ name, args: structuredClone(args) });
+      if (name === "LauncherQuery" && window.fixture.launcherGate) {
+        await window.fixture.launcherGate;
+        window.fixture.launcherGate = null;
+      }
       return structuredClone(handlers[name](...args));
     },
   };

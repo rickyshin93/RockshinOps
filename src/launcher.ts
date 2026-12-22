@@ -45,15 +45,16 @@ let selected = 0;
 let request = Promise.resolve();
 let operation = request;
 let displayed: Promise<void>;
+let displayedQuery = "";
 let feedback = "";
-let opening: { appLaunch: boolean } | null = null;
+let opening: { workspaceLaunch: boolean } | null = null;
 let clipboardMode = false;
 let clipboardStatus: string | undefined;
 let clipboardCount = 0;
 let clipboardPinnedCount = 0;
 let clipboardWarning = "";
 let clipboardBusy = false;
-let visible = true;
+let visible = false;
 let presentation = 0;
 let resultRows = new Map<string, { item: LauncherResult; element: HTMLLIElement }>();
 let resizeFrame = 0;
@@ -190,16 +191,8 @@ function updateActiveDescendant() {
 }
 
 function positionHighlight(slide = false) {
-  const target = `translate3d(0, ${selected * 100}%, 0)`;
-  if (!slide || reduceMotion.matches) {
-    highlight.classList.add("no-transition");
-    highlight.style.transform = target;
-    void highlight.offsetHeight;
-    highlight.classList.remove("no-transition");
-    return;
-  }
-  highlight.classList.remove("no-transition");
-  highlight.style.transform = target;
+  highlight.classList.toggle("no-transition", !slide || reduceMotion.matches);
+  highlight.style.transform = `translate3d(0, ${selected * 100}%, 0)`;
 }
 
 function selectRow(index: number, pointer = false) {
@@ -314,11 +307,13 @@ function search(preserveSelection = false) {
   if (wasConfirming) render();
   const query = input.value;
   const clipboard = clipboardMode;
+  const initialSelection = selected;
   const next = operation.then(async () => {
     if (next !== request) return;
     const found = await (clipboard ? System.launcherClipboardQuery(query) : System.launcherQuery(query));
     if (next !== request) return;
-    const selectedId = preserveSelection ? results[selected]?.id : undefined;
+    const moved = displayedQuery === query && selected !== initialSelection;
+    const selectedId = preserveSelection || moved ? results[selected]?.id : undefined;
     results = found.items;
     pasteTarget = found.pasteTarget;
     feedback = found.message ?? "";
@@ -334,8 +329,9 @@ function search(preserveSelection = false) {
     waitForPointer();
     refreshingClipboard = false;
     displayed = next;
+    displayedQuery = query;
     render();
-    if (preserveSelection && selected > 0) list.children[selected]?.scrollIntoView({ block: "nearest" });
+    if (selected > 0) list.children[selected]?.scrollIntoView({ block: "nearest" });
     else resultsScroll.scrollTop = 0;
   }).catch(reason => {
     if (next !== request) return;
@@ -370,16 +366,21 @@ async function open(action: "open" | "reveal" | "copy", shift = false, confirmed
     if (intent === "confirm") render();
     resultAction = intent;
   }
-  const pending = { appLaunch: isMac && r.kind === "app" && resultAction === "open" };
+  const pending = { workspaceLaunch: isMac && resultAction === "open" && ["app", "file", "folder"].includes(r.kind) };
   opening = pending;
   const paste = resultAction === "paste" || resultAction === "plain";
   const actionPromise = paste
     ? System.pasteClipboardHistory(r.id, resultAction === "plain", pasteTarget?.version ?? 0)
     : System.launcherOpen(r.id, resultAction);
-  if (!pending.appLaunch) operation = actionPromise.catch(() => {});
+  if (!pending.workspaceLaunch) operation = actionPromise.catch(() => {});
   try { await actionPromise; }
   catch (reason) {
     if (opening === pending && current === request) {
+      if (pending.workspaceLaunch && !visible) {
+        // macOS restored this same panel after a failed open, keeping its selection.
+        visible = true;
+        input.focus();
+      }
       if (paste) feedback = pasteError(reason);
       else if (r.id.startsWith("quick:")) feedback = reason instanceof Error ? reason.message : "操作失败，请重新搜索。";
       else feedback = r.kind === "calculation" ? "计算器操作失败，请重试。" : r.kind === "clipboard" ? "无法复制这条记录，请重新搜索。" : "无法打开启动器结果，请重试。";
@@ -414,6 +415,8 @@ function setMode(clipboard: boolean) {
   }
   input.focus();
   input.select();
+  waitForPointer();
+  selectRow(0);
   search();
 }
 
@@ -459,8 +462,11 @@ input.addEventListener("keydown", event => {
     if (event.repeat || event.altKey || refreshingClipboard) return;
     const confirmedAtKeyDown = renderedConfirmation;
     const current = request;
+    // A reopened list is immediately navigable, but its refresh can replace a row.
+    const intended = displayedQuery === input.value ? results[selected]?.id : undefined;
     void current.then(() => {
-      if (current === request) void open(modifier(event) ? "reveal" : "open", event.shiftKey, confirmedAtKeyDown);
+      if (current !== request || (intended && results[selected]?.id !== intended)) return;
+      void open(modifier(event) ? "reveal" : "open", event.shiftKey, confirmedAtKeyDown);
     });
   } else if (modifier(event) && event.key.toLowerCase() === "c" && input.selectionStart === input.selectionEnd && results.length) {
     event.preventDefault(); // with no text selected, copy the selected result
@@ -473,31 +479,19 @@ input.addEventListener("keydown", event => {
   }
 });
 
-async function show(clipboard?: boolean) {
-  const shown = ++presentation;
+function show(clipboard: boolean) {
+  presentation++;
   visible = true;
-  if (opening?.appLaunch) opening = null;
-  if (clipboard !== undefined || !isMac) {
-    setMode(clipboard ?? false);
-    return;
-  }
-  input.focus();
-  try {
-    const clipboard = await System.launcherShowingClipboard();
-    if (shown === presentation) setMode(clipboard);
-  } catch (reason) {
-    console.error(reason);
-    if (shown === presentation) setMode(false);
-  }
+  if (opening?.workspaceLaunch) opening = null;
+  setMode(clipboard);
 }
 
-events.launcherShown.on(clipboard => { void show(clipboard); });
+events.launcherShown.on(show);
 events.launcherHidden.on(() => {
   presentation++;
   visible = false;
   const wasConfirming = !!confirming;
   confirming = renderedConfirmation = "";
-  positionHighlight();
   if (clipboardMode) resetClipboardView();
   if (clipboardMode || wasConfirming) render();
 });
@@ -510,8 +504,12 @@ events.launcherAppsChanged.on(() => {
 events.launcherAppearanceChanged.on(appearance => { applyAppearance(appearance); });
 onLocaleChange(applyLanguage);
 reduceMotion.addEventListener("change", () => positionHighlight());
-applyAppearance();
-void System.launcherSettings().then(s => applyAppearance(s.appearance)).catch(() => {});
 applyLanguage(locale());
-// The first invocation creates this page; its shown event may precede loading.
-void show();
+// A prewarmed page stays idle. A shortcut arriving during load owns the mode.
+void System.launcherPanelState().then(state => {
+  applyAppearance(state.appearance);
+  if (!presentation && state.visible) show(state.clipboard);
+}).catch(reason => {
+  console.error(reason);
+  applyAppearance();
+});

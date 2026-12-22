@@ -242,11 +242,59 @@ export const panels = {
     height: 720,
     async run(page) {
       const input = page.locator("#launcher-input");
+      await waitForCall(page, "LauncherPanelState");
+      assert.equal(await page.evaluate(() => window.fixture.calls.some(c => c.name === "LauncherQuery" || c.name === "LauncherSettings")), false);
+      await page.evaluate(() => window.fixture.emit("launcherShown", false));
       await input.fill("a");
       const selected = page.locator("#launcher-results [aria-selected=true]");
       assert.match(await selected.innerText(), /Atlas/);
       await input.press("ArrowDown");
       assert.match(await selected.innerText(), /Beacon/);
+      const restored = await page.evaluate(() => {
+        window.fixture.holdLauncherQuery();
+        window.fixture.emit("launcherHidden", true);
+        window.fixture.emit("launcherShown", false);
+        const input = document.querySelector("#launcher-input");
+        const selected = document.querySelector("#launcher-results [aria-selected=true]");
+        return document.activeElement === input && input.selectionStart === 0 && input.selectionEnd === input.value.length
+          && selected?.textContent.includes("Atlas");
+      });
+      assert.ok(restored, "Reopen should restore the field and first row before search finishes");
+      await input.press("ArrowDown");
+      await input.press("Enter");
+      assert.equal(await page.evaluate(() => window.fixture.calls.some(c => c.name === "LauncherOpen")), false);
+      await page.evaluate(() => window.fixture.releaseLauncherQuery());
+      assert.deepEqual(await waitForCall(page, "LauncherOpen"), ["app:/Applications/Beacon.app", "open"]);
+      await page.evaluate(() => {
+        window.fixture.holdLauncherQuery();
+        window.fixture.emit("launcherHidden", true);
+        window.fixture.emit("launcherShown", false);
+      });
+      await input.press("Enter");
+      await page.evaluate(() => {
+        window.fixture.launcherItems = [{ id: "file:/a.txt", title: "a.txt", subtitle: "/", path: "/a.txt", kind: "file" }];
+        window.fixture.releaseLauncherQuery();
+      });
+      await selected.filter({ hasText: "a.txt" }).waitFor();
+      const opens = () => page.evaluate(() => window.fixture.calls.filter(c => c.name === "LauncherOpen").map(c => c.args[0]));
+      assert.deepEqual(await opens(), ["app:/Applications/Beacon.app"], "Enter must not open a replacement result");
+      await page.evaluate(() => { window.fixture.failLauncherOpen = true; });
+      await input.press("Enter");
+      await page.locator("#launcher-empty").waitFor();
+      assert.equal(await input.inputValue(), "a");
+      await page.evaluate(() => { window.fixture.failLauncherOpen = false; });
+      await input.press("Enter");
+      assert.deepEqual(await opens(), ["app:/Applications/Beacon.app", "file:/a.txt", "file:/a.txt"]);
+      await page.evaluate(() => {
+        window.fixture.emit("launcherHidden", true);
+        window.fixture.emit("launcherShown", true);
+      });
+      await selected.filter({ hasText: "Fixture note" }).waitFor();
+      await page.evaluate(() => window.fixture.emit("launcherHidden", true));
+      assert.equal(await page.locator("#launcher-results li").count(), 0);
+      await page.evaluate(() => window.fixture.emit("launcherShown", false));
+      assert.equal(await input.inputValue(), "");
+      await input.fill("a");
       await input.press("Escape");
       assert.equal(await input.inputValue(), "");
       await input.press("Escape");

@@ -373,6 +373,12 @@ export interface LauncherAppearance {
   separation: string;
 }
 
+export interface LauncherPanelState {
+  appearance: LauncherAppearance;
+  visible: boolean;
+  clipboard: boolean;
+}
+
 export interface LauncherResult {
   id: string;
   kind: string;
@@ -829,11 +835,11 @@ export const System = {
   launcherHide: bind<[], void>("System.LauncherHide", () => []),
   /** LauncherOpen opens, reveals or copies a result, or opens the calculator. */
   launcherOpen: bind<[string, string], void>("System.LauncherOpen", (id: string, action: string) => [id, action]),
+  launcherPanelState: bind<[], LauncherPanelState>("System.LauncherPanelState", () => []),
   launcherQuery: bind<[string], LauncherSearch>("System.LauncherQuery", (query: string) => [query]),
   /** LauncherResize fits the panel to the page's card, growing downwards. */
   launcherResize: bind<[number], void>("System.LauncherResize", (height: number) => [height]),
   launcherSettings: bind<[], LauncherSettings>("System.LauncherSettings", () => []),
-  launcherShowingClipboard: bind<[], boolean>("System.LauncherShowingClipboard", () => []),
   menuBarAction: bind<[string], State>("System.MenuBarAction", (action: string) => [action]),
   menuBarConfiguration: bind<[], MenuBarConfiguration>("System.MenuBarConfiguration", () => []),
   menuBarPermission: bind<[string], State>("System.MenuBarPermission", (permission: string) => [permission]),

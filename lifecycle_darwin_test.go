@@ -44,13 +44,41 @@ func runLauncherLifecycle(lazyStartup bool) {
 				os.Exit(2)
 			}
 			l.present = showInactive
+			l.prewarmPanel()
+			if l.panel.Load() != nil {
+				fmt.Fprintln(os.Stderr, "inactive Launcher allocated a WebView")
+				os.Exit(2)
+			}
 			l.start()
 			if l.lastError != "" {
 				fmt.Fprintln(os.Stderr, l.lastError)
 				os.Exit(2)
 			}
-			if l.panel.Load() != nil || len(mygo.Windows()) != 0 {
-				fmt.Fprintln(os.Stderr, "enabling Launcher allocated a hidden WebView before first use")
+			started := time.Now()
+			l.prewarmPanel()
+			fmt.Printf("native: launcher prewarm %s\n", time.Since(started))
+			if l.panel.Load() == nil || l.panel.Load().IsVisible() || len(mygo.Windows()) != 1 {
+				fmt.Fprintln(os.Stderr, "enabled Launcher did not prepare a hidden WebView")
+				os.Exit(2)
+			}
+			started = time.Now()
+			l.toggle()
+			fmt.Printf("native: launcher first toggle %s\n", time.Since(started))
+			started = time.Now()
+			l.toggle()
+			fmt.Printf("native: launcher shortcut hide %s\n", time.Since(started))
+			if l.panel.Load().IsVisible() {
+				fmt.Fprintln(os.Stderr, "shortcut did not hide Launcher")
+				os.Exit(2)
+			}
+			started = time.Now()
+			l.toggle()
+			fmt.Printf("native: launcher warm toggle %s\n", time.Since(started))
+			started = time.Now()
+			l.hide()
+			fmt.Printf("native: launcher direct hide %s\n", time.Since(started))
+			if l.panel.Load().IsVisible() {
+				fmt.Fprintln(os.Stderr, "direct hide did not hide Launcher")
 				os.Exit(2)
 			}
 			l.toggle()
@@ -60,6 +88,10 @@ func runLauncherLifecycle(lazyStartup bool) {
 		panel := l.panel.Load()
 		if panel == nil {
 			fmt.Fprintln(os.Stderr, "first invocation did not create the panel")
+			os.Exit(2)
+		}
+		if animation := objc.Send[int](objc.ID(panel.NativeHandle()), objc.RegisterName("animationBehavior")); animation != 2 {
+			fmt.Fprintf(os.Stderr, "launcher window animation behavior %d, want none\n", animation)
 			os.Exit(2)
 		}
 		if !lazyStartup {
@@ -118,7 +150,7 @@ func checkAppKitChild(t *testing.T, scenario string) {
 	}
 }
 
-func TestLauncherCreatesWindowOnlyOnFirstUse(t *testing.T) {
+func TestLauncherPrewarmsHiddenWindow(t *testing.T) {
 	checkAppKitChild(t, "--launcher-startup")
 }
 

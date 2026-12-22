@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.15
+
+- The Launcher prepares its search window in the background when its shortcut is enabled, opens and closes without the macOS window animation, and immediately restores the search field and selection on reopen.
+- On macOS, opening a file or folder now dismisses the Launcher before handing it to the system. A failed open restores the panel, while an older request cannot interrupt a newer invocation.
+- Keyboard actions wait for refreshed search results and avoid opening an item that replaced the selected result.
+
+### 中文
+
+- 启用启动器快捷键后，后台提前准备搜索窗口。macOS 上取消窗口出现和消失动画，重新打开时立即恢复搜索框和选中状态。
+- macOS 打开文件或文件夹时先收起启动器，再交给系统处理。打开失败会恢复窗口，旧请求不会打断新一次唤起。
+- 键盘操作会等待最新搜索结果确认，避免误打开替换原选中项的新结果。
+
 ## 0.5.14
 
 - The macOS native and color battery styles now place the plug or lightning bolt in the center of the battery. The menu bar keeps a consistent width when power changes.
