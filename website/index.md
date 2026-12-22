@@ -54,13 +54,13 @@ macOS only. Accessibility allows icon movement; Screen Recording supplies icon p
 
 RockshinOps v0.2.12 interface with demonstration data. Features and readings vary by platform and hardware.
 
-Version 0.5.15
+Version 0.5.16
 
-- [Apple Silicon](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.15/rockshinops-0.5.15-arm64.dmg)
-- [Intel](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.15/rockshinops-0.5.15-amd64.dmg)
-- [Installer .exe](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.15/rockshinops-setup-0.5.15-amd64.exe)
-- [Debian / Ubuntu .deb](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.15/rockshinops_0.5.15_amd64.deb)
-- [Archive .tar.gz](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.15/rockshinops-0.5.15-linux-amd64.tar.gz)
+- [Apple Silicon](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.16/rockshinops-0.5.16-arm64.dmg)
+- [Intel](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.16/rockshinops-0.5.16-amd64.dmg)
+- [Installer .exe](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.16/rockshinops-setup-0.5.16-amd64.exe)
+- [Debian / Ubuntu .deb](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.16/rockshinops_0.5.16_amd64.deb)
+- [Archive .tar.gz](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.16/rockshinops-0.5.16-linux-amd64.tar.gz)
 
 Signed with the project certificate. Not notarized.
 
