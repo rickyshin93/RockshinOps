@@ -90,6 +90,7 @@ export const pages = {
     assert.equal(await toggle.getAttribute("aria-checked"), "true");
     assert.equal(await field.inputValue(), "80");
     await checkChargeTransition(page);
+    await page.locator(".charge-policy .charge-hint").filter({ hasText: /80%.*(下次启动|resumes on launch)/ }).waitFor();
     await page.evaluate(() => { window.fixture.rejectPreferences = false; });
     await toggle.click();
     await error.waitFor({ state: "hidden" });

@@ -146,8 +146,8 @@ func (s *System) savePreferences(p Preferences) error {
 	if err := os.WriteFile(path+".tmp", append(data, '\n'), 0600); err != nil {
 		return fmt.Errorf("write preferences: %w", err)
 	}
-	if !p.ChargeManagement && s.charge.original != 0 {
-		if err := s.charge.endSession(nil, true); err != nil {
+	if !p.ChargeManagement && s.charge.enabled {
+		if err := s.charge.disable(); err != nil {
 			if cleanup := os.Remove(path + ".tmp"); cleanup != nil {
 				err = errors.Join(err, cleanup)
 			}

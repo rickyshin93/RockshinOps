@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.16
+
+- Charging controls remember the selected charge limit and reapply it when RockshinOps starts, including after a Mac restart, when the system policy is unchanged. Normal Quit restores the previous system limit until the app starts again.
+- Restoring the original limit, disabling charging controls or changing the system policy clears the saved target. Automatic restoration of custom limits requires an approved helper.
+
+### 中文
+
+- 充电管理会记住设定的上限，在系统充电策略未变化时，于 RockshinOps 下次启动时重新应用，包括 Mac 重启后。正常退出时恢复之前的系统上限。
+- 点击「恢复原值」、关闭充电管理或修改系统充电策略，会清除保存的目标。自动恢复自定义上限需要已获批准的限充助手。
+
 ## 0.5.15
 
 - The Launcher prepares its search window in the background when its shortcut is enabled, opens and closes without the macOS window animation, and immediately restores the search field and selection on reopen.

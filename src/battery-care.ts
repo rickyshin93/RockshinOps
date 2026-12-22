@@ -171,7 +171,7 @@ function chargeOptions(state: BatteryCareState): string {
   const hint = c?.topUpFrom ? t("充满或拔电后恢复至 {{limit}}%。", { limit: c.topUpFrom })
     : c?.temporary ? t("系统已临时暂停限充。")
     : c?.original && c.helper !== "enabled" && (isSMC(c) || (c.customMin && !c.levels.includes(c.original))) ? t("恢复原上限 {{limit}}% 需要手动授权。", { limit: c.original })
-    : c?.original ? t("应用内更新保留上限，正常退出恢复至 {{limit}}%。", { limit: c.original })
+    : c?.original ? t("退出时恢复至 {{limit}}%，下次启动时重新应用当前上限。", { limit: c.original })
     : "";
   return `<div class="charge-policy" aria-busy="${!!state.chargeBusy}">
     ${hint ? `<div class="charge-actions"><p class="charge-hint">${e(hint)}</p>${c?.original ? authorizeOnce(state, c, c.original) || `<button data-charge="restore" ${locked(state) ? "disabled" : ""}>${t("恢复原值")}</button>` : ""}</div>` : ""}

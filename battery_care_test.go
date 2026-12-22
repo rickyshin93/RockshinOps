@@ -52,6 +52,160 @@ func chargerFixture(n int) (*chargeController, *fakeCharger) {
 	return &chargeController{device: d, enabled: true}, d
 }
 
+func TestChargeLimitAcrossOrdinaryRestarts(t *testing.T) {
+	dir := t.TempDir()
+	_, d := chargerFixture(100)
+	d.state.Backend, d.state.CustomMin, d.state.Helper = chargeBackendPowerUI, 20, "enabled"
+	b := metrics.Battery{Present: true, ExternalPower: true, Percent: 75}
+	start := func() *chargeController {
+		c := &chargeController{device: d, enabled: true}
+		u := &updateManager{file: filepath.Join(dir, "updater.json")}
+		u.resumeCharge(c, nil)
+		c.loadLimit(filepath.Join(dir, "charge-limit.json"))
+		c.sample(b, false)
+		return c
+	}
+	c := start()
+	if err := c.change("limit", 75, 100, b); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 2; i++ {
+		if i == 2 {
+			if err := c.change("topUp", 0, 75, b); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := c.finish(nil); err != nil || d.state.Limit != 100 {
+			t.Fatalf("ordinary quit: %v, writes %v", err, d.writes)
+		}
+		before := len(d.writes)
+		c = start()
+		st, err := c.read()
+		if err != nil || st.Limit != 75 || st.Original != 100 || st.Temporary {
+			t.Fatalf("restart %d: expected 75%% with original 100%%, got %d%% with original %d%%, writes %v, error %v", i, st.Limit, st.Original, d.writes, err)
+		}
+		c.sample(b, false)
+		if len(d.writes) != before+1 {
+			t.Fatalf("repeated startup write: %v", d.writes)
+		}
+	}
+	if err := c.change("restore", 0, 75, b); err != nil {
+		t.Fatal(err)
+	}
+	if c = start(); d.state.Limit != 100 || c.original != 0 {
+		t.Fatalf("explicit restore resurrected the old target: %v", d.writes)
+	}
+}
+
+func TestChargeLimitSaveFailurePreservesLiveOwnership(t *testing.T) {
+	c, d := chargerFixture(100)
+	c.loadLimit(filepath.Join(t.TempDir(), "charge-limit.json"))
+	if err := os.Mkdir(c.limitPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.change("limit", 80, 100, metrics.Battery{Present: true}); err == nil || d.state.Limit != 80 || c.savedLimit.Limit != 0 {
+		t.Fatalf("failed save: err=%v, live=%d, saved=%+v", err, d.state.Limit, c.savedLimit)
+	}
+	if err := c.finish(nil); err != nil || d.state.Limit != 100 {
+		t.Fatalf("quit after failed save: %v, writes %v", err, d.writes)
+	}
+}
+
+func TestChargeRestartChecksLivePolicy(t *testing.T) {
+	b := metrics.Battery{Present: true, Percent: 75}
+	for _, tc := range []struct {
+		name                      string
+		limit                     int
+		helper                    string
+		temporary, conflict, keep bool
+	}{
+		{"already applied", 75, "enabled", false, false, true},
+		{"external preset", 90, "enabled", false, false, false},
+		{"external temporary charge", 100, "enabled", true, false, false},
+		{"other controller", 100, "enabled", false, true, false},
+		{"no automatic authorization", 100, "manual", false, false, true},
+		{"helper offline", 100, "offline", false, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "charge-limit.json")
+			saved := chargeLimit{Backend: chargeBackendPowerUI, Original: 100, Limit: 75}
+			if err := writeLocalJSON(path, saved); err != nil {
+				t.Fatal(err)
+			}
+			c, d := chargerFixture(tc.limit)
+			d.state.Backend, d.state.CustomMin, d.state.Helper = saved.Backend, 20, tc.helper
+			d.state.Temporary, d.state.Conflict = tc.temporary, tc.conflict
+			c.loadLimit(path)
+			c.sample(b, false)
+			c.sample(b, false)
+			st, err := c.read()
+			if err != nil || len(d.writes) != 0 || (st.Original == 100) != (tc.limit == 75) || (st.Error != "") != (tc.helper != "enabled") {
+				t.Fatalf("unexpected recovery: %+v, %v, writes %v", st, err, d.writes)
+			}
+			next, _ := chargerFixture(100)
+			next.loadLimit(path)
+			if (next.savedLimit == saved) != tc.keep {
+				t.Fatalf("saved target after restart: %+v", next.savedLimit)
+			}
+		})
+	}
+}
+
+func TestChargeRestartWaitsForBatteryAndConfirmsWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "charge-limit.json")
+	c, d := chargerFixture(100)
+	d.state.Backend = chargeBackendPowerUI
+	c.loadLimit(path)
+	b := metrics.Battery{Present: true, Percent: 65}
+	if err := c.change("limit", 85, 100, b); err != nil {
+		t.Fatal(err)
+	}
+	d.ignore = true
+	if c.change("limit", 90, 85, b) == nil {
+		t.Fatal("unconfirmed limit accepted")
+	}
+	// Simulate a reboot without a quit callback. The device has reset its limit.
+	d.state.Limit, d.writes = 100, nil
+	next := &chargeController{enabled: true, device: d}
+	next.loadLimit(path)
+	next.sample(metrics.Battery{}, false)
+	d.readErr = errors.New("PowerUI not ready")
+	next.sample(b, false)
+	if len(d.writes) != 0 {
+		t.Fatal("wrote before the first usable reading")
+	}
+	d.readErr = nil
+	next.sample(b, false)
+	next.sample(b, false)
+	st, err := next.read()
+	if err != nil || !slices.Equal(d.writes, []int{85}) || st.Limit != 100 || st.Original != 0 || st.Error == "" {
+		t.Fatalf("unconfirmed startup write: %+v, %v, writes %v", st, err, d.writes)
+	}
+}
+
+func TestSMCChargeRestartUsesFreshPercent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "charge-limit.json")
+	c, d := chargerFixture(100)
+	d.state.Backend, d.state.Helper = chargeBackendSMCInhibit, "enabled"
+	c.loadLimit(path)
+	b := metrics.Battery{Present: true, ExternalPower: true, Percent: 65}
+	if err := c.change("limit", 80, 100, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.finish(nil); err != nil {
+		t.Fatal(err)
+	}
+	next := &chargeController{enabled: true, device: d}
+	next.loadLimit(path)
+	b.Percent = 82
+	if next.sample(b, false) != 80 || !d.state.inhibited {
+		t.Fatalf("missing SMC limit after restart: %v", d.inhibits)
+	}
+	if err := next.finish(nil); err != nil || d.state.inhibited {
+		t.Fatalf("quit left the charging switch off: %v, %v", err, d.inhibits)
+	}
+}
+
 func TestChargeManagementPreferences(t *testing.T) {
 	cfg, err := parseConfig(configJSON)
 	if err != nil {
@@ -68,6 +222,8 @@ func TestChargeManagementPreferences(t *testing.T) {
 	s := &System{preferences: p, preferencesPath: path, monitor: metrics.NewMonitor(metrics.Options{})}
 	b := metrics.Battery{Present: true, ExternalPower: true, Percent: 70}
 	c := &s.charge
+	limitPath := filepath.Join(filepath.Dir(path), "charge-limit.json")
+	c.loadLimit(limitPath)
 	// No device is attached until opt-in. Even a full-charge alert must not probe it.
 	if c.change("limit", 80, 95, b) == nil || c.sample(b, true) != 0 {
 		t.Fatal("disabled controller accepted an action")
@@ -112,6 +268,12 @@ func TestChargeManagementPreferences(t *testing.T) {
 	}
 	if err := save(true); err != nil {
 		t.Fatal(err)
+	}
+	restarted := &chargeController{device: d, enabled: true}
+	restarted.loadLimit(limitPath)
+	restarted.sample(b, false)
+	if d.state.Limit != 95 || restarted.original != 0 {
+		t.Fatalf("disabled target returned after re-enabling: %v", d.writes)
 	}
 	if err := c.change("limit", 80, 95, b); err != nil {
 		t.Fatal(err)

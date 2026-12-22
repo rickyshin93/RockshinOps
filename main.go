@@ -422,6 +422,7 @@ func main() {
 			}
 			service.updates.start()
 		}
+		service.charge.loadLimit(filepath.Join(configDir, "charge-limit.json"))
 		ctx, cancel := context.WithCancel(context.Background())
 		service.alertContext = ctx
 		observePasteTargets()

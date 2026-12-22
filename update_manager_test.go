@@ -94,6 +94,8 @@ func TestChargeLimitAcrossInstalledUpdate(t *testing.T) {
 	next := &updateManager{file: u.file, version: func() string { return up.Version }}
 	resumed := &chargeController{device: d, enabled: true}
 	next.resumeCharge(resumed, nil)
+	limitPath := filepath.Join(filepath.Dir(u.file), "charge-limit.json")
+	resumed.loadLimit(limitPath)
 	st, err := resumed.read()
 	if err != nil || st.Original != 100 || st.Limit != 75 || len(d.writes) != 1 {
 		t.Fatalf("charge after update: %+v %v, writes %v", st, err, d.writes)
@@ -108,6 +110,11 @@ func TestChargeLimitAcrossInstalledUpdate(t *testing.T) {
 	again.load()
 	if again.state.Charge != nil {
 		t.Fatal("charge handoff was not consumed")
+	}
+	restarted := &chargeController{device: d, enabled: true}
+	restarted.loadLimit(limitPath)
+	if restarted.sample(b, false) != 75 || d.state.Limit != 75 {
+		t.Fatalf("ordinary restart lost the limit from the previous version: %v", d.writes)
 	}
 }
 
@@ -130,6 +137,8 @@ func TestChargeUpdateDeferredRelaunch(t *testing.T) {
 			}, func() { t.Fatal("unexpected relaunch") })
 			u.install(&availableUpdate{Version: "0.2.3", install: func(context.Context, func(int64, int64)) error { return nil }}, false)
 			c, d := chargerFixture(95)
+			limitPath := filepath.Join(filepath.Dir(u.file), "charge-limit.json")
+			c.loadLimit(limitPath)
 			b := metrics.Battery{Present: true, ExternalPower: true, Percent: 60}
 			if err := c.change("limit", 80, 95, b); err != nil {
 				t.Fatal(err)
@@ -144,6 +153,7 @@ func TestChargeUpdateDeferredRelaunch(t *testing.T) {
 			next := &updateManager{file: u.file, version: func() string { return "0.2.3" }}
 			resumed := &chargeController{device: d, enabled: true}
 			next.resumeCharge(resumed, nil)
+			resumed.loadLimit(limitPath)
 			st, err := resumed.read()
 			if err != nil || st.Original != tc.wantOriginal || (st.TopUpFrom == 80) != tc.temporary || len(d.writes) != 2 {
 				t.Fatalf("top-up after relaunch: %+v %v, writes %v", st, err, d.writes)
@@ -155,6 +165,12 @@ func TestChargeUpdateDeferredRelaunch(t *testing.T) {
 			}
 			if err := resumed.finish(next); err != nil || (tc.wantOriginal == 0 && len(d.writes) != 2) || (tc.wantOriginal != 0 && d.state.Limit != 95) {
 				t.Fatalf("unexpected exit writes %v, error %v", d.writes, err)
+			}
+			again := &chargeController{device: d, enabled: true}
+			again.loadLimit(limitPath)
+			again.sample(b, false)
+			if again.original != tc.wantOriginal || (tc.wantOriginal != 0 && d.state.Limit != 80) || (tc.wantOriginal == 0 && len(d.writes) != 2) {
+				t.Fatalf("unexpected restart after update: %v", d.writes)
 			}
 		})
 	}

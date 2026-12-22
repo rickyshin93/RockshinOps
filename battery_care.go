@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
+	"os"
 	"runtime"
 	"slices"
 	"strconv"
@@ -46,6 +48,10 @@ func (st BatteryCare) custom(limit int) bool {
 	return st.CustomMin > 0 && limit >= st.CustomMin && limit < 100 && !slices.Contains(st.Levels, limit)
 }
 
+func (st BatteryCare) supports(limit int) bool {
+	return slices.Contains(st.Levels, limit) || st.custom(limit)
+}
+
 func (st BatteryCare) isSMC() bool {
 	return st.Backend == chargeBackendSMCFirmware || st.Backend == chargeBackendSMCInhibit
 }
@@ -69,6 +75,9 @@ type chargeController struct {
 	mu                           sync.Mutex
 	device                       chargeDevice
 	original, applied, topUpFrom int
+	limitPath                    string
+	savedLimit                   chargeLimit
+	resumePending                bool
 	enabled                      bool
 	closed                       bool
 	restoreError                 string
@@ -76,6 +85,81 @@ type chargeController struct {
 	checkedLimit                 int
 	registered                   bool
 	optimizedLimit               int
+}
+
+// The user's target survives Quit. The live session still ends on Quit.
+type chargeLimit struct {
+	Backend  string `json:"backend"`
+	Original int    `json:"original"`
+	Limit    int    `json:"limit"`
+}
+
+func (c *chargeController) loadLimit(path string) {
+	c.limitPath = path
+	if !c.enabled {
+		return
+	}
+	// An update may have handed off a live session before this file existed.
+	c.resumePending = c.original != 0
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	var saved chargeLimit
+	if err == nil {
+		err = json.Unmarshal(data, &saved)
+	}
+	if err != nil {
+		log.Printf("load battery charge limit: %v", err)
+		c.restoreError = localization.T("无法读取保存的充电上限，请重新设置。")
+		return
+	}
+	c.savedLimit = saved
+	c.resumePending = c.resumePending || saved != (chargeLimit{})
+}
+
+func (c *chargeController) saveLimit(saved chargeLimit) error {
+	c.resumePending = false
+	if c.limitPath == "" || saved == c.savedLimit {
+		return nil
+	}
+	if err := writeLocalJSON(c.limitPath, saved); err != nil {
+		log.Printf("save battery charge limit: %v", err)
+		return fmt.Errorf("%s: %w", localization.T("未能保存充电上限"), err)
+	}
+	c.savedLimit = saved
+	return nil
+}
+
+func (c *chargeController) rememberLimit(backend string) error {
+	target := c.applied
+	if c.topUpFrom != 0 {
+		target = c.topUpFrom
+	}
+	if target == c.original {
+		return c.saveLimit(chargeLimit{})
+	}
+	return c.saveLimit(chargeLimit{Backend: backend, Original: c.original, Limit: target})
+}
+
+func (c *chargeController) resumeLimit(st BatteryCare, percent float64) error {
+	c.resumePending = false
+	saved := c.savedLimit
+	// Only reclaim an unchanged target or the baseline we restored on Quit.
+	if st.Backend != saved.Backend || st.Temporary || st.Conflict ||
+		!st.supports(saved.Original) || !st.supports(saved.Limit) || saved.Original == saved.Limit ||
+		(st.Limit != saved.Original && st.Limit != saved.Limit) {
+		return c.saveLimit(chargeLimit{})
+	}
+	if st.Limit == saved.Limit {
+		c.original = saved.Original
+		c.record(saved.Limit, 0)
+		return nil
+	}
+	if st.needsHelper(saved.Limit) && st.Helper != "enabled" {
+		return fmt.Errorf(localization.T("未能恢复 %d%% 的充电上限，请检查限充助手后重新设置。"), saved.Limit)
+	}
+	return c.apply(st, saved.Limit, 0, percent)
 }
 
 func (c *chargeController) read() (BatteryCare, error) {
@@ -91,22 +175,24 @@ func (c *chargeController) read() (BatteryCare, error) {
 			st.Limit = 100
 			st.Temporary = false
 		}
-		st.Original, st.TopUpFrom, st.Error = c.original, c.topUpFrom, c.restoreError
-		return st, nil
-	}
-	if st.Backend == chargeBackendSMCFirmware && c.topUpFrom != 0 && st.Limit == 100 {
+	} else if st.Backend == chargeBackendSMCFirmware && c.topUpFrom != 0 && st.Limit == 100 {
 		st.Temporary = true
 	}
 	// A change in System Settings transfers ownership back to the user.
-	if c.applied != 0 && (st.Limit != c.applied || st.Temporary != (c.topUpFrom != 0)) {
+	owned := c.applied != 0
+	if owned && (st.Limit != c.applied || st.Temporary != (c.topUpFrom != 0)) {
 		if c.topUpFrom != 0 && !st.Temporary && st.Limit == c.topUpFrom {
 			c.record(st.Limit, 0)
 		} else {
 			c.record(0, 0)
 		}
 	}
+	// A verified update handoff takes priority over the saved target.
+	if owned && (c.resumePending || c.original == 0) {
+		err = c.rememberLimit(st.Backend)
+	}
 	st.Original, st.TopUpFrom, st.Error = c.original, c.topUpFrom, c.restoreError
-	return st, nil
+	return st, err
 }
 
 func (c *chargeController) record(limit, topUpFrom int) {
@@ -121,7 +207,7 @@ func (c *chargeController) apply(st BatteryCare, limit, topUpFrom int, percent f
 	if st.Conflict {
 		return errors.New(localization.T("请先退出 AlDente，避免同时控制充电。"))
 	}
-	if !slices.Contains(st.Levels, limit) && !st.custom(limit) {
+	if !st.supports(limit) {
 		return errors.New(localization.T("系统不支持这个充电上限。"))
 	}
 	if st.Backend == chargeBackendSMCInhibit {
@@ -154,6 +240,9 @@ func (c *chargeController) apply(st BatteryCare, limit, topUpFrom int, percent f
 		// If the system ignored a second request, we still own the first.
 		if got.Limit != st.Limit || got.Temporary != st.Temporary {
 			c.record(0, 0)
+			if err := c.saveLimit(chargeLimit{}); err != nil {
+				return err
+			}
 		}
 		return errors.New(localization.T("系统未确认充电上限，请检查电池设置。"))
 	}
@@ -185,6 +274,12 @@ func (c *chargeController) change(action string, limit, expected int, b metrics.
 	if st.Limit != expected || (st.Temporary && c.topUpFrom == 0) {
 		return errors.New(localization.T("系统充电策略已变化，请核对后重试。"))
 	}
+	set := func(limit, topUpFrom int) error {
+		if err := c.apply(st, limit, topUpFrom, b.Percent); err != nil {
+			return err
+		}
+		return c.rememberLimit(st.Backend)
+	}
 	switch action {
 	case "authorize":
 		// A separate user action can reuse the one-shot PowerUI flow for
@@ -196,23 +291,23 @@ func (c *chargeController) change(action string, limit, expected int, b metrics.
 			break
 		}
 		st.Helper = "manual"
-		return c.apply(st, limit, 0, b.Percent)
+		return set(limit, 0)
 	case "limit":
 		if st.Temporary || (limit == st.Limit && !(st.Backend == chargeBackendSMCInhibit && st.inhibited && limit == 100)) {
 			break
 		}
-		return c.apply(st, limit, 0, b.Percent)
+		return set(limit, 0)
 	case "topUp":
 		if !st.Temporary && st.Limit < 100 && b.ExternalPower && b.Percent < 100 {
-			return c.apply(st, 100, st.Limit, b.Percent)
+			return set(100, st.Limit)
 		}
 	case "cancel":
 		if c.topUpFrom != 0 {
-			return c.apply(st, c.topUpFrom, 0, b.Percent)
+			return set(c.topUpFrom, 0)
 		}
 	case "restore":
 		if c.original != 0 {
-			return c.apply(st, c.original, 0, b.Percent)
+			return set(c.original, 0)
 		}
 	}
 	return errors.New(localization.T("当前无法执行此充电操作。"))
@@ -228,10 +323,21 @@ func (c *chargeController) sample(b metrics.Battery, notify bool) int {
 		return 0
 	}
 	endTopUp := c.topUpFrom != 0 && (!b.ExternalPower || b.Percent >= 100)
-	if c.applied == 0 && !(notify && b.ExternalPower) {
+	if !c.resumePending && c.applied == 0 && !(notify && b.ExternalPower) {
 		return 0
 	}
 	st, err := c.read()
+	if err == nil && c.resumePending {
+		if err := c.resumeLimit(st, b.Percent); err != nil {
+			c.restoreError = err.Error()
+			log.Printf("resume battery charge limit: %v", err)
+			return 0
+		}
+		if c.applied != 0 {
+			return c.applied
+		}
+		return st.Limit
+	}
 	if err == nil && endTopUp && c.topUpFrom != 0 && c.restoreError == "" {
 		if st.needsHelper(c.topUpFrom) && st.Helper != "enabled" {
 			// macOS owns the temporary override. Never request authorization from a timer.
@@ -285,16 +391,25 @@ func (c *chargeController) sample(b metrics.Battery, notify bool) int {
 func (c *chargeController) finish(updates *updateManager) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.original != 0 {
-		if err := c.endSession(updates, false); err != nil {
-			return err
-		}
+	if err := c.endSession(updates, false); err != nil {
+		return err
 	}
 	c.closed = true
 	return nil
 }
 
+func (c *chargeController) disable() error {
+	if err := c.endSession(nil, true); err != nil {
+		return err
+	}
+	c.restoreError = ""
+	return c.saveLimit(chargeLimit{})
+}
+
 func (c *chargeController) endSession(updates *updateManager, interactive bool) error {
+	if c.original == 0 {
+		return nil
+	}
 	st, err := c.read()
 	if err != nil || c.original == 0 {
 		return err

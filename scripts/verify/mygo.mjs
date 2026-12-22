@@ -332,6 +332,7 @@ export function installMyGo({ language, defaults }) {
     ControlCharge(action, limit, expected) {
       const allowed = action === "limit" && care.helper === "enabled" || action === "authorize" && care.helper === "offline";
       if (!allowed || expected !== care.limit) throw new Error("Unexpected limit write");
+      care.original = limit === care.original ? 0 : care.original || care.limit;
       care.limit = limit;
     },
     PresentChargePanel() {},

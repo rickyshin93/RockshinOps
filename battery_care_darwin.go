@@ -18,7 +18,6 @@ import (
 	"fmt"
 	"log"
 	"os/exec"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -99,7 +98,7 @@ func (d nativeChargeDevice) read() (BatteryCare, error) {
 		st.CustomMin = d.min
 		st.Helper = chargeHelperStatus(d.helperCheckSeconds)
 	}
-	if !(slices.Contains(st.Levels, st.Limit) || st.custom(st.Limit)) || !(mode == 0 && limit == 100 || mode == 1 && limit < 100 || mode == 3 && limit == 100) {
+	if !st.supports(st.Limit) || !(mode == 0 && limit == 100 || mode == 1 && limit < 100 || mode == 3 && limit == 100) {
 		return BatteryCare{}, errors.New(localization.T("无法确认当前充电策略，请检查电池设置。"))
 	}
 	st.Conflict = awakeAppRunning("com.apphousekitchen.aldente-pro")

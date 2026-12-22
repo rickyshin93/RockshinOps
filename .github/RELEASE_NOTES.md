@@ -1,16 +1,14 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.5.15
+### Changes in v0.5.16
 
-- The Launcher prepares its search window in the background when its shortcut is enabled, opens and closes without the macOS window animation, and immediately restores the search field and selection on reopen.
-- On macOS, opening a file or folder dismisses the Launcher before handing it to the system. A failed open restores the panel without interrupting a newer invocation.
-- Keyboard actions wait for refreshed results and avoid opening an item that replaced the selected result.
+- Charging controls remember your selected limit and reapply it when RockshinOps starts, including after a Mac restart, if the system policy is unchanged. Normal Quit restores the previous system limit until the app starts again.
+- Restoring the original limit, disabling charging controls or changing the system policy clears the saved target. Automatic restoration of custom limits requires an approved helper.
 
 ### 中文
 
-- 启用启动器快捷键后，后台提前准备搜索窗口。macOS 上取消窗口出现和消失动画，重新打开时立即恢复搜索框和选中状态。
-- macOS 打开文件或文件夹时先收起启动器，再交给系统处理。打开失败会恢复窗口，旧请求不会打断新一次唤起。
-- 键盘操作会等待最新结果确认，避免误打开替换原选中项的新结果。
+- 充电管理会记住设定的上限，在系统充电策略未变化时，于 RockshinOps 下次启动时重新应用，包括 Mac 重启后。正常退出时恢复之前的系统上限。
+- 点击「恢复原值」、关闭充电管理或修改系统充电策略，会清除保存的目标。自动恢复自定义上限需要已获批准的限充助手。
 
 ### Upgrade notice / 升级说明
 
@@ -30,7 +28,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.5.15-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.5.16-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 
@@ -38,7 +36,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 System collectors are implemented for macOS, Windows and Linux. All four native CI runners sample CPU, memory, disk, network, processes and a known TCP socket. Interactive desktop acceptance has been performed on macOS Apple Silicon; interactive Windows/Linux desktop verification remains device-dependent.
 
-Physical unplug and charge restart timing, repair of an installed public helper, one-time authorization on hardware, charging cutoff from below the target, sleep/wake, full or unplug recovery and permission changes require further hardware verification. This release has not completed interactive Windows/Linux acceptance, multi-display/fullscreen and sleep/wake coverage, or every macOS tray/third-party menu interaction.
+Restoring the saved limit after a real Mac restart, physical unplug and charge restart timing, repair of an installed public helper, one-time authorization on hardware, charging cutoff from below the target, sleep/wake, full or unplug recovery and permission changes require further hardware verification. This release has not completed interactive Windows/Linux acceptance, multi-display/fullscreen and sleep/wake coverage, or every macOS tray/third-party menu interaction.
 
 GPU support: macOS IOKit, Linux AMD sysfs or NVIDIA SMI, Windows NVIDIA SMI. Drivers must expose the relevant counters. Missing GPU, battery or power telemetry is shown as unavailable. Linux displays the first system battery; Windows uses system battery status.
 
