@@ -357,10 +357,10 @@ function energyView(state: ViewState): string {
     ? `<div class="hw-hero"><div class="detail-value hw-hero-value">${metricValue(b.systemWatts, "W", 1)}</div></div>${chart(state, "power", t("系统负载功率"), 0)}`
     : unavailable(t("当前硬件未提供系统功率遥测"));
   const careInfo = state.care?.backend === "smc-firmware"
-    ? t("通过硬件 SMC 固件限充，睡眠时也保持生效。建议在系统电池设置中关闭「优化电池充电」。高温提醒只发送通知。")
+    ? t("通过硬件 SMC 固件限充，睡眠时也保持生效。建议在系统电池设置中关闭「优化电池充电」。")
     : state.care?.backend === "smc-inhibit"
-      ? t("通过硬件 SMC 开关维持上限，保持 RockshinOps 运行生效，正常退出自动恢复充电。建议在系统电池设置中关闭「优化电池充电」。高温提醒只发送通知。")
-      : t("使用 macOS 系统限充。接电后可临时充满，系统有时也会充满以校准电量。高温提醒只发送通知。");
+      ? t("通过硬件 SMC 开关维持上限，保持 RockshinOps 运行生效，正常退出自动恢复充电。建议在系统电池设置中关闭「优化电池充电」。")
+      : t("使用 macOS 系统限充。接电后可临时充满，系统有时也会充满以校准电量。");
   const care = isMac(state) && b.present ? hwPanel(t("电源管理"), "energy", chargeManagement(state), "energy", {
     extra: "charge-card",
     info: state.preferences?.chargeManagement ? careInfo : undefined,

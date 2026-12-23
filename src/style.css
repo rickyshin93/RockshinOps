@@ -866,6 +866,10 @@ button.space-row-main:hover { @apply bg-fill; }
 .setting-copy p { @apply text-muted text-caption leading-[1.45] mt-[1px];  }
 .setting-control { @apply flex items-center gap-2.5 shrink-0;  }
 .setting-value { @apply text-muted tabular-nums;  }
+.settings-link { @apply w-full justify-between text-left; outline-offset: -3px; }
+.settings-link:hover { @apply bg-fill; }
+.settings-link .setting-value { @apply gap-1; }
+.settings-link svg { @apply size-3.5; }
 .shortcut-recorder { @apply py-1 px-3 min-w-24 rounded-sm bg-fill font-medium tabular-nums text-center; border: 1px solid transparent; }
 .shortcut-recorder.recording { @apply text-action; border-color: var(--color-accent); background: color-mix(in oklab, var(--color-accent) 8%, var(--color-surface)); }
 .tray-preview { @apply flex items-center justify-end gap-3 h-8 m-2 py-0 px-3 rounded-md bg-bg font-medium whitespace-nowrap overflow-hidden;  }
@@ -2123,24 +2127,23 @@ section.sensor-surface { padding: 24px; }
   .energy-grid > .power-info { grid-column: 3; grid-row: 1; }
 }
 .charge-card { container-type: inline-size; }
-#charge-management { display: grid; gap: 20px; }
+#charge-management { --charge-tile: #f1f1f3; display: grid; gap: 20px; }
 .charge-master { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--color-line); }
 .charge-master > div { display: grid; gap: 4px; font-size: var(--text-body); }
 .charge-master .charge-error { margin: 0; }
-#charge-management .charge-row:first-child { border-top: 0; padding-top: 0; }
 #charge-management .charge-controls { min-width: 0; gap: 15px; justify-content: flex-start; margin-inline: -6px; padding-inline: 6px; }
 #charge-management .charge-meter { height: 28px; }
 #charge-management .charge-thumb { height: 38px; width: 5px; }
 #charge-management .charge-hint { margin: 0; }
-#charge-management .charge-activity { border-radius: 12px; }
+#charge-management .charge-activity { border-radius: 12px; font-size: var(--text-body); }
 @container (min-width: 650px) {
   #charge-management { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); column-gap: 26px; }
   #charge-management .charge-options { padding-left: 25px; border-left: 1px solid var(--color-line); }
 }
-.charge-options { align-content: start; display: grid; gap: 12px; font-size: var(--text-caption); }
+.charge-options { align-content: start; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; font-size: var(--text-caption); }
 #charge-management:focus { outline: none; }
 .hw-card:has(> #charge-management:focus-visible) h2 { color: var(--color-action); }
-.charge-policy { display: grid; gap: 8px; }
+.charge-policy { display: grid; gap: 8px; border-top: 1px solid var(--color-line); padding-top: 10px; }
 .charge-levels { display: flex; padding: 3px; background: var(--color-fill-strong); border-radius: 9px; }
 .charge-levels button { flex: 1; font-weight: 500; color: var(--color-muted); min-height: 27px; font-variant-numeric: tabular-nums; border-radius: 6px; }
 .charge-levels button.selected { color: var(--color-text); background: var(--color-surface); box-shadow: var(--shadow-thumb); }
@@ -2154,12 +2157,11 @@ section.sensor-surface { padding: 24px; }
 .charge-actions { justify-content: space-between; min-height: 30px; }
 .charge-actions button { flex-shrink: 0; color: var(--color-action); min-height: 28px; font-size: inherit; }
 .charge-actions button:hover:enabled { text-decoration: underline; }
-.charge-row { justify-content: space-between; border-top: 1px solid var(--color-line); padding-top: 10px; font-size: var(--text-body); }
+.charge-row { justify-content: space-between; font-size: var(--text-body); }
 
 .charge-controls {
   position: relative;
   --charge-fill: #008cff;
-  --charge-tile: #f1f1f3;
   display: flex; flex-direction: column; gap: 18px; justify-content: space-between;
   font-variant-numeric: tabular-nums;
 }

@@ -353,7 +353,7 @@ async function receive(snapshot: Snapshot) {
     if (["processes", "apps", "connections"].includes(state.page)) void refreshProcessView();
     if (state.page === "connections") void refreshConnectionView();
     if (state.page === "devices") void loadDevices();
-    if (state.page === "energy") void loadBatteryCare();
+    if (state.page === "energy" || (!hadBattery && needsBatteryCare())) void loadBatteryCare();
     if (state.page === "launcher" && state.launcher?.indexing) void loadLauncherSettings();
     if (state.page === "settings" && state.preferences) void refreshTrayPreview();
   } catch (reason) {
@@ -378,6 +378,9 @@ async function initialize() {
   el("machine-name").title = result.info.machine.hostname;
   el("machine-detail").textContent = result.info.machine.chip || result.info.machine.architecture;
 }
+function needsBatteryCare() {
+  return state.page === "energy" || (state.page === "settings" && state.preferences?.chargeManagement);
+}
 const loadBatteryCare = singleFlight(async () => {
   if (state.info?.machine.platform !== "darwin" || !state.snapshot?.battery.present) return;
   const old = state.care;
@@ -387,7 +390,7 @@ const loadBatteryCare = singleFlight(async () => {
   } catch (reason) {
     receiveChargePolicy(state, undefined, String(reason));
   }
-  if (state.page === "energy" && (previousError !== state.careReadError || JSON.stringify(old) !== JSON.stringify(state.care))) render();
+  if (needsBatteryCare() && (previousError !== state.careReadError || JSON.stringify(old) !== JSON.stringify(state.care))) render();
 });
 async function openChargeSettings() {
   const alreadyOpen = state.page === "energy" && !navigationTarget;
@@ -508,7 +511,6 @@ async function navigate(page: Page, target?: ViewState["processTarget"]) {
   el("content-scroll").scrollTop = 0; render(true);
   if (page === "energy") {
     if (!state.preferences) void loadSettings();
-    void loadAlertError();
     void loadBatteryCare();
   }
   if (page === "settings") {
@@ -732,9 +734,10 @@ async function loadAlertError() {
   const status = await System.alertError().catch(() => "unavailable");
   if (request !== alertRequest) return;
   state.alertError = status;
-  if (state.page === "settings" || state.page === "energy") render();
+  if (state.page === "settings") render();
 }
 function loadSettingsStatus() {
+  if (needsBatteryCare()) void loadBatteryCare();
   return Promise.all([loadAlertError(), loadStartupSettings()]);
 }
 let startupRequest = 0;
@@ -929,10 +932,10 @@ async function saveSettings() {
         const thresholdChanged = pending.energyThreshold !== state.preferences.energyThreshold;
         state.preferences = await System.savePreferences(pending);
         if (managementChanged && state.page !== "energy") state.care = undefined;
-        if ((thresholdChanged || managementChanged) && state.page === "energy") void loadBatteryCare(true);
+        if ((thresholdChanged || managementChanged) && needsBatteryCare()) void loadBatteryCare(true);
       } catch (reason) {
         restoreFailedPreferences(state, state.preferences, pending);
-        if (managementChanged && state.page === "energy") void loadBatteryCare(true);
+        if (managementChanged && needsBatteryCare()) void loadBatteryCare(true);
         renderSidebarTools();
         state.preferencesError = managementChanged
           ? t(pending.chargeManagement ? "充电管理未开启。{{error}}" : "充电管理未关闭。{{error}}", { error: String(reason) })
@@ -1048,6 +1051,7 @@ document.addEventListener("click", event => {
   if (button.dataset.connectionSort) { state.connectionSort = nextConnectionSort(state.connectionSort, button.dataset.connectionSort as ConnectionSortKey); renderListFromTop(); return; }
   if (button.dataset.range) { state.range = Number(button.dataset.range); render(); return; }
   switch (button.dataset.action) {
+    case "open-charge-settings": void openChargeSettings(); break;
     case "toggle-sidebar-calculator": toggleSidebarTool("calculator"); break;
     case "toggle-sidebar-clipboard": toggleSidebarTool("clipboard"); break;
     case "load-port-favorites": void loadPortFavorites(); break;
@@ -1202,13 +1206,13 @@ if (isMyGo()) {
   const offAlerts = events.alertErrorChanged.on(status => {
     alertRequest++;
     state.alertError = status;
-    if (state.page === "settings" || state.page === "energy") render();
+    if (state.page === "settings") render();
   });
   const offSettings = events.settingsOpened.on(() => { void navigate("settings"); });
   // Initialize can flush a queued menu action before the first snapshot returns.
   const initialRefresh = Promise.resolve().then(() => refresh());
   const offChargePolicy = events.chargePolicyChanged.on(() => {
-    if (state.page === "energy" && !state.chargeBusy && !state.paused && state.chargeManagementDraft === state.preferences?.chargeManagement) void loadBatteryCare(true);
+    if (needsBatteryCare() && !state.chargeBusy && !state.paused && state.chargeManagementDraft === state.preferences?.chargeManagement) void loadBatteryCare(true);
   });
   const offChargeSettings = events.chargeSettingsOpened.on(() => { void initialRefresh.then(openChargeSettings); });
   const offMenuBarSettings = events.menuBarSettingsOpened.on(() => { void navigate("menubar"); });

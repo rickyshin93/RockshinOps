@@ -1,14 +1,14 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.5.16
+### Changes in v0.5.17
 
-- Charging controls remember your selected limit and reapply it when RockshinOps starts, including after a Mac restart, if the system policy is unchanged. Normal Quit restores the previous system limit until the app starts again.
-- Restoring the original limit, disabling charging controls or changing the system policy clears the saved target. Automatic restoration of custom limits requires an approved helper.
+- Energy is the home for charging controls. Settings shows the current charging status and opens the power management section.
+- Battery menu bar display and battery alerts are grouped in Settings. The high-energy app list sits next to its threshold.
 
 ### 中文
 
-- 充电管理会记住设定的上限，在系统充电策略未变化时，于 RockshinOps 下次启动时重新应用，包括 Mac 重启后。正常退出时恢复之前的系统上限。
-- 点击「恢复原值」、关闭充电管理或修改系统充电策略，会清除保存的目标。自动恢复自定义上限需要已获批准的限充助手。
+- 在能耗页面统一管理充电。设置中显示当前充电管理状态，并可跳转到电源管理。
+- 菜单栏电池显示和电池提醒统一放在设置中。高功耗应用列表与筛选阈值放在一起。
 
 ### Upgrade notice / 升级说明
 
@@ -28,7 +28,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.5.16-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.5.17-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

@@ -4,6 +4,7 @@ import { I18nextProvider } from "react-i18next";
 import type { CalculatorImport } from "./calculator-view";
 import { i18n, type Language } from "./i18n";
 import type { LauncherAppearance } from "./mygo";
+import { alertKinds } from "./settings";
 import type { ViewState } from "./views";
 
 const LauncherSettingsView = lazy(() => import("./launcher-settings-view").then(m => ({ default: m.LauncherSettingsView })));
@@ -25,9 +26,9 @@ let launcherProps: { language: string; isMacOS: boolean; launcher: unknown; busy
 let settingsProps: {
   language: string; isMacOS: boolean; version: string; localUpdates: boolean;
   hasClipboardHistory: boolean; hasBattery: boolean; hasPowerReading: boolean;
-  chargeManagementDraft: boolean; chargeBusy: boolean;
+  chargeManagementDraft: boolean; care: ViewState["care"]; careReadError: ViewState["careReadError"];
   preferences: unknown; preferencesBusy: boolean; preferencesError: string;
-  alertCPU: boolean; alertDisk: boolean; alertPower: boolean; alertError: string;
+  alerts: ViewState["alertDraft"]; alertError: string;
   displayKeysDraft: boolean; updateProxyDraft: boolean;
   batteryIconDraft: ViewState["batteryIconDraft"]; menuBarDraft: readonly string[]; languageDraft: string;
   sidebarCalc: boolean; sidebarClip: boolean;
@@ -113,9 +114,9 @@ export function renderReactPage(container: HTMLElement, state: ViewState, onLang
     const localUpdates = state.info?.localUpdates ?? false;
     const next = {
       language: i18n.language, isMacOS, version, localUpdates, hasClipboardHistory, hasBattery, hasPowerReading,
-      chargeManagementDraft: state.chargeManagementDraft, chargeBusy: !!state.chargeBusy,
+      chargeManagementDraft: state.chargeManagementDraft, care: state.care, careReadError: state.careReadError,
       preferences: state.preferences, preferencesBusy: state.preferencesBusy, preferencesError: state.preferencesError,
-      alertCPU: state.alertDraft.cpu, alertDisk: state.alertDraft.disk, alertPower: state.alertDraft.power, alertError: state.alertError,
+      alerts: { ...state.alertDraft }, alertError: state.alertError,
       displayKeysDraft: state.displayKeysDraft, updateProxyDraft: state.updateProxyDraft,
       batteryIconDraft: state.batteryIconDraft, menuBarDraft: [...state.menuBarDraft], languageDraft: state.languageDraft,
       sidebarCalc: state.sidebarToolsDraft.calculator, sidebarClip: state.sidebarToolsDraft.clipboard,
@@ -125,9 +126,9 @@ export function renderReactPage(container: HTMLElement, state: ViewState, onLang
     const changed = !p
       || p.language !== next.language || p.isMacOS !== next.isMacOS || p.version !== next.version
       || p.localUpdates !== next.localUpdates || p.hasClipboardHistory !== next.hasClipboardHistory || p.hasPowerReading !== next.hasPowerReading
-      || p.hasBattery !== next.hasBattery || p.chargeManagementDraft !== next.chargeManagementDraft || p.chargeBusy !== next.chargeBusy
+      || p.hasBattery !== next.hasBattery || p.chargeManagementDraft !== next.chargeManagementDraft || p.care !== next.care || p.careReadError !== next.careReadError
       || p.preferences !== next.preferences || p.preferencesBusy !== next.preferencesBusy || p.preferencesError !== next.preferencesError
-      || p.alertCPU !== next.alertCPU || p.alertDisk !== next.alertDisk || p.alertPower !== next.alertPower || p.alertError !== next.alertError
+      || alertKinds.some(kind => p.alerts[kind] !== next.alerts[kind]) || p.alertError !== next.alertError
       || p.displayKeysDraft !== next.displayKeysDraft || p.updateProxyDraft !== next.updateProxyDraft
       || p.batteryIconDraft !== next.batteryIconDraft || !sameStringArray(p.menuBarDraft, next.menuBarDraft) || p.languageDraft !== next.languageDraft
       || p.sidebarCalc !== next.sidebarCalc || p.sidebarClip !== next.sidebarClip

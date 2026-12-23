@@ -59,7 +59,8 @@ test("zero battery power has no direction, and a sub-minute estimate is not pend
   expect(html).not.toMatch(/data-charge-input|data-charge=/);
   expect(html).not.toContain('class="power-flow');
   expect(html).not.toContain("flow-link active");
-  expect(html).toContain('data-metric="battery"');
+  expect(html).toContain('data-action="toggle-charge-management"');
+  expect(html).not.toContain('data-metric="battery"');
   expect(html).not.toContain(t("（输出）"));
   expect(html).not.toContain(t("（充入）"));
   expect(html).toContain(t("不到 1 分钟"));

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.17
+
+- Energy is the home for charging controls. Settings shows the current charging status and opens the power management section.
+- Battery menu bar display and battery alerts are grouped in Settings. The high-energy app list sits next to its threshold.
+
+### 中文
+
+- 在能耗页面统一管理充电。设置中显示当前充电管理状态，并可跳转到电源管理。
+- 菜单栏电池显示和电池提醒统一放在设置中。高功耗应用列表与筛选阈值放在一起。
+
 ## 0.5.16
 
 - Charging controls remember the selected charge limit and reapply it when RockshinOps starts, including after a Mac restart, when the system policy is unchanged. Normal Quit restores the previous system limit until the app starts again.

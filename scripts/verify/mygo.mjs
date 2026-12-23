@@ -259,6 +259,10 @@ export function installMyGo({ language, defaults }) {
       preferences.chargeManagement = enabled;
       this.emit("chargePolicyChanged", true);
     },
+    setChargeLimit(limit) {
+      care.limit = limit;
+      this.emit("chargePolicyChanged", true);
+    },
     failChargeHelper() {
       care.helper = "offline";
       this.emit("chargePolicyChanged", true);

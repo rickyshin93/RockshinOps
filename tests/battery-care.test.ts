@@ -32,8 +32,7 @@ test("turning management off removes writes and discards queued edits while keep
   } as ViewState;
   const main = chargeManagement(state);
   expect(main).toContain('data-action="toggle-charge-management" aria-checked="false"');
-  expect(main).toContain('data-metric="battery" aria-checked="true"');
-  expect(main).toContain(t("充满时提醒"));
+  expect(main).not.toMatch(/data-metric="battery"|toggle-alert-/);
   receiveChargePolicy(state, { ...state.care!, managementEnabled: false });
   expect(state.chargeDraft).toBeUndefined();
   expect(state.applyWhenIdle).toBe(false);
@@ -246,6 +245,8 @@ test("energy thresholds are accessible in power management and stay out of the p
     preferences: { chargeManagement: true, energyThreshold: 1 }, energyThresholdDraft: 2,
   } as ViewState;
   const html = chargeManagement(state);
+  expect(html.match(/class="charge-activity"/g)).toHaveLength(1);
+  expect(html).toMatch(/class="charge-options">\s*<div class="charge-activity"/);
   expect(html.match(/data-energy-threshold=/g)).toHaveLength(3);
   expect(html).toMatch(/data-energy-threshold="2"[^>]*aria-pressed="true"/);
   expect(chargeControls({ ...state, snapshot: state.snapshot! })).not.toContain("data-energy-threshold");
@@ -289,9 +290,7 @@ test("a single live path keeps its direction, including low power", () => {
 
 test("power management offers the same editor and top-up without a recursive settings link", () => {
   const html = chargeManagement({ snapshot: { battery: { percent: 65, externalPower: true, watts: -18.01 }, topCPU: [] }, care: { managementEnabled: true, levels: [80, 85, 90, 95, 100], limit: 75, customMin: 20, helper: "enabled" }, menuBarDraft: ["battery"], alertDraft: { batteryHeat: true, charged: false }, preferences: { chargeManagement: true } } as ViewState);
-  expect(html).toContain('data-metric="battery" aria-checked="true"');
-  expect(html).toContain('data-action="toggle-alert-batteryHeat" aria-checked="true"');
-  expect(html).toContain("toggle-alert-charged");
+  expect(html).not.toMatch(/data-metric="battery"|toggle-alert-/);
   expect(html).toContain('id="charge-management"');
   expect(html).toContain('data-charge-input="text"');
   expect(html).toContain('data-charge-input="slider"');
