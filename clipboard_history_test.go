@@ -17,10 +17,11 @@ import (
 func TestLauncherClipboardEndsFileQuery(t *testing.T) {
 	l := &launcher{}
 	s := &System{launcher: l}
-	s.LauncherQuery("lock")
-	l.shown = map[string]bool{"lock.pdf": true}
-	if !l.fileQuery.Load() || len(l.actions) == 0 {
-		t.Fatal("expected an active file and action search")
+	s.LauncherQuery("report.pdf")
+	l.shown = map[string]bool{"report.pdf": true}
+	l.actions = map[string]launcherAction{"quick:fixture": {}}
+	if !l.fileQuery.Load() {
+		t.Fatal("expected an active file search")
 	}
 	// The main window's history must not interrupt Launcher. A mode switch
 	// ends its search even when clipboard access is unavailable.

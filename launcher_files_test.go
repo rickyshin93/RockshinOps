@@ -422,6 +422,9 @@ func TestLauncherWatchDistinguishesAncestorChecks(t *testing.T) {
 
 func TestLauncherWatchCoalescedBatches(t *testing.T) {
 	cfg, home := launcherPrivacyFixture(t)
+	if err := os.MkdirAll(filepath.Join(home, "Downloads", "reports"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	h := &fileHints{root: home, filter: fileindex.New(home, cfg.Launcher.Files["darwin"]), pending: make(map[string]bool)}
 	discover := make(chan struct{}, 1)
 	h.trackMissing(cfg.Launcher.Files["darwin"].Include, nil, discover)
@@ -435,6 +438,10 @@ func TestLauncherWatchCoalescedBatches(t *testing.T) {
 	}
 	for range 1000 {
 		h.ignore("Downloads/reports", true)
+	}
+	if runtime.GOOS == "linux" {
+		h.ignore("Documents/public-report.txt", true)
+		h.ignore("Downloads/renamed.part", true)
 	}
 	batch := func(path string) []string {
 		return h.batch([]mygo.FileEvent{{Op: mygo.FileHint, Path: path}})

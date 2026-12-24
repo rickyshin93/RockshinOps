@@ -406,7 +406,16 @@ func (h *fileHints) batch(events []mygo.FileEvent) []string {
 		for parent := p; ; parent = path.Dir(parent) {
 			if hints[parent] {
 				if p != parent {
-					dirs = append(dirs, filepath.Join(h.root, filepath.FromSlash(p)))
+					dir := filepath.Join(h.root, filepath.FromSlash(p))
+					// On Linux MyGo calls Ignore before checking whether a
+					// new watch candidate is a directory. Its parent hint
+					// already covers ordinary files and removed entries.
+					if runtime.GOOS == "linux" {
+						if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+							return true
+						}
+					}
+					dirs = append(dirs, dir)
 				}
 				return true
 			}
