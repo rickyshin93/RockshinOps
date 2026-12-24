@@ -13,8 +13,6 @@ import (
 	"rockshinops/internal/localization"
 )
 
-// Return the required helper action separately so the panel can ask for
-// approval without registering a service or changing the charge limit.
 func (s *System) SetBatteryLowPower(enable bool) (string, error) {
 	s.charge.mu.Lock()
 	defer s.charge.mu.Unlock()
@@ -24,6 +22,7 @@ func (s *System) SetBatteryLowPower(enable bool) (string, error) {
 	}
 	switch status := chargeHelperStatus(0); status {
 	case "off", "approval", "offline":
+		// Let the panel ask for approval without registering a service or changing the charge limit.
 		return status, nil
 	case "enabled":
 	default:

@@ -881,10 +881,6 @@ export const System = {
   scanSpace: bind<[], SpaceSummary>("System.ScanSpace", () => []),
   scanWiFi: bind<[], WiFiNetwork[]>("System.ScanWiFi", () => []),
   setActivePage: bind<[string], void>("System.SetActivePage", (page: string) => [page]),
-  /**
-   * Return the required helper action separately so the panel can ask for
-   * approval without registering a service or changing the charge limit.
-   */
   setBatteryLowPower: bind<[boolean], string>("System.SetBatteryLowPower", (enable: boolean) => [enable]),
   setCalculatorInputActive: bind<[boolean], void>("System.SetCalculatorInputActive", (active: boolean) => [active]),
   setClipboardPinned: bind<[string, boolean], void>("System.SetClipboardPinned", (id: string, pinned: boolean) => [id, pinned]),
