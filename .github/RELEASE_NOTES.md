@@ -1,14 +1,16 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.5.17
+### Changes in v0.5.18
 
-- Energy is the home for charging controls. Settings shows the current charging status and opens the power management section.
-- Battery menu bar display and battery alerts are grouped in Settings. The high-energy app list sits next to its threshold.
+- With file search enabled, Launcher now picks up new downloads, extracted files, moves and renames in the background. Open searches update automatically and keep the selected result when it is still available.
+- Fixed missed downloads at startup and after interrupted file watching. On macOS, Launcher also detects newly available iCloud Drive folders and, when enabled for this session, new WeChat download folders.
+- Reduced memory allocations during repeated renames. File changes no longer send refresh notifications to the clipboard view.
 
 ### 中文
 
-- 在能耗页面统一管理充电。设置中显示当前充电管理状态，并可跳转到电源管理。
-- 菜单栏电池显示和电池提醒统一放在设置中。高功耗应用列表与筛选阈值放在一起。
+- 启用文件搜索后，启动器会在后台更新新下载、解压、移动或改名的文件。已打开的搜索结果自动刷新，原先选中的项目仍在列表中时会保持选中。
+- 修复启动期间和监听中断后漏收新文件的问题。macOS 版能识别稍后挂载的 iCloud 云盘，也能在本次运行已开启微信文件搜索时识别新账号的接收目录。
+- 减少连续改名时的内存分配。切换到剪贴板后，文件变化不再向面板发送刷新通知。
 
 ### Upgrade notice / 升级说明
 
@@ -28,7 +30,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.5.17-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.5.18-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

@@ -55,7 +55,7 @@ const (
 type entry struct {
 	parent  int32
 	name    uint32
-	mod     uint32 // Unix seconds
+	mod     uint32 // Unix seconds for files, dirSpans index for folders
 	nameLen uint16
 	flags   uint8
 }
@@ -66,10 +66,26 @@ type spelledSpan struct {
 	count uint16
 }
 
+// Directory metadata stays out of the per-file entry. Direct indexing also
+// keeps child lookups valid while a parallel scan appends new spans.
 type dirSpan struct {
-	dir   int32
 	start int32
 	count int32
+	mod   uint32
+	dirStamp
+}
+
+// A parent hint can be the only notice for two renames in the same second.
+type dirStamp struct {
+	id   [8]byte
+	nsec uint32
+}
+
+func (ix *Index) modified(e *entry) uint32 {
+	if e.flags&flagDir != 0 {
+		return ix.dirSpans[e.mod].mod
+	}
+	return e.mod
 }
 
 type Index struct {
@@ -129,7 +145,15 @@ func (ix *Index) Roots() []string {
 func (ix *Index) Skipped(rel string) bool {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
-	return ix.skip(rel, pathBase(rel))
+	if ix.skip(rel, pathBase(rel)) {
+		return true
+	}
+	for name := range strings.SplitSeq(rel, "/") {
+		if ix.skipNames[name] {
+			return true
+		}
+	}
+	return false
 }
 
 func (ix *Index) skip(rel, name string) bool {
@@ -156,8 +180,7 @@ func directoryPrefix(root, rel string) string {
 	prefix := ""
 	for part := range strings.SplitSeq(rel, "/") {
 		current = filepath.Join(current, part)
-		info, err := os.Lstat(current)
-		if err != nil || !info.IsDir() {
+		if !realDirectory(current) {
 			break
 		}
 		prefix = join(prefix, part)
@@ -179,11 +202,23 @@ func IncludedFolders(root, pattern string) ([]string, error) {
 
 // Build indexes the root from scratch, then the included places.
 func (ix *Index) Build(ctx context.Context) error {
+	return ix.BuildWatching(ctx, nil)
+}
+
+// BuildWatching registers each root before listing it. The caller queues
+// changes until BuildWatching returns so a scan and a refresh never race.
+func (ix *Index) BuildWatching(ctx context.Context, watch func(string)) error {
 	ix.mu.Lock()
 	ix.entries, ix.names, ix.dirSpans, ix.extraChildren, ix.spelledData, ix.spelledAt, ix.visible, ix.included, ix.includedPrefixes = nil, nil, nil, nil, nil, map[int32]spelledSpan{}, 0, nil, nil
 	ix.addRaw(-1, "", 0, flagDir|flagHidden)
 	ix.mu.Unlock()
-	ix.scan(ctx, 0, ix.root, "")
+	if watch != nil {
+		watch(ix.root)
+	}
+	ix.scan(ctx, []folder{{abs: ix.root}})
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	dirs := map[string]string{}
 	for _, pattern := range ix.include {
 		found, err := IncludedFolders(ix.root, pattern)
@@ -210,7 +245,10 @@ func (ix *Index) Build(ctx context.Context) error {
 		ix.mu.Unlock()
 		if unscanned {
 			abs := dirs[rel]
-			ix.scan(ctx, idx, abs, rel)
+			if watch != nil {
+				watch(abs)
+			}
+			ix.scan(ctx, []folder{{idx: idx, abs: abs, rel: rel}})
 		}
 	}
 	if ctx.Err() == nil {
@@ -310,38 +348,16 @@ func (ix *Index) compactNames() {
 	}
 }
 
-func (ix *Index) sortDirSpans() {
-	slices.SortFunc(ix.dirSpans, func(a, b dirSpan) int {
-		if a.dir < b.dir {
-			return -1
-		}
-		if a.dir > b.dir {
-			return 1
-		}
-		return 0
-	})
-}
-
 // forEachChild visits every non-deleted direct child of parent. Call with ix.mu held.
 func (ix *Index) forEachChild(parent int32, fn func(c int32) bool) {
-	if pos, ok := slices.BinarySearchFunc(ix.dirSpans, parent, func(s dirSpan, target int32) int {
-		if s.dir < target {
-			return -1
-		}
-		if s.dir > target {
-			return 1
-		}
-		return 0
-	}); ok {
-		sp := ix.dirSpans[pos]
-		end := sp.start + sp.count
-		for c := sp.start; c < end; c++ {
-			if ix.entries[c].flags&flagDeleted != 0 {
-				continue
-			}
-			if !fn(c) {
-				return
-			}
+	if len(ix.entries) == 0 || ix.entries[parent].flags&flagDir == 0 {
+		return
+	}
+	sp := ix.dirSpans[ix.entries[parent].mod]
+	end := sp.start + sp.count
+	for c := sp.start; c < end; c++ {
+		if ix.entries[c].flags&flagDeleted == 0 && !fn(c) {
+			return
 		}
 	}
 	for _, c := range ix.extraChildren[parent] {
@@ -426,6 +442,10 @@ func inspectCase(name string) (hasUpperASCII, unicodeFold bool) {
 func (ix *Index) addRaw(parent int32, name string, mod uint32, flags uint8) int32 {
 	name = name[:min(len(name), 0xffff)]
 	e := entry{parent: parent, name: uint32(len(ix.names)), nameLen: uint16(len(name)), mod: mod, flags: flags}
+	if flags&flagDir != 0 {
+		e.mod = uint32(len(ix.dirSpans))
+		ix.dirSpans = append(ix.dirSpans, dirSpan{mod: mod})
+	}
 	ix.names = append(ix.names, name...)
 	hasUpper, unicodeFold := inspectCase(name)
 	if unicodeFold {
@@ -470,30 +490,6 @@ func (ix *Index) add(parent int32, name string, mod uint32, flags uint8) int32 {
 	return idx
 }
 
-// remove marks an entry and everything in it deleted. Call with ix.mu held.
-func (ix *Index) remove(i int32) {
-	e := &ix.entries[i]
-	if e.flags&flagDeleted != 0 {
-		return
-	}
-	if e.parent >= 0 && len(ix.extraChildren[e.parent]) > 0 {
-		children := ix.extraChildren[e.parent]
-		for k, c := range children {
-			if c == i {
-				children[k] = children[len(children)-1]
-				children = children[:len(children)-1]
-				if len(children) == 0 {
-					delete(ix.extraChildren, e.parent)
-				} else {
-					ix.extraChildren[e.parent] = children
-				}
-				break
-			}
-		}
-	}
-	ix.removeSubtree(i)
-}
-
 func (ix *Index) removeSubtree(i int32) {
 	e := &ix.entries[i]
 	if e.flags&flagDeleted != 0 {
@@ -511,17 +507,24 @@ func (ix *Index) removeSubtree(i int32) {
 	delete(ix.spelledAt, i)
 }
 
+// Only folders need an identity. Keep the listing and the index compact for
+// directories containing thousands of ordinary files.
 type item struct {
 	name string
-	mod  uint32 // Unix seconds, matching entry.mod.
-	dir  bool
+	mod  uint32 // Unix seconds.
+	dir  uint32 // One-based index in dirs, zero for files.
+}
+
+type listing struct {
+	items []item
+	dirs  []dirStamp
 }
 
 // listPortable reads a folder's files and folders, leaving out symlinks and
 // special files; a folder that can't be read lists nothing.
-func listPortable(abs string) ([]item, error) {
+func listPortable(abs string) (listing, error) {
 	entries, err := os.ReadDir(abs)
-	items := make([]item, 0, len(entries))
+	out := listing{items: make([]item, 0, len(entries))}
 	for _, d := range entries {
 		kind := d.Type()
 		if kind&fs.ModeSymlink != 0 || !kind.IsDir() && !kind.IsRegular() {
@@ -531,31 +534,45 @@ func listPortable(abs string) ([]item, error) {
 		if err != nil {
 			continue
 		}
-		items = append(items, item{name: d.Name(), mod: uint32(max(info.ModTime().Unix(), 0)), dir: kind.IsDir()})
+		it := item{name: d.Name(), mod: uint32(max(info.ModTime().Unix(), 0))}
+		if kind.IsDir() {
+			out.dirs = append(out.dirs, dirStamp{id: directoryID(info), nsec: uint32(info.ModTime().Nanosecond())})
+			it.dir = uint32(len(out.dirs))
+		}
+		out.items = append(out.items, it)
 	}
-	return items, err
+	return out, err
 }
 
 type folder struct {
 	idx      int32
 	abs, rel string
-	items    []item
+	listing
 }
 
 // scan indexes everything in a folder the index has no children for yet,
 // reading folders in parallel and adding them on this goroutine.
-func (ix *Index) scan(ctx context.Context, idx int32, abs, rel string) {
+func (ix *Index) scan(ctx context.Context, queue []folder) {
+	// Single-folder downloads and nested chains have no parallel work.
+	for len(queue) == 1 && ctx.Err() == nil {
+		f := queue[0]
+		f.listing, _ = list(f.abs)
+		queue = ix.addListing(f, queue[:0])
+	}
+	if len(queue) == 0 || ctx.Err() != nil {
+		return
+	}
 	jobs, done := make(chan folder), make(chan folder)
 	var workers sync.WaitGroup
 	for range 2 * runtime.GOMAXPROCS(0) {
 		workers.Go(func() {
 			for f := range jobs {
-				f.items, _ = list(f.abs)
+				f.listing, _ = list(f.abs)
 				done <- f
 			}
 		})
 	}
-	queue, pending := []folder{{idx: idx, abs: abs, rel: rel}}, 0
+	pending := 0
 	for (len(queue) > 0 || pending > 0) && ctx.Err() == nil {
 		var send chan folder
 		var next folder
@@ -568,36 +585,36 @@ func (ix *Index) scan(ctx context.Context, idx int32, abs, rel string) {
 			pending++
 		case f := <-done:
 			pending--
-			ix.mu.Lock()
-			start := int32(len(ix.entries))
-			for _, it := range f.items {
-				if it.dir {
-					childRel := join(f.rel, it.name)
-					if ix.skip(childRel, it.name) {
-						continue
-					}
-					c := ix.addRaw(f.idx, it.name, it.mod, flagDir)
-					queue = append(queue, folder{idx: c, abs: filepath.Join(f.abs, it.name), rel: childRel})
-				} else {
-					ix.addRaw(f.idx, it.name, it.mod, 0)
-				}
-			}
-			if count := int32(len(ix.entries)) - start; count > 0 {
-				ix.dirSpans = append(ix.dirSpans, dirSpan{dir: f.idx, start: start, count: count})
-			}
-			ix.mu.Unlock()
+			queue = ix.addListing(f, queue)
 		}
 	}
 	close(jobs)
-	go func() {
-		for range done { // let workers still sending after a cancel finish
-		}
-	}()
+	for range pending { // drain outstanding reads after cancellation
+		<-done
+	}
 	workers.Wait()
-	close(done)
+}
+
+func (ix *Index) addListing(f folder, queue []folder) []folder {
 	ix.mu.Lock()
-	ix.sortDirSpans()
+	start := int32(len(ix.entries))
+	for _, it := range f.items {
+		if it.dir != 0 {
+			childRel := join(f.rel, it.name)
+			if ix.skip(childRel, it.name) {
+				continue
+			}
+			c := ix.addRaw(f.idx, it.name, it.mod, flagDir)
+			ix.dirSpans[ix.entries[c].mod].dirStamp = f.dirs[it.dir-1]
+			queue = append(queue, folder{idx: c, abs: filepath.Join(f.abs, it.name), rel: childRel})
+		} else {
+			ix.addRaw(f.idx, it.name, it.mod, 0)
+		}
+	}
+	sp := &ix.dirSpans[ix.entries[f.idx].mod]
+	sp.start, sp.count = start, int32(len(ix.entries))-start
 	ix.mu.Unlock()
+	return queue
 }
 
 func join(rel, name string) string {
@@ -614,6 +631,37 @@ func pathBase(rel string) string { return rel[strings.LastIndexByte(rel, '/')+1:
 // changed, as a folder's does when entries are added, removed or renamed.
 // A folder the index doesn't know refreshes the nearest one it does.
 func (ix *Index) Refresh(abs string) {
+	ix.RefreshBatch(context.Background(), []string{abs})
+}
+
+// RefreshBatch applies one burst serially. A new directory is scanned with
+// its siblings once, even when the burst also names every extracted file.
+// Only additions and removals invalidate a filename search.
+func (ix *Index) RefreshBatch(ctx context.Context, dirs []string) bool {
+	ix.mu.RLock()
+	start, visible := len(ix.entries), ix.visible
+	ix.mu.RUnlock()
+	seen := make(map[int32]bool)
+	slices.Sort(dirs)
+	dirs = slices.Compact(dirs)
+	// A burst from an unpacked archive can name hundreds of paths below
+	// the same folder. Resolve their shared ancestors only once per batch.
+	var parents map[string]int32
+	if len(dirs) > 1 {
+		parents = make(map[string]int32)
+	}
+	for _, abs := range dirs {
+		if ctx.Err() != nil {
+			break
+		}
+		ix.refreshHint(ctx, abs, start, seen, parents)
+	}
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+	return len(ix.entries) != start || ix.visible != visible
+}
+
+func (ix *Index) refreshHint(ctx context.Context, abs string, start int, seen map[int32]bool, parents map[string]int32) {
 	rel, err := filepath.Rel(ix.root, filepath.Clean(abs))
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return
@@ -621,15 +669,29 @@ func (ix *Index) Refresh(abs string) {
 	ix.mu.RLock()
 	idx, known := int32(0), ""
 	if rel != "." {
-		for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
-			c, ok := ix.child(idx, part)
-			if !ok || ix.entries[c].flags&flagDir == 0 {
-				break
+		for part := range strings.SplitSeq(filepath.ToSlash(rel), "/") {
+			prefix := join(known, part)
+			c, ok := parents[prefix]
+			if !ok || ix.entries[c].flags&flagDeleted != 0 {
+				c, ok = ix.child(idx, part)
+				if !ok || ix.entries[c].flags&flagDir == 0 {
+					break
+				}
+				if parents != nil && len(prefix) < len(rel) {
+					parents[prefix] = c
+				}
 			}
-			idx, known = c, join(known, part)
+			if int(c) >= start {
+				ix.mu.RUnlock()
+				return
+			}
+			idx, known = c, prefix
 		}
 	}
 	ix.mu.RUnlock()
+	if seen[idx] {
+		return
+	}
 	if known != "" {
 		if prefix := directoryPrefix(ix.root, known); prefix != known {
 			ix.mu.RLock()
@@ -640,72 +702,120 @@ func (ix *Index) Refresh(abs string) {
 			ix.mu.RUnlock()
 		}
 	}
-	ix.refresh(idx, filepath.Join(ix.root, filepath.FromSlash(known)), known)
+	ix.refresh(ctx, idx, filepath.Join(ix.root, filepath.FromSlash(known)), known, seen)
 }
 
-func (ix *Index) refresh(idx int32, abs, rel string) {
-	if idx != 0 {
-		info, err := os.Lstat(abs)
-		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) || err == nil && !info.IsDir() {
-			ix.mu.RLock()
-			parent := ix.entries[idx].parent
-			ix.mu.RUnlock()
-			ix.refresh(parent, filepath.Dir(abs), rel[:max(strings.LastIndexByte(rel, '/'), 0)])
-			return
-		}
+func (ix *Index) refresh(ctx context.Context, idx int32, abs, rel string, seen map[int32]bool) {
+	if seen[idx] || ctx.Err() != nil {
+		return
 	}
-	items, err := list(abs)
+	seen[idx] = true
+	out, err := list(abs)
+	items := out.items
+	if idx != 0 && (os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR)) {
+		ix.mu.RLock()
+		parent := ix.entries[idx].parent
+		ix.mu.RUnlock()
+		ix.refresh(ctx, parent, filepath.Dir(abs), rel[:max(strings.LastIndexByte(rel, '/'), 0)], seen)
+		return
+	}
+	// New downloads can appear anywhere in the listing, but incremental
+	// children come last in the index. Match the original run in order,
+	// then look up only the names skipped along the way.
+	var listed map[string]int
+	next, skipped := 0, 0
 	var fresh, changed []folder
+	var removed []int32
 	ix.mu.Lock()
 	// A hidden ancestor can be browsed to reach an included folder, but its
 	// own files are still outside the index's configured scope.
 	excludedAncestor := ix.entries[idx].flags&flagHidden != 0 && ix.skip(rel, pathBase(rel))
-	existing := map[string]int32{}
 	ix.forEachChild(idx, func(c int32) bool {
-		existing[string(ix.nameOf(c))] = c
-		return true
-	})
-	for _, it := range items {
-		childRel := join(rel, it.name)
-		skipped := (it.dir || excludedAncestor) && ix.skip(childRel, it.name)
-		if c, ok := existing[it.name]; ok {
-			delete(existing, it.name)
-			e := &ix.entries[c]
-			hidden := e.flags&flagHidden != 0
-			switch {
-			case (e.flags&flagDir != 0) != it.dir || skipped && !hidden:
-				ix.remove(c)
-			default:
-				if it.dir && it.mod != e.mod {
-					changed = append(changed, folder{idx: c, abs: filepath.Join(abs, it.name), rel: childRel})
+		name := ix.nameOf(c)
+		for next < len(items) && items[next].name != string(name) {
+			next++
+			skipped++
+		}
+		i := next
+		if i < len(items) {
+			next++
+		} else {
+			if listed == nil && skipped != 0 {
+				listed = make(map[string]int, skipped)
+				for j, it := range items {
+					if it.name != "" {
+						listed[it.name] = j
+					}
 				}
-				e.mod = it.mod
-				continue
+			}
+			var ok bool
+			i, ok = listed[string(name)]
+			if !ok {
+				if err == nil {
+					removed = append(removed, c)
+				}
+				return true
 			}
 		}
-		if skipped {
-			continue
+		it := items[i]
+		e := &ix.entries[c]
+		if (e.flags&flagDir != 0) != (it.dir != 0) {
+			removed = append(removed, c)
+			return true
 		}
-		flags := uint8(0)
-		if it.dir {
-			flags = flagDir
+		if it.dir != 0 {
+			sp := &ix.dirSpans[e.mod]
+			stamp := out.dirs[it.dir-1]
+			if e.flags&flagHidden == 0 && stamp.id != sp.id {
+				// A moved-in tree can preserve every name and timestamp.
+				removed = append(removed, c)
+				return true
+			}
+			if it.mod != sp.mod || stamp.nsec != sp.nsec {
+				changed = append(changed, folder{idx: c, abs: filepath.Join(abs, it.name), rel: join(rel, it.name)})
+				sp.mod, sp.nsec = it.mod, stamp.nsec
+			}
+		} else {
+			e.mod = it.mod
 		}
-		c := ix.add(idx, it.name, it.mod, flags)
-		if it.dir {
-			fresh = append(fresh, folder{idx: c, abs: filepath.Join(abs, it.name), rel: childRel})
+		items[i].name = ""
+		return true
+	})
+	if len(removed) != 0 {
+		for _, c := range removed {
+			ix.removeSubtree(c)
+		}
+		// Compact once per parent, including bulk moves of incremental entries.
+		kept := slices.DeleteFunc(ix.extraChildren[idx], func(c int32) bool {
+			return ix.entries[c].flags&flagDeleted != 0
+		})
+		if len(kept) == 0 {
+			delete(ix.extraChildren, idx)
+		} else {
+			ix.extraChildren[idx] = kept
 		}
 	}
-	if err == nil {
-		for _, c := range existing {
-			ix.remove(c)
+	for _, it := range items {
+		if it.name == "" {
+			continue
+		}
+		if (it.dir != 0 || excludedAncestor) && ix.skip(join(rel, it.name), it.name) {
+			continue
+		}
+		if it.dir != 0 {
+			c := ix.add(idx, it.name, it.mod, flagDir)
+			ix.dirSpans[ix.entries[c].mod].dirStamp = out.dirs[it.dir-1]
+			fresh = append(fresh, folder{idx: c, abs: filepath.Join(abs, it.name), rel: join(rel, it.name)})
+		} else {
+			ix.add(idx, it.name, it.mod, 0)
 		}
 	}
 	ix.mu.Unlock()
-	for _, f := range fresh {
-		ix.scan(context.Background(), f.idx, f.abs, f.rel)
+	if len(fresh) != 0 {
+		ix.scan(ctx, fresh)
 	}
 	for _, f := range changed {
-		ix.refresh(f.idx, f.abs, f.rel)
+		ix.refresh(ctx, f.idx, f.abs, f.rel, seen)
 	}
 }
 
@@ -805,7 +915,7 @@ func (ix *Index) Search(query string, limit int) []Match {
 				if !ok {
 					continue
 				}
-				s += recency(now-int64(e.mod)) - min(depth, 10)
+				s += recency(now-int64(ix.modified(e))) - min(depth, 10)
 				if hidden {
 					s -= hiddenPenalty
 				}
@@ -839,7 +949,7 @@ func (ix *Index) Search(query string, limit int) []Match {
 	matches := make([]Match, len(all))
 	for k, c := range all {
 		e := &ix.entries[c.idx]
-		matches[k] = Match{Path: ix.path(c.idx), Name: string(ix.nameOf(c.idx)), Dir: e.flags&flagDir != 0, Modified: time.Unix(int64(e.mod), 0), Score: c.score}
+		matches[k] = Match{Path: ix.path(c.idx), Name: string(ix.nameOf(c.idx)), Dir: e.flags&flagDir != 0, Modified: time.Unix(int64(ix.modified(e)), 0), Score: c.score}
 	}
 	return matches
 }

@@ -14,15 +14,17 @@ import (
 
 // LauncherConfig holds the first-run launcher defaults; the user's choice is saved in launcher.json.
 type LauncherConfig struct {
-	DefaultEnabled     bool                       `json:"defaultEnabled"`
-	DefaultFiles       bool                       `json:"defaultFiles"`
-	DefaultShortcut    map[string]string          `json:"defaultShortcut"`
-	DefaultAppearance  LauncherAppearance         `json:"defaultAppearance"`
-	Files              map[string]fileindex.Rules `json:"files"`
-	FileRebuildMinutes int                        `json:"fileRebuildMinutes"`
-	UsageLimit         int                        `json:"usageLimit"`
-	UsageHalfLifeDays  int                        `json:"usageHalfLifeDays"`
-	WeChatPaths        []string                   `json:"weChatPaths"`
+	DefaultEnabled        bool                       `json:"defaultEnabled"`
+	DefaultFiles          bool                       `json:"defaultFiles"`
+	DefaultShortcut       map[string]string          `json:"defaultShortcut"`
+	DefaultAppearance     LauncherAppearance         `json:"defaultAppearance"`
+	Files                 map[string]fileindex.Rules `json:"files"`
+	FileRebuildMinutes    int                        `json:"fileRebuildMinutes"`
+	FileWatchRetrySeconds []int                      `json:"fileWatchRetrySeconds"`
+	FileResumePaths       []string                   `json:"fileResumePaths"`
+	UsageLimit            int                        `json:"usageLimit"`
+	UsageHalfLifeDays     int                        `json:"usageHalfLifeDays"`
+	WeChatPaths           []string                   `json:"weChatPaths"`
 }
 
 //go:embed rockshinops.json
@@ -157,6 +159,21 @@ func parseConfig(data []byte) (Config, error) {
 	}
 	if c.Launcher.FileRebuildMinutes <= 0 {
 		return c, fmt.Errorf("rockshinops.json: launcher.fileRebuildMinutes must be positive")
+	}
+	if len(c.Launcher.FileWatchRetrySeconds) == 0 {
+		return c, fmt.Errorf("rockshinops.json: launcher.fileWatchRetrySeconds is required")
+	}
+	previous = 0
+	for _, seconds := range c.Launcher.FileWatchRetrySeconds {
+		if seconds <= previous || seconds > 24*60*60 {
+			return c, fmt.Errorf("rockshinops.json: launcher.fileWatchRetrySeconds must increase from a positive delay up to 24 hours")
+		}
+		previous = seconds
+	}
+	for _, dir := range c.Launcher.FileResumePaths {
+		if !filepath.IsLocal(dir) || dir == "." {
+			return c, fmt.Errorf("rockshinops.json: launcher.fileResumePaths must be below the home directory")
+		}
 	}
 	if err := c.Launcher.DefaultAppearance.validate(); err != nil {
 		return c, fmt.Errorf("rockshinops.json: launcher.defaultAppearance: %w", err)

@@ -26,6 +26,7 @@ import (
 // LauncherShown tells the page the panel was summoned and whether to show clipboard history.
 var LauncherShown = mygo.NewEvent[bool]("launcherShown")
 var LauncherHidden = mygo.NewEvent[bool]("launcherHidden")
+var LauncherFilesChanged = mygo.NewEvent[bool]("launcherFilesChanged")
 var LauncherAppsChanged = mygo.NewEvent[bool]("launcherAppsChanged")
 var LauncherAppearanceChanged = mygo.NewEvent[LauncherAppearance]("launcherAppearanceChanged")
 
@@ -191,19 +192,20 @@ type launcher struct {
 	panel         atomic.Pointer[mygo.Window]
 	panelVersion  atomic.Uint64
 	showClipboard atomic.Bool
+	panelVisible  atomic.Bool
+	fileQuery     atomic.Bool
 	usage         *launcherUsage
 	appsMu        sync.Mutex
 	apps          []mygo.InstalledApp
 
 	home        string // "" leaves file search off, as in tests
-	rules       fileindex.Rules
-	rebuild     time.Duration
+	fileConfig  LauncherConfig
+	resumeFiles atomic.Pointer[chan struct{}]
 	index       atomic.Pointer[fileindex.Index]
 	indexing    atomic.Bool
 	stopFiles   context.CancelFunc
 	filesDone   chan struct{}
 	weChat      bool // session only: container access must never resume at startup
-	weChatPaths []string
 	shownMu          sync.Mutex
 	actions          map[string]launcherAction
 	bluetooth        atomic.Pointer[devices.BluetoothState]
@@ -380,12 +382,12 @@ func (l *launcher) start() {
 	}
 }
 
-func newLauncher(path string, defaults launcherPrefs, home string, rules fileindex.Rules, weChatPaths []string, rebuild time.Duration) (*launcher, error) {
+func newLauncher(path string, defaults launcherPrefs, home string, cfg LauncherConfig) (*launcher, error) {
 	p, err := readLauncherPrefs(path, defaults)
 	if err != nil {
 		return nil, err
 	}
-	l := &launcher{present: presentWindow, path: path, prefs: p, unregister: mygo.GlobalShortcut.Unregister, home: home, rules: rules, weChatPaths: weChatPaths, rebuild: rebuild}
+	l := &launcher{present: presentWindow, path: path, prefs: p, unregister: mygo.GlobalShortcut.Unregister, home: home, fileConfig: cfg}
 	l.register = func(acc string) error {
 		if err := mygo.GlobalShortcut.Register(acc, l.toggle); err != nil {
 			return err
@@ -425,7 +427,9 @@ func (l *launcher) ensurePanel() {
 			}
 		})
 		panel.OnBlur(panel.Hide)
+		panel.OnShow(func() { l.panelVisible.Store(true) })
 		panel.OnHide(func() {
+			l.panelVisible.Store(false)
 			if err := LauncherHidden.Emit(panel, true); err != nil {
 				log.Printf("launcher hidden: %v", err)
 			}
@@ -677,6 +681,7 @@ func (s *System) SetLauncherAppearance(appearance LauncherAppearance) (LauncherS
 func (s *System) LauncherQuery(query string) (search LauncherSearch) {
 	scope := s.launcher.fileScope.Load()
 	actions, exclusive, message := s.quickActions(query)
+	s.launcher.fileQuery.Store(!exclusive && strings.TrimSpace(query) != "")
 	search.Message = message
 	search.Items = make([]LauncherResult, 0, launcherResults)
 	for _, item := range actions[:min(len(actions), launcherResults)] {

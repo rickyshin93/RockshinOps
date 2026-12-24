@@ -22,12 +22,13 @@ typedef struct {
     char     path[LO_BULK_PATH_SIZE];
     uint8_t *heap_out;
     int      out_count;
+    int      dir_count;
     int      out_errno;
 } lo_bulk_ctx;
 
 // lo_list_dir_ctx reads a directory with getattrlistbulk into ctx->inline_out
 // (or ctx->heap_out if larger than LO_BULK_OUT_SIZE).
-// Packed record format: [uint16 nameLen][uint8 isDir][uint32 modUnix][name bytes...]
+// Packed record format: [uint16 nameLen][uint8 isDir][uint32 modUnix][uint64 ID + uint32 nsec for dirs][name bytes...]
 // Returns:
 //   >= 0: number of packed bytes written
 //   -1:   open/read failed (errno saved to ctx->out_errno)
@@ -35,6 +36,7 @@ typedef struct {
 static int lo_list_dir_ctx(lo_bulk_ctx *ctx, const char *override_path) {
     ctx->heap_out = NULL;
     ctx->out_count = 0;
+    ctx->dir_count = 0;
     ctx->out_errno = 0;
 
     const char *path = override_path ? override_path : ctx->path;
@@ -47,7 +49,7 @@ static int lo_list_dir_ctx(lo_bulk_ctx *ctx, const char *override_path) {
     struct attrlist al;
     memset(&al, 0, sizeof(al));
     al.bitmapcount = ATTR_BIT_MAP_COUNT;
-    al.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_OBJTYPE | ATTR_CMN_MODTIME;
+    al.commonattr = ATTR_CMN_RETURNED_ATTRS | ATTR_CMN_NAME | ATTR_CMN_OBJTYPE | ATTR_CMN_MODTIME | ATTR_CMN_FILEID;
 
     uint8_t *out = ctx->inline_out;
     size_t out_len = 0;
@@ -102,13 +104,14 @@ static int lo_list_dir_ctx(lo_bulk_ctx *ctx, const char *override_path) {
                 p += sizeof(obj_type);
             }
 
-            uint32_t mod = 0;
+            uint32_t mod = 0, nsec = 0;
             if (returned.commonattr & ATTR_CMN_MODTIME) {
                 struct timespec ts;
                 memcpy(&ts, p, sizeof(ts));
                 if (ts.tv_sec > 0) {
                     mod = (uint32_t)ts.tv_sec;
                 }
+                nsec = (uint32_t)ts.tv_nsec;
                 p += sizeof(ts);
             }
 
@@ -124,7 +127,9 @@ static int lo_list_dir_ctx(lo_bulk_ctx *ctx, const char *override_path) {
                 continue;
             }
 
-            size_t need = 7 + name_len;
+            uint8_t is_dir = (obj_type == VDIR) ? 1 : 0;
+            size_t header = is_dir ? 19 : 7;
+            size_t need = header + name_len;
             if (out_len + need > out_cap) {
                 size_t next_cap = out_cap ? out_cap * 2 : 1024;
                 while (next_cap < out_len + need) {
@@ -149,11 +154,19 @@ static int lo_list_dir_ctx(lo_bulk_ctx *ctx, const char *override_path) {
                 on_heap = 1;
             }
             uint16_t nl = (uint16_t)name_len;
-            uint8_t is_dir = (obj_type == VDIR) ? 1 : 0;
             memcpy(out + out_len, &nl, 2);
             out[out_len + 2] = is_dir;
             memcpy(out + out_len + 3, &mod, 4);
-            memcpy(out + out_len + 7, name, name_len);
+            if (is_dir) {
+                ctx->dir_count++;
+                uint64_t id = 0;
+                if (returned.commonattr & ATTR_CMN_FILEID) {
+                    memcpy(&id, p, sizeof(id));
+                }
+                memcpy(out + out_len + 7, &id, sizeof(id));
+                memcpy(out + out_len + 15, &nsec, sizeof(nsec));
+            }
+            memcpy(out + out_len + header, name, name_len);
             out_len += need;
             total++;
         }
@@ -205,7 +218,7 @@ func releaseBulkCtx(ctx *C.lo_bulk_ctx) {
 
 // list reads a folder's regular files and subdirectories using macOS
 // getattrlistbulk to fetch names, types and mtimes in a single batched syscall.
-func list(abs string) ([]item, error) {
+func list(abs string) (listing, error) {
 	ctx := acquireBulkCtx()
 	defer releaseBulkCtx(ctx)
 
@@ -224,14 +237,14 @@ func list(abs string) ([]item, error) {
 		return listPortable(abs)
 	}
 	if n < 0 {
-		return nil, syscall.Errno(ctx.out_errno)
+		return listing{}, syscall.Errno(ctx.out_errno)
 	}
 	outCount := int(ctx.out_count)
 	if outCount == 0 {
 		if ctx.heap_out != nil {
 			C.free(unsafe.Pointer(ctx.heap_out))
 		}
-		return nil, nil
+		return listing{}, nil
 	}
 	var raw []byte
 	if ctx.heap_out != nil {
@@ -241,25 +254,34 @@ func list(abs string) ([]item, error) {
 		raw = unsafe.Slice((*byte)(unsafe.Pointer(&ctx.inline_out[0])), int(n))
 	}
 
-	items := make([]item, outCount)
+	out := listing{items: make([]item, outCount), dirs: make([]dirStamp, int(ctx.dir_count))}
 	// Copy all names into one shared string backing to avoid per-entry string allocations.
-	nameBytes := int(n) - outCount*7
+	nameBytes := int(n) - outCount*7 - len(out.dirs)*12
 	nameBuf := make([]byte, nameBytes)
 	namePos := 0
-	itemIdx := 0
-	for pos := 0; pos < len(raw); {
+	var dirIdx uint32
+	pos := 0
+	for i := range out.items {
 		nl := int(binary.LittleEndian.Uint16(raw[pos:]))
 		isDir := raw[pos+2] != 0
 		mod := binary.LittleEndian.Uint32(raw[pos+3:])
-		copy(nameBuf[namePos:], raw[pos+7:pos+7+nl])
-		items[itemIdx] = item{
+		pos += 7
+		var dir uint32
+		if isDir {
+			copy(out.dirs[dirIdx].id[:], raw[pos:pos+8])
+			out.dirs[dirIdx].nsec = binary.LittleEndian.Uint32(raw[pos+8:])
+			dirIdx++
+			dir = dirIdx
+			pos += 12
+		}
+		copy(nameBuf[namePos:], raw[pos:pos+nl])
+		out.items[i] = item{
 			name: unsafe.String(&nameBuf[namePos], nl),
 			mod:  mod,
-			dir:  isDir,
+			dir:  dir,
 		}
 		namePos += nl
-		itemIdx++
-		pos += 7 + nl
+		pos += nl
 	}
-	return items[:itemIdx], nil
+	return out, nil
 }

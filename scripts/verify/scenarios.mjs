@@ -272,9 +272,46 @@ export const panels = {
       await waitForCall(page, "LauncherPanelState");
       assert.equal(await page.evaluate(() => window.fixture.calls.some(c => c.name === "LauncherQuery" || c.name === "LauncherSettings")), false);
       await page.evaluate(() => window.fixture.emit("launcherShown", false));
-      await input.fill("a");
+      await input.fill("at");
       const selected = page.locator("#launcher-results [aria-selected=true]");
       assert.match(await selected.innerText(), /Atlas/);
+      await input.press("ArrowDown");
+      assert.match(await selected.innerText(), /Beacon/);
+      await page.evaluate(() => {
+        window.fixture.launcherItems = [
+          { id: "file:/Downloads/atlas.pdf", title: "atlas.pdf", path: "/Downloads/atlas.pdf", subtitle: "~/Downloads", kind: "file" },
+          { id: "app:/Applications/Atlas.app", title: "Atlas", path: "/Applications/Atlas.app", subtitle: "Demo", kind: "app" },
+          { id: "app:/Applications/Beacon.app", title: "Beacon", path: "/Applications/Beacon.app", subtitle: "Demo", kind: "app" },
+        ];
+        window.fixture.emit("launcherFilesChanged", true);
+      });
+      await page.locator('#launcher-results [data-kind="file"]').filter({ hasText: "atlas.pdf" }).waitFor({ timeout: 2000 });
+      assert.match(await selected.innerText(), /Beacon/);
+      await page.evaluate(() => {
+        window.fixture.launcherItems = undefined;
+        window.fixture.emit("launcherFilesChanged", true);
+      });
+      await page.locator('#launcher-results [data-kind="file"]').waitFor({ state: "detached" });
+      assert.match(await selected.innerText(), /Beacon/);
+      const unchanged = await page.evaluate(async () => {
+        const queries = () => window.fixture.calls.filter(c => c.name === "LauncherQuery").length;
+        const before = queries();
+        let mutations = 0;
+        const observer = new MutationObserver(records => { mutations += records.length; });
+        observer.observe(document.querySelector("#launcher"), { attributes: true, childList: true, subtree: true });
+        for (let i = 0; i < 100; i++) window.fixture.emit("launcherFilesChanged", true);
+        await new Promise(requestAnimationFrame);
+        observer.disconnect();
+        return { queries: queries() - before, mutations };
+      });
+      assert.deepEqual(unchanged, { queries: 1, mutations: 0 }, "Unchanged results should leave the panel untouched");
+      await page.evaluate(() => window.fixture.holdLauncherQuery());
+      await input.fill("a");
+      await page.evaluate(() => {
+        window.fixture.emit("launcherFilesChanged", true);
+        window.fixture.releaseLauncherQuery();
+      });
+      await selected.filter({ hasText: "Atlas" }).waitFor();
       await input.press("ArrowDown");
       assert.match(await selected.innerText(), /Beacon/);
       const restored = await page.evaluate(() => {
@@ -288,9 +325,13 @@ export const panels = {
       });
       assert.ok(restored, "Reopen should restore the field and first row before search finishes");
       await input.press("ArrowDown");
+      await page.evaluate(() => window.fixture.emit("launcherFilesChanged", true));
       await input.press("Enter");
       assert.equal(await page.evaluate(() => window.fixture.calls.some(c => c.name === "LauncherOpen")), false);
-      await page.evaluate(() => window.fixture.releaseLauncherQuery());
+      await page.evaluate(() => {
+        for (let i = 0; i < 100; i++) window.fixture.emit("launcherFilesChanged", true);
+        window.fixture.releaseLauncherQuery();
+      });
       assert.deepEqual(await waitForCall(page, "LauncherOpen"), ["app:/Applications/Beacon.app", "open"]);
       await page.evaluate(() => {
         window.fixture.holdLauncherQuery();
@@ -313,6 +354,43 @@ export const panels = {
       await input.press("Enter");
       assert.deepEqual(await opens(), ["app:/Applications/Beacon.app", "file:/a.txt", "file:/a.txt"]);
       await page.evaluate(() => {
+        window.fixture.holdLauncherQuery();
+        window.fixture.emit("launcherFilesChanged", true);
+      });
+      await selected.click();
+      assert.equal((await opens()).length, 3, "Click must wait for an in-flight result refresh");
+      await page.evaluate(() => window.fixture.releaseLauncherQuery());
+      await page.waitForFunction(() => window.fixture.calls.filter(c => c.name === "LauncherOpen").length === 4);
+      assert.equal((await opens()).at(-1), "file:/a.txt");
+      await page.evaluate(() => {
+        window.fixture.holdLauncherQuery();
+        window.fixture.emit("launcherFilesChanged", true);
+      });
+      await selected.click();
+      await page.evaluate(() => {
+        window.fixture.launcherItems = undefined;
+        window.fixture.releaseLauncherQuery();
+      });
+      await selected.filter({ hasText: "Atlas" }).waitFor();
+      assert.equal((await opens()).length, 4, "Click must not open a replacement row");
+      // A temporary download can be renamed while macOS hides the panel to
+      // open it. A failed handoff restores the panel without a shown event.
+      await page.evaluate(() => {
+        window.fixture.launcherItems = [{ id: "file:/a.part", title: "a.part", subtitle: "/", path: "/a.part", kind: "file" }];
+        window.fixture.emit("launcherFilesChanged", true);
+      });
+      await selected.filter({ hasText: "a.part" }).waitFor();
+      await page.evaluate(() => {
+        window.fixture.failLauncherOpen = true;
+        window.fixture.launcherItems = [{ id: "file:/a.pdf", title: "a.pdf", subtitle: "/", path: "/a.pdf", kind: "file" }];
+      });
+      await input.press("Enter");
+      await selected.filter({ hasText: "a.pdf" }).waitFor();
+      assert.equal(await page.locator("#launcher-empty").isVisible(), true, "Keep the failed open message");
+      assert.equal((await opens()).at(-1), "file:/a.part", "Never open the renamed file automatically");
+      await page.evaluate(() => {
+        window.fixture.failLauncherOpen = false;
+        window.fixture.launcherItems = undefined;
         window.fixture.emit("launcherHidden", true);
         window.fixture.emit("launcherShown", true);
       });

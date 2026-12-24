@@ -82,7 +82,7 @@ func (u *launcherUsage) weights(now time.Time) map[string]int {
 }
 
 func (l *launcher) privateFile(path string) bool {
-	for _, pattern := range l.weChatPaths {
+	for _, pattern := range l.fileConfig.WeChatPaths {
 		root, _, _ := strings.Cut(pattern, "*")
 		if strings.HasPrefix(path, filepath.Join(l.home, filepath.FromSlash(root))+string(filepath.Separator)) {
 			return true

@@ -377,7 +377,7 @@ func main() {
 	service.startup = newStartupSettings(configDir)
 	service.launcher, err = newLauncher(filepath.Join(configDir, "launcher.json"),
 		launcherPrefs{Enabled: cfg.Launcher.DefaultEnabled, Files: cfg.Launcher.DefaultFiles, Shortcut: cfg.Launcher.DefaultShortcut[runtime.GOOS], Appearance: cfg.Launcher.DefaultAppearance},
-		home, cfg.Launcher.Files[runtime.GOOS], cfg.Launcher.WeChatPaths, time.Duration(cfg.Launcher.FileRebuildMinutes)*time.Minute)
+		home, cfg.Launcher)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -546,6 +546,7 @@ func main() {
 		mygo.Power.OnLockScreen(verifyAwake)
 		mygo.Power.OnUnlockScreen(verifyAwake)
 		mygo.Power.OnResume(func() {
+			service.launcher.resumeIndexing()
 			service.displays.Invalidate()
 			verifyAwake()
 			go service.refresh(true)

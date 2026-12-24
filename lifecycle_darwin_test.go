@@ -12,7 +12,6 @@ import (
 
 	"github.com/ebitengine/purego/objc"
 	"github.com/egoist/mygo"
-	"rockshinops/internal/fileindex"
 )
 
 // A subprocess runs the real AppKit loop on its main thread. A unit test of
@@ -38,7 +37,7 @@ func runLauncherLifecycle(lazyStartup bool) {
 		l := &launcher{present: showInactive}
 		if lazyStartup {
 			var err error
-			l, err = newLauncher(filepath.Join(os.Getenv("HOME"), "launcher.json"), launcherPrefs{Enabled: true, Shortcut: "Ctrl+Alt+Shift+F18"}, "", fileindex.Rules{}, nil, time.Hour)
+			l, err = newLauncher(filepath.Join(os.Getenv("HOME"), "launcher.json"), launcherPrefs{Enabled: true, Shortcut: "Ctrl+Alt+Shift+F18"}, "", LauncherConfig{})
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				os.Exit(2)

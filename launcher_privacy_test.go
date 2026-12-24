@@ -68,7 +68,7 @@ func TestLauncherWeChatRequiresSessionOptIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	makeLauncher := func() *launcher {
-		l, err := newLauncher(prefsPath, launcherPrefs{}, home, cfg.Launcher.Files["darwin"], cfg.Launcher.WeChatPaths, time.Hour)
+		l, err := newLauncher(prefsPath, launcherPrefs{}, home, cfg.Launcher)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,7 +164,7 @@ func TestLauncherWeChatUnavailableDoesNotEnable(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS WeChat integration")
 	}
-	l := &launcher{home: t.TempDir(), prefs: launcherPrefs{Enabled: true, Files: true}, weChatPaths: []string{"Library/Containers/wechat/*/file"}}
+	l := &launcher{home: t.TempDir(), prefs: launcherPrefs{Enabled: true, Files: true}, fileConfig: LauncherConfig{WeChatPaths: []string{"Library/Containers/wechat/*/file"}}}
 	if err := l.setWeChat(true); err == nil {
 		t.Fatal("missing WeChat directory reported success")
 	}

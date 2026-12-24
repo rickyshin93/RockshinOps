@@ -914,6 +914,7 @@ export const events = {
   /** LauncherShown tells the page the panel was summoned and whether to show clipboard history. */
   launcherShown: event<boolean>("launcherShown"),
   launcherHidden: event<boolean>("launcherHidden"),
+  launcherFilesChanged: event<boolean>("launcherFilesChanged"),
   launcherAppsChanged: event<boolean>("launcherAppsChanged"),
   launcherAppearanceChanged: event<LauncherAppearance>("launcherAppearanceChanged"),
   metricsChanged: event<Snapshot>("metricsChanged"),

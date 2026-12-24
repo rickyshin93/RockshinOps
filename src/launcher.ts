@@ -44,6 +44,7 @@ let results: LauncherResult[] = [];
 let selected = 0;
 let request = Promise.resolve();
 let operation = request;
+let refreshFor: Promise<void> | undefined;
 let displayed: Promise<void>;
 let displayedQuery = "";
 let feedback = "";
@@ -176,7 +177,7 @@ function row(r: LauncherResult): HTMLLIElement {
   li.addEventListener("click", event => {
     selectRow(Number(li.dataset.index));
     input.focus();
-    void open(modifier(event) ? "reveal" : "open", event.shiftKey);
+    if (!clipboardMode || displayed === request) void open(modifier(event) ? "reveal" : "open", r.id, event.shiftKey);
   });
   return li;
 }
@@ -229,16 +230,19 @@ function updateRow(element: HTMLLIElement, index: number) {
   markRow(element, index === selected);
 }
 
+function sameRow(a: LauncherResult, b: LauncherResult) {
+  return a.id === b.id && a.kind === b.kind && a.title === b.title && a.subtitle === b.subtitle && a.path === b.path
+    && a.action === b.action && a.approximate === b.approximate && a.grouping === b.grouping
+    && a.clipboardImage === b.clipboardImage && a.clipboardImageText === b.clipboardImageText;
+}
+
 function renderRows() {
   const previous = resultRows;
   resultRows = new Map();
   const removed = new Set(list.children);
   for (const item of results) {
     const cached = previous.get(item.id);
-    const element = cached && cached.item.title === item.title && cached.item.subtitle === item.subtitle
-      && cached.item.action === item.action && cached.item.approximate === item.approximate && cached.item.grouping === item.grouping
-      ? cached.element
-      : row(item);
+    const element = cached && sameRow(cached.item, item) ? cached.element : row(item);
     resultRows.set(item.id, { item, element });
     removed.delete(element);
   }
@@ -299,8 +303,9 @@ function render() {
   });
 }
 
-function search(preserveSelection = false) {
+function search(preserveSelection = false, openFailure = "") {
   const wasConfirming = !!confirming;
+  const previousFeedback = feedback;
   confirming = renderedConfirmation = "";
   refreshingClipboard = clipboardMode && preserveSelection;
   feedback = "";
@@ -312,11 +317,12 @@ function search(preserveSelection = false) {
     if (next !== request) return;
     const found = await (clipboard ? System.launcherClipboardQuery(query) : System.launcherQuery(query));
     if (next !== request) return;
-    const moved = displayedQuery === query && selected !== initialSelection;
-    const selectedId = preserveSelection || moved ? results[selected]?.id : undefined;
+    const keepSelection = displayedQuery === query && (preserveSelection || selected !== initialSelection);
+    const selectedId = keepSelection ? results[selected]?.id : undefined;
+    const previous = results;
     results = found.items;
     pasteTarget = found.pasteTarget;
-    feedback = found.message ?? "";
+    feedback = openFailure || found.message || "";
     clipboardStatus = found.clipboardStatus;
     clipboardCount = found.clipboardCount ?? 0;
     clipboardPinnedCount = found.clipboardPinnedCount ?? 0;
@@ -325,11 +331,13 @@ function search(preserveSelection = false) {
       console.error(found.calculatorError);
       feedback = "无法读取计算器设置，应用和文件仍可搜索。";
     }
-    selected = Math.max(0, selectedId ? results.findIndex(item => item.id === selectedId) : 0);
-    waitForPointer();
     refreshingClipboard = false;
     displayed = next;
+    if (preserveSelection && !clipboard && displayedQuery === query && previousFeedback === feedback
+      && previous.length === results.length && results.every((item, i) => sameRow(previous[i]!, item))) return;
     displayedQuery = query;
+    selected = Math.max(0, selectedId ? results.findIndex(item => item.id === selectedId) : 0);
+    waitForPointer();
     render();
     if (selected > 0) list.children[selected]?.scrollIntoView({ block: "nearest" });
     else resultsScroll.scrollTop = 0;
@@ -347,11 +355,13 @@ function search(preserveSelection = false) {
   operation = next;
 }
 
-async function open(action: "open" | "reveal" | "copy", shift = false, confirmedAtKeyDown = "") {
-  if (opening || displayed !== request || !visible) return;
-  const r = results[selected];
-  if (!r || (r.kind === "clipboard" && clipboardBusy)) return;
+async function open(action: "open" | "reveal" | "copy", intended: string | undefined, shift = false, confirmedAtKeyDown = "") {
   const current = request;
+  // A live refresh can reorder or replace the row the user just chose.
+  await current;
+  if (opening || current !== request || displayed !== current || !visible) return;
+  const r = results[selected];
+  if (!r || (intended && r.id !== intended) || (r.kind === "clipboard" && clipboardBusy)) return;
   let resultAction: string = action;
   if (r.kind === "calculation") resultAction = action === "reveal" ? "calculator" : "copy";
   if (r.kind === "conversion") resultAction = "copy";
@@ -385,6 +395,8 @@ async function open(action: "open" | "reveal" | "copy", shift = false, confirmed
       else if (r.id.startsWith("quick:")) feedback = reason instanceof Error ? reason.message : "操作失败，请重新搜索。";
       else feedback = r.kind === "calculation" ? "计算器操作失败，请重试。" : r.kind === "clipboard" ? "无法复制这条记录，请重新搜索。" : "无法打开启动器结果，请重试。";
       render();
+      // A download may have been renamed while the panel was hidden for handoff.
+      if (visible && resultAction === "open" && (r.kind === "file" || r.kind === "folder")) search(true, feedback);
     }
   } finally { if (opening === pending) opening = null; }
 }
@@ -460,17 +472,11 @@ input.addEventListener("keydown", event => {
   } else if (event.key === "Enter") {
     event.preventDefault();
     if (event.repeat || event.altKey || refreshingClipboard) return;
-    const confirmedAtKeyDown = renderedConfirmation;
-    const current = request;
-    // A reopened list is immediately navigable, but its refresh can replace a row.
     const intended = displayedQuery === input.value ? results[selected]?.id : undefined;
-    void current.then(() => {
-      if (current !== request || (intended && results[selected]?.id !== intended)) return;
-      void open(modifier(event) ? "reveal" : "open", event.shiftKey, confirmedAtKeyDown);
-    });
+    void open(modifier(event) ? "reveal" : "open", intended, event.shiftKey, renderedConfirmation);
   } else if (modifier(event) && event.key.toLowerCase() === "c" && input.selectionStart === input.selectionEnd && results.length) {
     event.preventDefault(); // with no text selected, copy the selected result
-    void open("copy");
+    if (!clipboardMode || displayed === request) void open("copy", results[selected]?.id);
   } else if (event.key === "Escape") {
     event.preventDefault();
     if (confirming) { confirming = ""; render(); }
@@ -498,9 +504,24 @@ events.launcherHidden.on(() => {
 events.clipboardHistoryChanged.on(() => {
   if (visible && clipboardMode && !clipboardBusy) search(true);
 });
-events.launcherAppsChanged.on(() => {
-  if (visible && !clipboardMode && !confirming && input.value.trim()) search(true);
-});
+function canRefreshSearch() {
+  return visible && !clipboardMode && !confirming && !opening && input.value.trim() !== "";
+}
+
+function refreshSearch() {
+  if (!canRefreshSearch() || refreshFor === request) return;
+  // Let the current search and any Enter waiting for it finish. A burst
+  // needs only one follow-up, and typing another query supersedes it.
+  const current = request;
+  refreshFor = current;
+  void current.then(() => queueMicrotask(() => {
+    if (refreshFor !== current) return;
+    refreshFor = undefined;
+    if (current === request && canRefreshSearch()) search(true);
+  }));
+}
+events.launcherAppsChanged.on(refreshSearch);
+events.launcherFilesChanged.on(refreshSearch);
 events.launcherAppearanceChanged.on(appearance => { applyAppearance(appearance); });
 onLocaleChange(applyLanguage);
 reduceMotion.addEventListener("change", () => positionHighlight());

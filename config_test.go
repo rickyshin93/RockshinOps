@@ -91,3 +91,28 @@ func TestDisplayKeyDefaultsAndStep(t *testing.T) {
 		}
 	}
 }
+
+func TestLauncherFileWatchConfig(t *testing.T) {
+	var values map[string]any
+	if err := json.Unmarshal(configJSON, &values); err != nil {
+		t.Fatal(err)
+	}
+	launcher := values["launcher"].(map[string]any)
+	for key, cases := range map[string][]any{
+		"fileWatchRetrySeconds": {nil, []int{0}, []int{10, 1}},
+		"fileResumePaths":       {[]string{"../external"}, []string{"."}},
+	} {
+		initial := launcher[key]
+		for _, value := range cases {
+			launcher[key] = value
+			data, err := json.Marshal(values)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := parseConfig(data); err == nil {
+				t.Errorf("accepted %s=%v", key, value)
+			}
+		}
+		launcher[key] = initial
+	}
+}

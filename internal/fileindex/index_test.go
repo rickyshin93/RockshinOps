@@ -16,7 +16,8 @@ func TestListPreservesTimestampPrecision(t *testing.T) {
 	root := t.TempDir()
 	modified := time.Now().Add(-time.Hour)
 	write(t, filepath.Join(root, "report.txt"), modified)
-	items, err := list(root)
+	out, err := list(root)
+	items := out.items
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,5 +322,94 @@ func TestIndexSkipsRedirectedAncestors(t *testing.T) {
 	}
 	if got := ix.Search("before.txt", 9); len(got) != 0 {
 		t.Errorf("refresh retained removed files: %+v", got)
+	}
+}
+
+func TestRefreshBatchInvalidatesNamesOnce(t *testing.T) {
+	root := t.TempDir()
+	ix := built(t, root)
+	dir := filepath.Join(root, "Downloads")
+	file := filepath.Join(dir, "invoice.pdf")
+	write(t, file, time.Now())
+	dirs := []string{dir, root, dir}
+	if !ix.RefreshBatch(t.Context(), dirs) || ix.Len() != 2 {
+		t.Fatalf("overlapping hints yielded %d entries", ix.Len())
+	}
+	write(t, file, time.Now().Add(time.Minute))
+	if ix.RefreshBatch(t.Context(), dirs) {
+		t.Fatal("content writes should not invalidate filename results")
+	}
+	if err := os.Rename(file, filepath.Join(dir, "final.pdf")); err != nil {
+		t.Fatal(err)
+	}
+	if !ix.RefreshBatch(t.Context(), dirs) || ix.Len() != 2 || len(ix.Search("final", 2)) != 1 {
+		t.Fatal("rename with an unchanged count was missed")
+	}
+	if ix.RefreshBatch(t.Context(), dirs) {
+		t.Fatal("unchanged hints invalidated the results again")
+	}
+}
+
+func TestRefreshBatchNestedRenameWithinSecond(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "Downloads")
+	dir := filepath.Join(parent, "Archive")
+	before, after := filepath.Join(dir, "invoice.pdf.crdownload"), filepath.Join(dir, "invoice.pdf")
+	mod := time.Now().Add(-time.Hour).Truncate(time.Second)
+	write(t, before, mod)
+	setTime := func(at time.Time) time.Time {
+		t.Helper()
+		if err := os.Chtimes(dir, at, at); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.ModTime()
+	}
+	initial := setTime(mod)
+	ix := built(t, root)
+	if err := os.Rename(before, after); err != nil {
+		t.Fatal(err)
+	}
+	if current := setTime(mod.Add(300 * time.Millisecond)); current.Equal(initial) || current.Unix() != initial.Unix() {
+		t.Skip("filesystem lacks sub-second directory timestamps")
+	}
+	if !ix.RefreshBatch(t.Context(), []string{parent}) {
+		t.Fatal("parent hint missed a nested rename in the same second")
+	}
+	if _, ok := ix.Indexed(after); !ok || len(ix.Search("crdownload", 1)) != 0 {
+		t.Fatal("nested download did not replace the temporary name")
+	}
+}
+
+func TestRefreshReplacedDirectoryWithPreservedTime(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "Downloads")
+	old := filepath.Join(parent, "Report")
+	next := filepath.Join(root, ".git", "incoming")
+	mod := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for dir, name := range map[string]string{old: "former.txt", next: "replacement.txt"} {
+		write(t, filepath.Join(dir, "nested", name), mod)
+		for _, path := range []string{dir, filepath.Join(dir, "nested")} {
+			if err := os.Chtimes(path, mod, mod); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	ix := built(t, root)
+	if err := os.Rename(old, filepath.Join(root, ".git", "outgoing")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, old); err != nil {
+		t.Fatal(err)
+	}
+	ix.Refresh(parent)
+	if _, ok := ix.Indexed(filepath.Join(old, "nested", "replacement.txt")); !ok || len(ix.Search("former", 2)) != 0 {
+		t.Fatal("same-name directory replacement left stale descendants")
+	}
+	if got := ix.Search("Report", 2); len(got) != 1 || !got[0].Dir || !got[0].Modified.Equal(mod) {
+		t.Fatalf("directory timestamp lost: %+v", got)
 	}
 }

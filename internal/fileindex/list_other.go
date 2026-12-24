@@ -2,6 +2,6 @@
 
 package fileindex
 
-func list(abs string) ([]item, error) {
+func list(abs string) (listing, error) {
 	return listPortable(abs)
 }

@@ -445,6 +445,11 @@ func (s clipboardStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *System) LauncherClipboardQuery(query string) (LauncherSearch, error) {
+	l := s.launcher
+	l.fileQuery.Store(false)
+	l.shownMu.Lock()
+	l.shown, l.actions = nil, nil
+	l.shownMu.Unlock()
 	return s.clipboardQuery(query, launcherResults, false)
 }
 

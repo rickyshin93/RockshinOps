@@ -14,7 +14,7 @@ The main WebView uses `#navigation [data-page]` to select a page. `src/main.ts` 
 | Quick Cleanup, space and trash | `cleanup` | `src/cleanup-view.tsx`, `src/space-view.tsx`, `cleanup.go`, `space.go` |
 | Menu bar and native tray | `menubar`, `.menu-strip[data-section="visible"] [data-toggle]` for the expand arrow, native status item | `src/menu-bar-view.tsx`, `src/menu-bar-layout.ts`, `internal/menubar/native_darwin.m`, `menu_bar.go`, `tray_publisher.go`, `desktop_tray.go`, `desktop.go` |
 | Keep Awake (macOS) | Tray → Keep Awake → Automatic Sessions… or Keep Awake with Lid Closed… during a session. End Current Session in either menu. | `keep_awake.go`, `keep_awake_rules.go`, `keep_awake_darwin.go`, `keep_awake_darwin.m`, `keep_awake_lid*.go` |
-| Launcher | `launcher` settings, shortcut opens `launcher.html`, `#launcher-input`, `[data-kind]`, Enter confirms, Esc cancels | `src/launcher.ts`, `launcher.go`, `launcher_actions.go`, `launcher_conversion.go`, `launcher_usage.go`, `internal/fileindex/` |
+| Launcher | `launcher` settings, shortcut opens `launcher.html`, `#launcher-input`, `[data-kind]`, Enter confirms, Esc cancels | `src/launcher.ts`, `launcher.go`, `launcher_files.go`, `internal/fileindex/`, `launcher_actions.go`, `launcher_conversion.go`, `launcher_usage.go` |
 | Clipboard and calculator | `clipboard`, Launcher ⌘4, `[data-clipboard-paste]`, `[data-clipboard-plain]`, `calculator` | `src/clipboard-view.ts`, `src/main.ts`, `src/calculator-view.tsx`, `clipboard_history.go`, `clipboard_paste*.go`, `clipboard_paste_darwin.m`, `calculator.go` |
 | Machine and preferences | `about`, `settings` | `src/views.ts`, `src/settings-view.tsx`, `preferences.go` |
 | Silent alerts | `settings` → `#alerts-title`, `[data-action^="toggle-alert-"]` for CPU, disk and battery drain, plus `charged` and `batteryHeat` on Macs with a battery | `src/settings-view.tsx`, `alerts.go`, `internal/metrics/monitor.go`, `rockshinops.json` |
@@ -31,6 +31,8 @@ Run the desktop with `bun run dev`. Check chart and sensor behavior with `bun te
 Check battery care with `bun run verify:browser energy battery-panel settings`, `sh scripts/go.sh test -race . -run 'Battery|Charge|SMC|AppEnergy|Preferences' -count=1` and `bun test tests/battery-care.test.ts tests/battery-popup.test.ts tests/metrics-view.test.ts tests/i18n.test.ts tests/settings-alerts.test.tsx`. These tests use simulated batteries, including the native helper and one-shot script. `bun run build:local` verifies both app and helper signatures. Check approval, repeated writes, idle exit and removal on an installed, approved build. Check the system setting, physical charging, unplug, wake and Quit separately on authorized hardware.
 
 Check Keep Awake with `sh scripts/go.sh test . -run "Awake|IdleSleepAssertion|Lid" -count=1`. Lid tests substitute an in-memory power setting. For device acceptance, inspect `pmset -g assertions` and `pmset -g` before and after ending a session, including while the main window is hidden.
+
+Check live filename updates with `sh scripts/go.sh test . ./internal/fileindex -run "LauncherLive|LauncherWatch|LauncherResume|LauncherClipboardEnds|RefreshBatch|RefreshReplaced" -count=1` and `bun run verify:browser launcher launcher-panel`.
 
 Check Launcher and Clipboard with `sh scripts/go.sh test . -run "Launcher|Clipboard" -count=1` and `bun test tests/clipboard-actions.test.ts tests/launcher-settings.test.tsx tests/i18n.test.ts`. Verify actual focus handoff in an isolated macOS editor separately.
 

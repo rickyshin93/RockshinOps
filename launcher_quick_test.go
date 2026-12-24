@@ -54,7 +54,7 @@ func TestLauncherConversions(t *testing.T) {
 func TestLauncherUsageScopeRankingAndPersistence(t *testing.T) {
 	home := t.TempDir()
 	cfg := LauncherConfig{UsageLimit: 3, UsageHalfLifeDays: 7}
-	l := &launcher{home: home, usage: loadLauncherUsage(t.TempDir(), cfg), weChatPaths: []string{"Library/private/*/files"}, apps: []mygo.InstalledApp{
+	l := &launcher{home: home, usage: loadLauncherUsage(t.TempDir(), cfg), fileConfig: LauncherConfig{WeChatPaths: []string{"Library/private/*/files"}}, apps: []mygo.InstalledApp{
 		{Name: "Re", Path: "/Applications/Re.app"}, {Name: "Redwood", Path: "/Applications/Redwood.app"},
 	}}
 	for i := range 18 {

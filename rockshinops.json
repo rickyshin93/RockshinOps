@@ -85,6 +85,8 @@
       "separation": "clear"
     },
     "fileRebuildMinutes": 360,
+    "fileWatchRetrySeconds": [1, 5, 30, 300],
+    "fileResumePaths": ["Downloads", "Desktop", "Documents"],
     "usageLimit": 128,
     "usageHalfLifeDays": 7,
     "weChatPaths": ["Library/Containers/com.tencent.xinWeChat/Data/Documents/xwechat_files/*/msg/file"],

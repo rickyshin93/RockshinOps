@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 var home = flag.Bool("home", false, "measure indexing and search on the current user's home folder")
@@ -49,7 +50,7 @@ func TestHome(t *testing.T) {
 	runtime.ReadMemStats(&after)
 	t.Logf("entries %d, build %v, heap %.1f MB, included %v", ix.Len(), built.Round(time.Millisecond), float64(after.HeapAlloc-before.HeapAlloc)/1e6, ix.Roots()[1:])
 	t.Logf("breakdown: entries=%.1fMB names=%.1fMB dirSpans=%.1fMB(%d) extraDirs=%d spelledData=%.1fMB spelledKeys=%d",
-		float64(cap(ix.entries)*16)/1e6, float64(cap(ix.names))/1e6, float64(cap(ix.dirSpans)*12)/1e6,
+		float64(cap(ix.entries)*16)/1e6, float64(cap(ix.names))/1e6, float64(cap(ix.dirSpans)*int(unsafe.Sizeof(dirSpan{})))/1e6,
 		len(ix.dirSpans), len(ix.extraChildren), float64(cap(ix.spelledData))/1e6, len(ix.spelledAt))
 
 	var took []time.Duration

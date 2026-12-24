@@ -11,7 +11,6 @@ import (
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 	"github.com/egoist/mygo"
-	"rockshinops/internal/fileindex"
 	"rockshinops/internal/localization"
 	"rockshinops/internal/menubar"
 	"rockshinops/internal/metrics"
@@ -277,7 +276,7 @@ func verifyShortcuts() {
 	const key = "Ctrl+Alt+Shift+F18"
 	const other = "Ctrl+Alt+Shift+F19"
 	prefs := launcherPrefs{Enabled: true, Shortcut: key}
-	l, err := newLauncher(filepath.Join(os.Getenv("HOME"), "launcher.json"), prefs, "", fileindex.Rules{}, nil, time.Hour)
+	l, err := newLauncher(filepath.Join(os.Getenv("HOME"), "launcher.json"), prefs, "", LauncherConfig{})
 	requireNative(err == nil, "launcher: %v", err)
 	l.present = showInactive
 	l.start()
@@ -289,9 +288,9 @@ func verifyShortcuts() {
 	requireNative(err == nil && registered(key), "saving the same shortcut in another modifier order: %v", err)
 	sendLauncherEvent(1)
 	panel := l.panel.Load()
-	requireNative(panel != nil && panel.IsVisible(), "hotkey did not show Launcher")
+	requireNative(panel != nil && panel.IsVisible() && l.panelVisible.Load(), "hotkey did not show Launcher")
 	sendLauncherEvent(1)
-	requireNative(!panel.IsVisible(), "second hotkey did not hide Launcher")
+	requireNative(!panel.IsVisible() && !l.panelVisible.Load(), "second hotkey did not hide Launcher")
 
 	prefs.Shortcut = other
 	_, err = l.set(prefs)

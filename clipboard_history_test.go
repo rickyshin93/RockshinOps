@@ -14,6 +14,31 @@ import (
 	"unicode/utf8"
 )
 
+func TestLauncherClipboardEndsFileQuery(t *testing.T) {
+	l := &launcher{}
+	s := &System{launcher: l}
+	s.LauncherQuery("lock")
+	l.shown = map[string]bool{"lock.pdf": true}
+	if !l.fileQuery.Load() || len(l.actions) == 0 {
+		t.Fatal("expected an active file and action search")
+	}
+	// The main window's history must not interrupt Launcher. A mode switch
+	// ends its search even when clipboard access is unavailable.
+	if _, err := s.ClipboardHistory("note"); !errors.Is(err, errors.ErrUnsupported) || !l.fileQuery.Load() {
+		t.Fatalf("main window history changed Launcher state: %v", err)
+	}
+	if _, err := s.LauncherClipboardQuery("note"); !errors.Is(err, errors.ErrUnsupported) {
+		t.Fatal(err)
+	}
+	if l.fileQuery.Load() || len(l.shown) != 0 || len(l.actions) != 0 {
+		t.Errorf("clipboard kept file updates=%v, files=%d, actions=%d", l.fileQuery.Load(), len(l.shown), len(l.actions))
+	}
+	s.LauncherQuery("report.pdf")
+	if !l.fileQuery.Load() {
+		t.Error("file updates did not resume")
+	}
+}
+
 func TestClipboardFailedCaptureKeepsHistory(t *testing.T) {
 	store := clipboardStore{dir: t.TempDir(), config: clipboardHistoryConfig{MaxEntries: 1, MaxHistoryBytes: 64}}
 	at := time.Now().Add(-time.Second)
