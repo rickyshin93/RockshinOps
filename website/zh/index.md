@@ -26,7 +26,7 @@
 
 ## 常驻菜单栏。
 
-把想看的指标放进菜单栏。关闭窗口只是隐藏，原生采样不会中断。
+关掉窗口，菜单栏里的指标照常更新。Mac 拔电后，点电池图标就能切换「低电量模式」。如果已开启充电管理，接电后同一位置会显示「充满」。
 
 ## 数据只在本机。
 
@@ -34,7 +34,7 @@
 
 ## 再深入一点，看清硬件。
 
-v0.2.12 新增 macOS 传感器与设备连接页面，集中查看硬件读数与日常连接。
+在 Mac 的「传感器」和「设备连接」页面查看温度、风扇转速和已连接的设备。
 
 ## 温度高低，变化有迹可循。
 
@@ -54,13 +54,13 @@ macOS、Windows 和 Linux 均免费。无需账户，无需订阅。
 
 RockshinOps v0.2.12 界面，使用演示数据。功能与读数因平台和硬件而异。
 
-版本 0.5.18
+版本 0.5.19
 
-- [Apple Silicon](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops-0.5.18-arm64.dmg)
-- [Intel](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops-0.5.18-amd64.dmg)
-- [安装程序 .exe](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops-setup-0.5.18-amd64.exe)
-- [Debian / Ubuntu .deb](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops_0.5.18_amd64.deb)
-- [压缩包 .tar.gz](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops-0.5.18-linux-amd64.tar.gz)
+- [Apple Silicon](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-arm64.dmg)
+- [Intel](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-amd64.dmg)
+- [安装程序 .exe](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-setup-0.5.19-amd64.exe)
+- [Debian / Ubuntu .deb](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops_0.5.19_amd64.deb)
+- [压缩包 .tar.gz](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-linux-amd64.tar.gz)
 
 使用项目证书签名，尚未公证。
 
@@ -81,6 +81,10 @@ RockshinOps v0.2.12 界面，使用演示数据。功能与读数因平台和硬
 ### 应用支持中文吗？
 
 支持。应用默认跟随系统语言。也可以在设置中选择「跟随系统」「中文」或「English」，选择后自动保存。
+
+### 如何在 Mac 上开启低电量模式？
+
+在「设置 → 菜单栏」中开启「电池」。拔掉电源，点菜单栏的电池图标或百分比，再点「低电量模式」。如果出现授权提示，点「启用助手」，在系统设置中批准后再点一次开关。开启后电量条变黄，面板会同步 macOS 的状态。接电时的电源模式保持不变。
 
 ### 可以查看源代码吗？
 

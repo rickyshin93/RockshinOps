@@ -61,7 +61,7 @@
         <a class="link" href="https://github.com/rickyshin93/RockshinOps" data-i18n="exploreSource">View on GitHub</a>
       </div>
       <p class="detected" id="detected" hidden><span id="detected-label"></span> · <a href="#download" data-i18n="otherVersions">Choose another version</a></p>
-      <p class="meta"><a href="https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.18" data-i18n="release">Version 0.5.18 · Free and open source</a></p>
+      <p class="meta"><a href="https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.19" data-i18n="release">Version 0.5.19 · Free and open source</a></p>
       <figure class="shot">
         <img id="product-image" src="assets/rockshinops-brand/overview-en.jpg" width="1260" height="1040" fetchpriority="high" data-i18n-alt="overviewAlt" alt="Current RockshinOps overview with CPU, memory, GPU, disk, network and battery panels. Demonstration data.">
         <figcaption data-i18n="caption">RockshinOps v0.2.12 interface with demonstration data. Features and readings vary by platform and hardware.</figcaption>
@@ -110,11 +110,11 @@
       <div class="tiles">
         <article class="tile wide">
           <h3 data-i18n="quietTitle">Lives in your menu bar.</h3>
-          <p data-i18n="quietCopy">Keep the metrics you choose in the menu bar. Closing the window only hides it; native sampling keeps running.</p>
+          <p data-i18n="quietCopy">Your metrics keep updating with the window closed. On a Mac running on battery, click the battery icon to toggle Low Power Mode. With charging controls enabled, the same spot shows “Top up” when you plug in.</p>
           <div class="menubar" aria-hidden="true">
             <span class="mb-item"><svg viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/><path d="M6 1.5v2M10 1.5v2M6 12.5v2M10 12.5v2M1.5 6h2M1.5 10h2M12.5 6h2M12.5 10h2"/></svg>24%</span>
-            <span class="mb-item"><svg viewBox="0 0 16 16"><rect x="1.5" y="4.5" width="13" height="7" rx="1"/><path d="M4.5 11.5v2M8 11.5v2M11.5 11.5v2"/></svg>43%</span>
             <span class="mb-item"><svg viewBox="0 0 16 16"><rect x="1.5" y="4.5" width="13" height="7" rx="2"/><circle cx="11.5" cy="8" r=".75"/></svg>642 GB</span>
+            <span class="mb-item">47%<svg viewBox="0 0 16 16"><rect x="1" y="4" width="12" height="8" rx="2"/><rect x="2.5" y="5.5" width="5" height="5" rx="1" fill="#ffbf00" stroke="none"/><path d="M15 7v2"/></svg></span>
             <span class="mb-time">10:24</span>
           </div>
         </article>
@@ -141,7 +141,7 @@
     <section class="preview-section" aria-labelledby="preview-title">
       <div class="section-head">
         <h2 id="preview-title" data-i18n="previewTitle">A closer look at your hardware.</h2>
-        <p data-i18n="previewCopy">New in v0.2.12 for macOS: dedicated Sensors and Devices pages for hardware readings and everyday connections.</p>
+        <p data-i18n="previewCopy">On Mac, open Sensors and Devices to check temperatures, fan speeds and connections.</p>
       </div>
       <div class="preview-grid">
         <article>
@@ -173,8 +173,8 @@
           <h3>macOS</h3>
           <p data-i18n="macDesc">Apple Silicon and Intel</p>
           <div class="platform-links">
-            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops-0.5.18-arm64.dmg" data-target="mac-arm64">Apple Silicon</a>
-            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops-0.5.18-amd64.dmg" data-target="mac-x64">Intel</a>
+            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-arm64.dmg" data-target="mac-arm64">Apple Silicon</a>
+            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-amd64.dmg" data-target="mac-x64">Intel</a>
           </div>
           <p class="note" data-i18n="macNote">Signed with the project certificate. Not notarized.</p>
         </article>
@@ -182,7 +182,7 @@
           <h3>Windows</h3>
           <p data-i18n="winDesc">x86_64 PCs</p>
           <div class="platform-links">
-            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops-setup-0.5.18-amd64.exe" data-target="windows-x64"><span data-i18n="winDownload">Installer</span> <small>.exe</small></a>
+            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-setup-0.5.19-amd64.exe" data-target="windows-x64"><span data-i18n="winDownload">Installer</span> <small>.exe</small></a>
           </div>
           <p class="note" data-i18n="winNote">Unsigned installer. Requires WebView2.</p>
         </article>
@@ -190,13 +190,13 @@
           <h3>Linux</h3>
           <p data-i18n="linuxDesc">x86_64 desktops</p>
           <div class="platform-links">
-            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops_0.5.18_amd64.deb" data-target="linux-deb">Debian / Ubuntu <small>.deb</small></a>
-            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops-0.5.18-linux-amd64.tar.gz" data-target="linux-tar"><span data-i18n="linuxArchive">Archive</span> <small>.tar.gz</small></a>
+            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops_0.5.19_amd64.deb" data-target="linux-deb">Debian / Ubuntu <small>.deb</small></a>
+            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-linux-amd64.tar.gz" data-target="linux-tar"><span data-i18n="linuxArchive">Archive</span> <small>.tar.gz</small></a>
           </div>
           <p class="note" data-i18n="linuxNote">GTK 3, WebKitGTK 4.1 and a desktop tray required.</p>
         </article>
       </div>
-      <p class="release-links"><span data-i18n="version">Version 0.5.18</span><a href="https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.18" data-i18n="releaseDetails">Release notes</a><a href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/SHA256SUMS.txt" data-i18n="checksums">SHA-256 checksums</a></p>
+      <p class="release-links"><span data-i18n="version">Version 0.5.19</span><a href="https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.19" data-i18n="releaseDetails">Release notes</a><a href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/SHA256SUMS.txt" data-i18n="checksums">SHA-256 checksums</a></p>
       <p class="platform-note" data-i18n="platformNote">Core collectors are tested on all four build targets. Desktop interaction is verified on macOS Apple Silicon; Windows/Linux desktop and battery/GPU hardware coverage are still in progress. Available GPU and power readings depend on your hardware and drivers.</p>
     </section>
 
@@ -206,6 +206,7 @@
         <details><summary data-i18n="faq1">Does RockshinOps need a cloud account?</summary><p data-i18n="answer1">No. RockshinOps reads system metrics locally. History is held in memory for the current session. There is no account or hosted monitoring service to configure.</p></details>
         <details><summary data-i18n="faq2">Can RockshinOps remove files?</summary><p data-i18n="answer2">Analysis is read-only. You can review and move selected items to the system trash; emptying the trash requires confirmation. On macOS you can also review apps and possible associated files. Process Quit and Force Quit require separate confirmation.</p></details>
         <details><summary data-i18n="faq3">Can I use it in Chinese?</summary><p data-i18n="answer3">Yes. The app follows your system language by default. Choose System default, 中文 or English in Settings; changes are saved automatically.</p></details>
+        <details><summary data-i18n="faq5">How do I turn on Low Power Mode on my Mac?</summary><p data-i18n="answer5">Enable Battery in Settings → Menu bar. Unplug your Mac, click the battery icon or percentage, then click Low Power Mode. If prompted, select Enable helper, approve it in System Settings and click the switch again. The meter turns yellow and follows changes in macOS. Your power adapter setting stays the same.</p></details>
         <details><summary data-i18n="faq4">Is the source code available?</summary><p><span data-i18n="answer4">Yes. RockshinOps is MIT-licensed and built with Go, MyGo and TypeScript.</span> <a href="https://github.com/rickyshin93/RockshinOps" data-i18n="readCode">Read the code on GitHub</a></p></details>
       </div>
     </section>

@@ -61,7 +61,7 @@
         <a class="link" href="https://github.com/rickyshin93/RockshinOps" data-i18n="exploreSource">在 GitHub 查看</a>
       </div>
       <p class="detected" id="detected" hidden><span id="detected-label"></span> · <a href="#download" data-i18n="otherVersions">选择其他版本</a></p>
-      <p class="meta"><a href="https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.18" data-i18n="release">版本 0.5.18 · 免费开源</a></p>
+      <p class="meta"><a href="https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.19" data-i18n="release">版本 0.5.19 · 免费开源</a></p>
       <figure class="shot">
         <img id="product-image" src="../assets/rockshinops-brand/overview-zh.jpg" width="1260" height="1040" fetchpriority="high" data-i18n-alt="overviewAlt" alt="RockshinOps 当前概览界面，展示 CPU、内存、GPU、磁盘、网络与电池面板，使用演示数据。">
         <figcaption data-i18n="caption">RockshinOps v0.2.12 界面，使用演示数据。功能与读数因平台和硬件而异。</figcaption>
@@ -110,11 +110,11 @@
       <div class="tiles">
         <article class="tile wide">
           <h3 data-i18n="quietTitle">常驻菜单栏。</h3>
-          <p data-i18n="quietCopy">把想看的指标放进菜单栏。关闭窗口只是隐藏，原生采样不会中断。</p>
+          <p data-i18n="quietCopy">关掉窗口，菜单栏里的指标照常更新。Mac 拔电后，点电池图标就能切换「低电量模式」。如果已开启充电管理，接电后同一位置会显示「充满」。</p>
           <div class="menubar" aria-hidden="true">
             <span class="mb-item"><svg viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/><path d="M6 1.5v2M10 1.5v2M6 12.5v2M10 12.5v2M1.5 6h2M1.5 10h2M12.5 6h2M12.5 10h2"/></svg>24%</span>
-            <span class="mb-item"><svg viewBox="0 0 16 16"><rect x="1.5" y="4.5" width="13" height="7" rx="1"/><path d="M4.5 11.5v2M8 11.5v2M11.5 11.5v2"/></svg>43%</span>
             <span class="mb-item"><svg viewBox="0 0 16 16"><rect x="1.5" y="4.5" width="13" height="7" rx="2"/><circle cx="11.5" cy="8" r=".75"/></svg>642 GB</span>
+            <span class="mb-item">47%<svg viewBox="0 0 16 16"><rect x="1" y="4" width="12" height="8" rx="2"/><rect x="2.5" y="5.5" width="5" height="5" rx="1" fill="#ffbf00" stroke="none"/><path d="M15 7v2"/></svg></span>
             <span class="mb-time">10:24</span>
           </div>
         </article>
@@ -141,7 +141,7 @@
     <section class="preview-section" aria-labelledby="preview-title">
       <div class="section-head">
         <h2 id="preview-title" data-i18n="previewTitle">再深入一点，看清硬件。</h2>
-        <p data-i18n="previewCopy">v0.2.12 新增 macOS 传感器与设备连接页面，集中查看硬件读数与日常连接。</p>
+        <p data-i18n="previewCopy">在 Mac 的「传感器」和「设备连接」页面查看温度、风扇转速和已连接的设备。</p>
       </div>
       <div class="preview-grid">
         <article>
@@ -173,8 +173,8 @@
           <h3>macOS</h3>
           <p data-i18n="macDesc">支持 Apple Silicon 与 Intel</p>
           <div class="platform-links">
-            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops-0.5.18-arm64.dmg" data-target="mac-arm64">Apple Silicon</a>
-            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops-0.5.18-amd64.dmg" data-target="mac-x64">Intel</a>
+            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-arm64.dmg" data-target="mac-arm64">Apple Silicon</a>
+            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-amd64.dmg" data-target="mac-x64">Intel</a>
           </div>
           <p class="note" data-i18n="macNote">使用项目证书签名，尚未公证。</p>
         </article>
@@ -182,7 +182,7 @@
           <h3>Windows</h3>
           <p data-i18n="winDesc">适用于 x86_64 电脑</p>
           <div class="platform-links">
-            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops-setup-0.5.18-amd64.exe" data-target="windows-x64"><span data-i18n="winDownload">安装程序</span> <small>.exe</small></a>
+            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-setup-0.5.19-amd64.exe" data-target="windows-x64"><span data-i18n="winDownload">安装程序</span> <small>.exe</small></a>
           </div>
           <p class="note" data-i18n="winNote">安装包未签名，需要 WebView2。</p>
         </article>
@@ -190,13 +190,13 @@
           <h3>Linux</h3>
           <p data-i18n="linuxDesc">适用于 x86_64 桌面</p>
           <div class="platform-links">
-            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops_0.5.18_amd64.deb" data-target="linux-deb">Debian / Ubuntu <small>.deb</small></a>
-            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops-0.5.18-linux-amd64.tar.gz" data-target="linux-tar"><span data-i18n="linuxArchive">压缩包</span> <small>.tar.gz</small></a>
+            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops_0.5.19_amd64.deb" data-target="linux-deb">Debian / Ubuntu <small>.deb</small></a>
+            <a class="download-link" href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-linux-amd64.tar.gz" data-target="linux-tar"><span data-i18n="linuxArchive">压缩包</span> <small>.tar.gz</small></a>
           </div>
           <p class="note" data-i18n="linuxNote">需要 GTK 3、WebKitGTK 4.1 和桌面托盘支持。</p>
         </article>
       </div>
-      <p class="release-links"><span data-i18n="version">版本 0.5.18</span><a href="https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.18" data-i18n="releaseDetails">发行说明</a><a href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/SHA256SUMS.txt" data-i18n="checksums">SHA-256 校验值</a></p>
+      <p class="release-links"><span data-i18n="version">版本 0.5.19</span><a href="https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.19" data-i18n="releaseDetails">发行说明</a><a href="https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/SHA256SUMS.txt" data-i18n="checksums">SHA-256 校验值</a></p>
       <p class="platform-note" data-i18n="platformNote">核心采集已在四个构建目标上测试。桌面交互已在 macOS Apple Silicon 验证；Windows/Linux 桌面交互及电池、GPU 实机覆盖仍在进行。GPU 与功耗读数取决于硬件和驱动支持。</p>
     </section>
 
@@ -206,6 +206,7 @@
         <details><summary data-i18n="faq1">需要云端账户吗？</summary><p data-i18n="answer1">不需要。RockshinOps 在本机读取系统指标，历史数据仅保留在本次运行的内存中。无需账户，也无需配置托管监控服务。</p></details>
         <details><summary data-i18n="faq2">RockshinOps 可以移除文件吗？</summary><p data-i18n="answer2">分析是只读的。你可以核对所选项目并将其移入系统废纸篓；清空废纸篓需要确认。macOS 还支持核对应用和可能的关联文件。退出和强制退出进程需要单独确认。</p></details>
         <details><summary data-i18n="faq3">应用支持中文吗？</summary><p data-i18n="answer3">支持。应用默认跟随系统语言。也可以在设置中选择「跟随系统」「中文」或「English」，选择后自动保存。</p></details>
+        <details><summary data-i18n="faq5">如何在 Mac 上开启低电量模式？</summary><p data-i18n="answer5">在「设置 → 菜单栏」中开启「电池」。拔掉电源，点菜单栏的电池图标或百分比，再点「低电量模式」。如果出现授权提示，点「启用助手」，在系统设置中批准后再点一次开关。开启后电量条变黄，面板会同步 macOS 的状态。接电时的电源模式保持不变。</p></details>
         <details><summary data-i18n="faq4">可以查看源代码吗？</summary><p><span data-i18n="answer4">可以。RockshinOps 采用 MIT 许可证，使用 Go、MyGo 和 TypeScript 构建。</span> <a href="https://github.com/rickyshin93/RockshinOps" data-i18n="readCode">在 GitHub 阅读源代码</a></p></details>
       </div>
     </section>

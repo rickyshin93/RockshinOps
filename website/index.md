@@ -26,7 +26,7 @@ Scan disk usage, browse large folders and files, and review selected items befor
 
 ## Lives in your menu bar.
 
-Keep the metrics you choose in the menu bar. Closing the window only hides it; native sampling keeps running.
+Your metrics keep updating with the window closed. On a Mac running on battery, click the battery icon to toggle Low Power Mode. With charging controls enabled, the same spot shows “Top up” when you plug in.
 
 ## Stays on your machine.
 
@@ -34,7 +34,7 @@ System readings and file search stay on your computer. No account or hosted moni
 
 ## A closer look at your hardware.
 
-New in v0.2.12 for macOS: dedicated Sensors and Devices pages for hardware readings and everyday connections.
+On Mac, open Sensors and Devices to check temperatures, fan speeds and connections.
 
 ## Temperature, with context.
 
@@ -54,13 +54,13 @@ macOS only. Accessibility allows icon movement; Screen Recording supplies icon p
 
 RockshinOps v0.2.12 interface with demonstration data. Features and readings vary by platform and hardware.
 
-Version 0.5.18
+Version 0.5.19
 
-- [Apple Silicon](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops-0.5.18-arm64.dmg)
-- [Intel](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops-0.5.18-amd64.dmg)
-- [Installer .exe](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops-setup-0.5.18-amd64.exe)
-- [Debian / Ubuntu .deb](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops_0.5.18_amd64.deb)
-- [Archive .tar.gz](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.18/rockshinops-0.5.18-linux-amd64.tar.gz)
+- [Apple Silicon](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-arm64.dmg)
+- [Intel](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-amd64.dmg)
+- [Installer .exe](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-setup-0.5.19-amd64.exe)
+- [Debian / Ubuntu .deb](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops_0.5.19_amd64.deb)
+- [Archive .tar.gz](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-linux-amd64.tar.gz)
 
 Signed with the project certificate. Not notarized.
 
@@ -81,6 +81,10 @@ Analysis is read-only. You can review and move selected items to the system tras
 ### Can I use it in Chinese?
 
 Yes. The app follows your system language by default. Choose System default, 中文 or English in Settings; changes are saved automatically.
+
+### How do I turn on Low Power Mode on my Mac?
+
+Enable Battery in Settings → Menu bar. Unplug your Mac, click the battery icon or percentage, then click Low Power Mode. If prompted, select Enable helper, approve it in System Settings and click the switch again. The meter turns yellow and follows changes in macOS. Your power adapter setting stays the same.
 
 ### Is the source code available?
 
