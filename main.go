@@ -395,6 +395,7 @@ func main() {
 		service.launcher.bluetooth.Store(&bt)
 	}
 	if runtime.GOOS == "darwin" {
+		service.charge.power.load(filepath.Join(configDir, "battery-power-mode.json"))
 		store := clipboardStore{dir: filepath.Join(configDir, "clipboard"), config: cfg.ClipboardHistory}
 		service.clipboard = &clipboardHistory{store: store}
 		if err := mygo.Protocol.Handle(clipboardPreviewScheme, store); err != nil {

@@ -9,7 +9,7 @@ const char *roc_charge_helper_status(int interval);
 char *roc_configure_charge_helper(bool enable, bool repair);
 int roc_probe_charge_helper(int timeout);
 int roc_send_charge_limit(int target, int expected, int mode);
-int roc_send_smc_charge(int op, int target, int expected);
+int roc_send_charge_operation(int op, int target, int expected);
 */
 import "C"
 
@@ -132,8 +132,11 @@ func (s *System) ConfigureChargeHelper(enable bool) error {
 func (s *System) configureChargeHelper(enable bool) error {
 	s.charge.mu.Lock()
 	defer s.charge.mu.Unlock()
-	if !s.charge.enabled {
-		return errors.New(localization.T("充电管理已关闭。"))
+	if enable && !s.charge.enabled {
+		b := s.monitor.Current().Battery
+		if !b.Present || b.ExternalPower || b.Error != "" {
+			return errors.New(localization.T("充电管理已关闭。"))
+		}
 	}
 	if s.charge.closed || chargeHelperStatus(s.config.PowerAssertionIntervalSeconds) == "manual" {
 		return errors.New(localization.T("此版本未包含限充助手。"))
@@ -191,7 +194,7 @@ func writeCustomCharge(st BatteryCare, limit int) error {
 func writeSMCFirmwareCharge(st BatteryCare, limit int) error {
 	switch st.Helper {
 	case "enabled":
-		return helperWriteError(C.roc_send_smc_charge(C.ROCOpSMCFirmware, C.int(limit), C.int(st.Limit)))
+		return helperWriteError(C.roc_send_charge_operation(C.ROCOpSMCFirmware, C.int(limit), C.int(st.Limit)))
 	case "manual":
 		return errors.New(localization.T("此版本未包含已签名的限充助手，无法写入硬件充电上限。"))
 	default:
@@ -209,7 +212,7 @@ func writeSMCInhibitCharge(st BatteryCare, inhibit bool) error {
 	}
 	switch st.Helper {
 	case "enabled":
-		return helperWriteError(C.roc_send_smc_charge(C.ROCOpSMCInhibit, target, expected))
+		return helperWriteError(C.roc_send_charge_operation(C.ROCOpSMCInhibit, target, expected))
 	case "manual":
 		return errors.New(localization.T("此版本未包含已签名的限充助手，无法写入硬件充电上限。"))
 	default:

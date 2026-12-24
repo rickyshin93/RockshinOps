@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"runtime"
 	"slices"
 
 	"github.com/egoist/mygo"
@@ -23,13 +24,22 @@ func notifyChargePolicyChanged() {
 }
 
 type ChargePanelSnapshot struct {
-	Battery metrics.Battery `json:"battery"`
-	Care    BatteryCare     `json:"care"`
+	Battery  metrics.Battery `json:"battery"`
+	Care     BatteryCare     `json:"care"`
+	LowPower *bool           `json:"lowPower"`
 }
 
 func (s *System) ChargePanel() ChargePanelSnapshot {
 	sample := s.monitor.Current()
-	return ChargePanelSnapshot{Battery: sample.Battery, Care: s.chargePolicy(sample.Battery)}
+	panel := ChargePanelSnapshot{Battery: sample.Battery, Care: s.chargePolicy(sample.Battery)}
+	if runtime.GOOS == "darwin" && panel.Battery.Present && !panel.Battery.ExternalPower && panel.Battery.Error == "" {
+		s.charge.mu.Lock()
+		active := trayimage.LowPowerMode()
+		s.charge.power.observe(panel.Battery, active)
+		s.charge.mu.Unlock()
+		panel.LowPower = &active
+	}
+	return panel
 }
 
 const (

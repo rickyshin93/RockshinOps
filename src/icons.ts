@@ -2,7 +2,7 @@ import {
   Accessibility, Activity, Bluetooth, Headphones, Volume2, Mouse, Monitor,
   AppWindow, ArrowDownToLine, ArrowLeftRight, CirclePlus, Plus, Battery, Percent, Palette, Scan, BrushCleaning,
   Calculator, ClipboardList, ClipboardPaste, ClipboardType, Delete, Pencil, Check, ChevronDown, ChevronRight, Cpu, Folder, Globe, Gpu, HardDrive,
-  Gauge, Info, Layers, LayoutGrid, PanelTop, Laptop, List, MemoryStick, Pause, Play, RefreshCw,
+  Gauge, Info, Layers, LayoutGrid, PanelTop, Laptop, Leaf, List, MemoryStick, Pause, Play, RefreshCw,
   Search, Settings, Thermometer, Fan, X, Zap, Star, Copy, EthernetPort, Power, ArrowLeft, File, FileText, FilePlus, FolderOpen, Pin, ScanSearch, ScreenShare, Trash2, createElement, type IconNode,
 } from "lucide";
 
@@ -18,6 +18,7 @@ const icons: Record<string, IconNode> = {
   activity: Activity,
   info: Info,
   grid: LayoutGrid,
+  leaf: Leaf,
   layers: Layers,
   bluetooth: Bluetooth,
   headphones: Headphones,

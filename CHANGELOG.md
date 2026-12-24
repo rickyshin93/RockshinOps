@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.19
+
+- On a Mac running on battery, open the menu bar battery panel to switch Low Power Mode on or off. The meter turns yellow when the mode is active and follows changes made in macOS.
+- The switch changes only the battery setting. Plugging in keeps your power adapter setting and brings back **Top up** if charging controls are enabled. Turning Low Power Mode off restores the previous battery mode when known, or Automatic otherwise.
+- You can use the switch with charging controls off. If prompted, choose **Enable helper**, approve it in System Settings, then click the switch again.
+
+### 中文
+
+- Mac 使用电池供电时，打开菜单栏电池面板就能切换「低电量模式」。开启后电量条变黄，在 macOS 中调整也会同步到面板。
+- 开关只调整电池供电时的设置，接电后的电源模式保持不变。已启用充电管理时，接电后原位置会显示「充满」。关闭低电量模式时会恢复之前的电池模式，没有记录时恢复「自动」。
+- 未开启充电管理也能使用省电开关。如果出现授权提示，点「启用助手」，在系统设置中批准后再点一次开关。
+
 ## 0.5.18
 
 - With file search enabled, Launcher now picks up new downloads, extracted files, moves and renames in the background. Open searches update automatically and keep the selected result when it is still available.

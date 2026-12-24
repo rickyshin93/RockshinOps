@@ -140,6 +140,11 @@ func (s *System) BatteryCare() BatteryCare {
 	st := s.chargePolicy(b)
 	if b.Present {
 		st.MaximumCapacity = s.capacity.read(s.config)
+		if st.Helper == "" {
+			s.charge.mu.Lock()
+			st.Helper = chargeHelperStatus(s.config.PowerAssertionIntervalSeconds)
+			s.charge.mu.Unlock()
+		}
 	}
 	return st
 }

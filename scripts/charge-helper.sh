@@ -16,11 +16,12 @@ case "$action" in
   build)
     min=$(/usr/bin/plutil -extract customChargeMinimum raw rockshinops.json)
     idle=$(/usr/bin/plutil -extract chargeHelperIdleSeconds raw rockshinops.json)
-    [[ "$min" =~ ^[1-7][0-9]$ && "$idle" =~ ^[1-9][0-9]{0,2}$ && "$idle" -le 300 ]] ||
+    timeout=$(/usr/bin/plutil -extract machineInfoTimeoutSeconds raw rockshinops.json)
+    [[ "$timeout" =~ ^[1-9][0-9]*$ && "$min" =~ ^[1-7][0-9]$ && "$idle" =~ ^[1-9][0-9]{0,2}$ && "$idle" -le 300 ]] ||
       { echo "Invalid charge helper configuration" >&2; exit 1; }
     mkdir -p "$(dirname "$binary")" "$(dirname "$plist")"
     /usr/bin/xcrun clang -arch "$arch" -mmacosx-version-min=15.0 -fobjc-arc -Os -Wall -Wextra -Werror \
-      -DROC_MIN_CHARGE="$min" -DROC_IDLE_SECONDS="$idle" native/charge-helper/main.m \
+      -DROC_MIN_CHARGE="$min" -DROC_IDLE_SECONDS="$idle" -DROC_POWER_TIMEOUT="$timeout" native/charge-helper/main.m \
       -framework AppKit -framework IOKit -framework Security -o "$binary"
     cp "native/charge-helper/$id.plist" "$plist"
     ;;
@@ -75,7 +76,7 @@ EOF
   /usr/bin/xcrun clang -arch "$arch" -mmacosx-version-min=15.0 -fobjc-arc -Os -Wall -Wextra -Werror \
     native/charge-helper/registrar.m -framework Foundation -framework Security -framework ServiceManagement -o "$registrar_binary"
   /usr/bin/xcrun clang -arch "$arch" -mmacosx-version-min=15.0 -fobjc-arc -Os -Wall -Wextra -Werror \
-    -DROC_MIN_CHARGE="$min" -DROC_IDLE_SECONDS="$idle" -DROC_SCOPED_SERVICE native/charge-helper/main.m \
+    -DROC_MIN_CHARGE="$min" -DROC_IDLE_SECONDS="$idle" -DROC_POWER_TIMEOUT="$timeout" -DROC_SCOPED_SERVICE native/charge-helper/main.m \
     -framework AppKit -framework IOKit -framework Security -o "$scoped_binary"
   cat > "$scoped_plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

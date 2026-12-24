@@ -18,7 +18,9 @@ export interface BatteryCareState {
 }
 
 export interface ChargePanelState extends BatteryCareState {
-  snapshot: Pick<ChargePanelSnapshot, "battery">;
+  snapshot: { battery: Battery; lowPower?: ChargePanelSnapshot["lowPower"] };
+  powerError?: string;
+  powerSetup?: string;
 }
 
 function locked(state: BatteryCareState) {
@@ -40,9 +42,9 @@ export function needsChargeHelper(c: BatteryCare, target: number) {
   return !!c.helper && c.helper !== "manual" && c.helper !== "enabled" && (isSMC(c) || !c.levels.includes(target));
 }
 
-function helperAction(c: BatteryCare) {
-  if (c.helper === "offline") return t("修复助手");
-  return c.helper === "approval" ? t("前往批准") : t("启用助手");
+function helperAction(helper: string) {
+  if (helper === "offline") return t("修复助手");
+  return helper === "approval" ? t("前往批准") : t("启用助手");
 }
 
 function helperStatus(c: BatteryCare) {
@@ -83,6 +85,31 @@ function chargeStateHint(b: Battery, c: BatteryCare) {
   return c.limit < 100 && b.percent < c.limit - 5 ? t("上限已设为 {{limit}}%，等待系统恢复充电。", { limit: c.limit }) : "";
 }
 
+function powerSwitch(state: ChargePanelState): string {
+  const { battery, lowPower } = state.snapshot;
+  if (battery.externalPower || lowPower == null) return "";
+  return `<button type="button" class="battery-mode" role="switch" aria-checked="${lowPower}" data-action="toggle-battery-low-power" data-row-key="battery-mode"
+    title="${t("仅调整电池供电时的能耗模式。")}" ${state.chargeBusy ? "disabled" : ""}>
+    ${icon("leaf")}${t("低电量模式")}<span aria-hidden="true"></span>
+  </button>`;
+}
+
+function powerFeedback(state: ChargePanelState): string {
+  const { powerError, powerSetup } = state;
+  if (powerSetup) {
+    const hint = powerSetup === "approval" ? t("请在系统设置中允许 RockshinOps 在后台运行。")
+      : powerSetup === "offline" ? t("限充助手无法连接") : t("切换低电量模式需要先批准限充助手。");
+    return `<div class="charge-actions">
+      <p class="charge-hint" role="status">${hint}</p>
+      <button data-action="enable-power-helper" ${state.chargeBusy ? "disabled" : ""}>${helperAction(powerSetup)}</button>
+    </div>`;
+  }
+  return powerError ? `<div class="charge-actions">
+    <p class="charge-error" role="alert">${e(powerError)}</p>
+    <button data-action="open-power-settings">${t("macOS 电池设置")}</button>
+  </div>` : "";
+}
+
 function chargeEditor(state: ChargePanelState, c: BatteryCare, popup: boolean): string {
   const b = state.snapshot.battery;
   const disabled = state.paused || c.conflict || c.temporary || (state.chargeBusy && state.writingLimit == null);
@@ -98,8 +125,13 @@ function chargeEditor(state: ChargePanelState, c: BatteryCare, popup: boolean): 
   const center = Math.max(26, level / 2);
   const statusAt = Math.abs(mark - center) < 13 ? 75 : center;
   const fullAction = topUp ? t("恢复限充") : t("临时充满");
-  const setup = setupInEditor(state);
-  const authorize = authorizeOnce(state, c, topUp || (state.chargeDraft != null ? target : null), true);
+  const mode = popup ? powerSwitch(state) : "";
+  const setup = setupInEditor(state) && (!mode || state.chargeDraft != null);
+  const authorize = authorizeOnce(state, c, topUp || (state.chargeDraft != null ? target : null), !mode);
+  const setupButton = setup ? `<button ${mode ? "" : 'class="primary-button"'} data-action="enable-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${helperAction(c.helper)}</button>` : "";
+  const resume = mode && topUp ? `<button data-charge="cancel" ${locked(state) ? "disabled" : ""}>${fullAction}</button>` : "";
+  const action = setupButton || authorize || resume;
+  const primary = mode || action || `<button class="charge-full" title="${fullAction}" aria-label="${fullAction}" data-charge="${topUp ? "cancel" : "topUp"}" ${state.writingLimit != null && canTopUp ? "data-writing " : ""}${locked(state) || (!topUp && !canTopUp) ? "disabled" : ""}>${popup && !topUp ? t("充满") : fullAction}${icon(topUp ? "refresh" : "plus-circle")}</button>`;
   const invalid = target == null && draft.length >= 2;
   const hint = state.paused ? t("恢复实时视图后可调整上限。")
     : authorize && !topUp ? t("当前上限仍为 {{limit}}%，单次授权仅应用本次更改。", { limit: c.limit })
@@ -112,11 +144,10 @@ function chargeEditor(state: ChargePanelState, c: BatteryCare, popup: boolean): 
     : state.chargeBusy || state.chargeError || state.careReadError || mark !== saved ? "" : chargeStateHint(b, c);
   return `<div class="charge-toolbar">
     <label class="charge-edit">${popup ? t("限制：") : t("上限")}<span><input data-charge-input="text" aria-label="${t("充电上限")}" type="text" inputmode="numeric" autocomplete="off" maxlength="3" value="${e(draft)}" aria-invalid="${invalid}" ${disabled ? "disabled" : ""}>%</span></label>
-    ${setup ? `<button class="primary-button" data-action="enable-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${helperAction(c)}</button>` :
-    authorize || `<button class="charge-full" title="${fullAction}" aria-label="${fullAction}" data-charge="${topUp ? "cancel" : "topUp"}" ${state.writingLimit != null && canTopUp ? "data-writing " : ""}${locked(state) || (!topUp && !canTopUp) ? "disabled" : ""}>${popup && !topUp ? t("充满") : fullAction}${icon(topUp ? "refresh" : "plus-circle")}</button>`}
+    ${primary}
     ${popup ? `<button class="charge-settings" data-action="charge-options" aria-label="${t("电源管理")}" title="${t("电源管理")}">${icon("grid")}</button>` : ""}
   </div>
-  <div class="charge-meter" data-charging="${b.charging}" style="--level:${level}%;--target:${mark}%;--start:${minimum}%">
+  <div class="charge-meter" data-charging="${b.charging}" data-low-power="${popup && !b.externalPower && !!state.snapshot.lowPower}" style="--level:${level}%;--target:${mark}%;--start:${minimum}%">
     <span class="charge-fill"></span><strong>${Math.round(b.percent)}%</strong>
     <span class="charge-status" style="left:${statusAt}%" title="${status}">
       ${b.externalPower ? icon("plug") + icon(b.charging ? "plus" : "pause") : icon("battery")}
@@ -126,7 +157,8 @@ function chargeEditor(state: ChargePanelState, c: BatteryCare, popup: boolean): 
     <i class="charge-thumb"></i>
     <input data-charge-input="slider" type="range" aria-label="${t("调节充电上限")}" aria-valuetext="${mark}%" min="${c.customMin || 0}" max="${c.customMin ? 100 : c.levels.length - 1}" step="1" value="${c.customMin ? mark : c.levels.indexOf(mark)}" ${disabled ? "disabled" : ""}>
   </div>
-  ${hint ? `<p class="charge-hint" role="status">${e(hint)}</p>` : ""}`;
+  ${mode && action ? `<div class="charge-actions"><span class="charge-hint">${e(hint || t("等待恢复 {{limit}}% 上限", { limit: topUp }))}</span>${action}</div>`
+    : hint ? `<p class="charge-hint" role="status">${e(hint)}</p>` : ""}`;
 }
 
 function chargePresets(state: BatteryCareState, c: BatteryCare): string {
@@ -139,9 +171,11 @@ function chargePresets(state: BatteryCareState, c: BatteryCare): string {
 
 function batteryOverview(state: ChargePanelState, popup: boolean): string {
   const b = state.snapshot.battery;
+  const mode = popup ? powerSwitch(state) : "";
   return `<section class="charge-controls${state.paused ? " flow-paused" : ""}" aria-label="${t("电池")}">
     ${b.error ? `<p class="charge-error" role="alert">${e(b.error)}</p>` :
-      `<div class="charge-toolbar"><strong>${t("电池")} ${Math.round(b.percent)}%</strong><span class="charge-hint">${batteryStatus(b)}</span></div>
+      `<div class="charge-toolbar"><strong>${t("电池")} ${Math.round(b.percent)}%</strong>${mode || `<span class="charge-hint">${batteryStatus(b)}</span>`}</div>
+      ${powerFeedback(state)}
       ${powerFlow(b)}`}
     ${popup ? energyActivity(state) : ""}
   </section>`;
@@ -151,12 +185,13 @@ export function chargeControls(state: ChargePanelState, popup = true): string {
   const c = state.care;
   if (!c?.managementEnabled) return batteryOverview(state, popup);
   const error = state.chargeError || state.careReadError || c?.error;
-  const fallback = popup ? `<div class="charge-toolbar"><strong>${t("充电上限")}</strong><button data-action="charge-options">${t("电源管理")}</button></div>` : "";
+  const fallback = popup ? `<div class="charge-toolbar"><strong>${t("充电上限")}</strong>${powerSwitch(state)}<button data-action="charge-options">${t("电源管理")}</button></div>` : "";
   return `<section class="charge-controls${state.paused ? " flow-paused" : ""}" aria-label="${t("充电上限")}" aria-busy="${!!state.chargeBusy}">
     ${c?.levels?.length ? chargeEditor(state, c, popup) : fallback + (error ? "" : t("读取中…"))}
-    ${popup && c.helper === "offline" && !setupInEditor(state) ? `<div class="charge-actions">
+    ${powerFeedback(state)}
+    ${popup && c.helper === "offline" && !state.powerSetup && !setupInEditor(state) ? `<div class="charge-actions">
       <span class="charge-hint">${helperStatus(c)}</span>
-      <button data-action="enable-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${helperAction(c)}</button>
+      <button data-action="enable-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${helperAction(c.helper)}</button>
     </div>` : ""}
     ${error || c?.conflict ? `<p class="charge-error" role="alert">${e(error || t("请先退出 AlDente，避免同时控制充电。"))}</p>` : ""}
     ${!popup && c?.levels?.length ? chargePresets(state, c) : ""}
@@ -164,6 +199,19 @@ export function chargeControls(state: ChargePanelState, popup = true): string {
     ${popup ? energyActivity(state) : ""}
     ${popup && c?.levels?.length && !c.temporary && !c.conflict ? `<p class="charge-edit-hint">${t("长按编辑充电上限。")}</p>` : ""}
   </section>`;
+}
+
+function helperControls(state: BatteryCareState): string {
+  const c = state.care;
+  if (!c?.helper || c.helper === "manual") return "";
+  const registered = ["enabled", "approval", "offline"].includes(c.helper);
+  const canSetUp = c.managementEnabled && c.customMin && c.helper !== "enabled" && !setupInEditor(state);
+  if (!registered && !canSetUp) return "";
+  return `<div class="charge-actions">
+    <p class="charge-hint">${helperStatus(c)}</p>
+    ${canSetUp ? `<button data-action="enable-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${helperAction(c.helper)}</button>` : ""}
+    ${registered ? `<button data-action="remove-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${t("移除助手")}</button>` : ""}
+  </div>`;
 }
 
 function chargeOptions(state: BatteryCareState): string {
@@ -175,11 +223,7 @@ function chargeOptions(state: BatteryCareState): string {
     : "";
   return `<div class="charge-policy" aria-busy="${!!state.chargeBusy}">
     ${hint ? `<div class="charge-actions"><p class="charge-hint">${e(hint)}</p>${c?.original ? authorizeOnce(state, c, c.original) || `<button data-charge="restore" ${locked(state) ? "disabled" : ""}>${t("恢复原值")}</button>` : ""}</div>` : ""}
-    ${c?.customMin && c.helper && c.helper !== "manual" ? `<div class="charge-actions">
-      <p class="charge-hint">${helperStatus(c)}</p>
-      ${c.helper !== "enabled" && !setupInEditor(state) ? `<button data-action="enable-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${helperAction(c)}</button>` : ""}
-      ${c.helper === "enabled" || c.helper === "approval" || c.helper === "offline" ? `<button data-action="remove-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${t("移除助手")}</button>` : ""}
-    </div>` : ""}
+    ${helperControls(state)}
     <button class="charge-system" data-action="open-battery-settings">${t("macOS 电池设置")}</button>
   </div>`;
 }
@@ -208,6 +252,8 @@ export function chargeManagement(state: ViewState): string {
       </div>
       <p class="charge-hint">${t("按最近 {{seconds}} 秒的能耗影响判断。阈值越高，显示的应用越少。", { seconds: appEnergy.windowSeconds })}</p>
       ${managed && state.care?.managementEnabled ? chargeOptions(panel) : ""}
+      ${!managed && state.care && !state.care.managementEnabled ? helperControls(panel) : ""}
+      ${!managed && !state.care?.managementEnabled && state.chargeError ? `<p class="charge-error" role="alert">${e(state.chargeError)}</p>` : ""}
     </div>
   </div>`;
 }

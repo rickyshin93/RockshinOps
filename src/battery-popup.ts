@@ -25,6 +25,10 @@ for (const event of ["pointerup", "pointercancel", "pointerleave"]) {
 
 function render() {
   if (!state) return;
+  if (state.careReadError) {
+    root.textContent = state.careReadError;
+    return;
+  }
   if (!state.snapshot.battery.present || state.snapshot.battery.error) {
     root.textContent = state.snapshot.battery.error || t("未检测到内置电池");
     return;
@@ -33,6 +37,37 @@ function render() {
   syncChargeInputs(root);
 }
 
+root.addEventListener("click", async event => {
+  const button = (event.target as Element).closest<HTMLButtonElement>("button");
+  if (!state || !button || button.disabled || state.chargeBusy) return;
+  const action = button.dataset.action;
+  if (action === "open-power-settings") {
+    try {
+      await System.openBatterySettings();
+    } catch (reason) {
+      state.powerError = String(reason);
+      render();
+    }
+    return;
+  }
+  state.powerError = "";
+  state.powerSetup = "";
+  if (action !== "toggle-battery-low-power" && action !== "enable-power-helper") return;
+  const { battery, lowPower } = state.snapshot;
+  if (battery.externalPower || lowPower == null) return;
+  state.chargeBusy = true;
+  render();
+  try {
+    if (action === "enable-power-helper") await System.configureChargeHelper(true);
+    else state.powerSetup = await System.setBatteryLowPower(!lowPower);
+  } catch (reason) {
+    state.powerError = String(reason);
+  }
+  await read(true);
+  state.chargeBusy = false;
+  render();
+});
+
 const read = singleFlight(async () => {
   try {
     const snapshot = await System.chargePanel();
@@ -40,6 +75,11 @@ const read = singleFlight(async () => {
       state = { snapshot };
       bindChargeControls(root, state, render, read);
     }
+    if (!state.chargeBusy && snapshot.lowPower !== state.snapshot.lowPower) {
+      state.powerError = "";
+      state.powerSetup = "";
+    }
+    if (snapshot.battery.externalPower) state.powerSetup = "";
     state.snapshot = snapshot;
     receiveChargePolicy(state, snapshot.care);
     if (!state.chargeBusy) render();

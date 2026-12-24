@@ -25,6 +25,10 @@ func (s *System) ConfigureChargeHelper(enable bool) error {
 	return errors.New(localization.T("当前系统不支持充电控制。"))
 }
 
+func (s *System) SetBatteryLowPower(enable bool) (string, error) {
+	return "", errors.New(localization.T("此设备不支持低电量模式。"))
+}
+
 type capacityCache struct{}
 
 func (s *System) BatteryCare() BatteryCare                 { return BatteryCare{} }

@@ -18,6 +18,12 @@ static BOOL rocDecode(xpc_object_t message, ROCChargeRequest *request) {
         int64_t op = xpc_dictionary_get_int64(message, "op");
         int64_t target = xpc_dictionary_get_int64(message, "target");
         int64_t expected = xpc_dictionary_get_int64(message, "expected");
+        if (op == ROCOpBatteryMode) {
+            if (target < ROCModeAutomatic || target > ROCModeHigh || expected < ROCModeAutomatic ||
+                expected > ROCModeHigh || (target == ROCModeLow) == (expected == ROCModeLow)) return NO;
+            *request = (ROCChargeRequest){ROCOpBatteryMode, (int)target, (int)expected, 0};
+            return YES;
+        }
         if (op == ROCOpSMCFirmware) {
             if (target < ROC_MIN_CHARGE || target > 100 || expected < 1 || expected > 100 || target == expected) return NO;
             *request = (ROCChargeRequest){ROCOpSMCFirmware, (int)target, (int)expected, 0};

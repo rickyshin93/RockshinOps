@@ -2341,6 +2341,18 @@ html.battery-popup, .battery-popup body { height: auto; background: transparent;
 .battery-popup .charge-settings { width: 30px; }
 .battery-popup .charge-full { padding: 0 5px 0 12px; }
 .battery-popup .charge-full svg { width: 22px; height: 22px; stroke-width: 2; }
+.battery-popup .charge-toolbar .battery-mode { padding: 0 7px 0 10px; gap: 6px; }
+.battery-mode svg { color: var(--color-muted); width: 16px; height: 16px; }
+.battery-mode > span { width: 30px; padding: 2px; border-radius: 10px; background: #8888; }
+.battery-mode > span::after { content: ""; display: block; width: 14px; height: 14px; border-radius: 50%; background: white; box-shadow: var(--shadow-thumb); }
+.battery-mode[aria-checked="true"] svg { color: #946000; fill: #ffcc00; }
+.battery-mode[aria-checked="true"] > span { background: #ffcc00; }
+.battery-mode[aria-checked="true"] > span::after { transform: translateX(12px); }
+.battery-mode:focus-visible { outline: 2px solid var(--color-action); outline-offset: 2px; }
+.battery-popup .charge-meter[data-low-power="true"] { --charge-fill: #ffcc00; }
+@media (prefers-reduced-motion: no-preference) {
+  .battery-mode > span::after { transition: transform .16s ease-out; }
+}
 .battery-popup .charge-edit { padding: 0 7px; gap: 0; background: transparent; box-shadow: 0 2px 12px rgb(0 0 0 / .12); }
 .battery-popup .charge-edit span { padding: 0 4px 0 1px; background: transparent; box-shadow: none; font-weight: 500; }
 .battery-popup .charge-edit:is(:hover,:focus-within) span { background: var(--color-fill); }
@@ -2353,8 +2365,8 @@ html.battery-popup, .battery-popup body { height: auto; background: transparent;
 .battery-popup .charge-meter strong { font-size: 13px; font-weight: 500; padding-left: 12px; }
 .battery-popup .charge-thumb { height: 35px; width: 5px; }
 .battery-popup .charge-meter input { height: 37px; }
-.battery-popup :is(.charge-settings,.charge-full,.charge-activity,.charge-meter) { background: var(--charge-tile); box-shadow: var(--charge-shadow); }
-.battery-popup .charge-toolbar :is(.charge-full,.charge-settings):hover:enabled { background: var(--color-surface); }
+.battery-popup :is(.charge-settings,.charge-full,.battery-mode,.charge-activity,.charge-meter) { background: var(--charge-tile); box-shadow: var(--charge-shadow); }
+.battery-popup .charge-toolbar :is(.charge-full,.charge-settings,.battery-mode):hover:enabled { background: var(--color-surface); }
 .battery-popup .power-flow { filter: drop-shadow(var(--charge-shadow)); font-size: 14px; }
 .battery-popup .charge-activity { min-height: 46px; font-weight: 600; }
 .battery-popup .charge-activity:has(.app-icon) { min-height: 52px; }
@@ -2378,6 +2390,7 @@ html.battery-popup, .battery-popup body { height: auto; background: transparent;
     --charge-shadow: 0 3px 12px rgb(0 0 0 / .4);
   }
   .battery-popup .charge-controls { --charge-tile: #454548; }
+  .battery-mode[aria-checked="true"] svg { color: #ffda4d; fill: none; }
   .battery-popup .power-flow { --source: #cfa649; --battery-band: #6baa74; --system-band: #6197d7; }
   .battery-popup .charge-meter { background: #ccc; }
   .battery-popup .flow-link.active i { opacity: .72; }

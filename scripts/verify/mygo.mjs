@@ -68,6 +68,7 @@ export function installMyGo({ language, defaults }) {
     temperature: 30,
     error: "",
   };
+  let lowPower = false;
   const care = {
     backend: "powerui",
     limit: 80,
@@ -267,6 +268,27 @@ export function installMyGo({ language, defaults }) {
       care.helper = "offline";
       this.emit("chargePolicyChanged", true);
     },
+    disableChargeHelper() {
+      care.helper = "off";
+      this.emit("chargePolicyChanged", true);
+    },
+    pendingTopUp(helper) {
+      if (helper) {
+        care.topUpFrom ||= care.limit;
+        care.limit = 100;
+      } else {
+        care.limit = care.topUpFrom;
+        care.topUpFrom = 0;
+      }
+      care.temporary = !!helper;
+      care.helper = helper || "enabled";
+      this.emit("chargePanelChanged", true);
+    },
+    powerSource(connected, mode = lowPower) {
+      lowPower = mode;
+      battery.externalPower = connected;
+      this.sampleBattery(47, connected ? 0 : -14.2, connected ? 18 : 0, 18);
+    },
     sampleBattery(percent, watts, inputWatts, systemWatts) {
       Object.assign(battery, { percent, charging: watts > 0, watts, inputWatts, systemWatts, powerTelemetry: "AppleSMC" });
       care.optimizedLimit = 80;
@@ -326,11 +348,26 @@ export function installMyGo({ language, defaults }) {
     ScanWiFi: () => [{ ssid: "Guest WiFi", signal: -65, channel: 6, band: "2.4 GHz", secure: true }],
     BatteryCare: () => preferences.chargeManagement
       ? { ...care, managementEnabled: true }
-      : { managementEnabled: false, energy: care.energy, maximumCapacity: care.maximumCapacity, levels: [], limit: 0 },
-    ChargePanel: () => ({ battery, care: handlers.BatteryCare() }),
+      : { managementEnabled: false, helper: care.helper, energy: care.energy, maximumCapacity: care.maximumCapacity, levels: [], limit: 0 },
+    ChargePanel: () => ({ battery, care: handlers.BatteryCare(), lowPower: battery.externalPower ? null : lowPower }),
+    SetBatteryLowPower(enable) {
+      if (window.fixture.connectOnWrite) {
+        window.fixture.powerSource(true);
+        throw new Error("Fixture power source changed");
+      }
+      if (battery.externalPower || window.fixture.rejectMode) throw new Error("Fixture power change denied");
+      if (care.helper !== "enabled") return care.helper;
+      lowPower = enable;
+      return "";
+    },
     ConfigureChargeHelper(enable) {
-      if (!enable || care.helper !== "offline") throw new Error("Unexpected helper change");
-      if (window.fixture.rejectRepair) throw new Error("Fixture helper unreachable");
+      if (!enable && care.helper === "enabled" && !preferences.chargeManagement) {
+        if (window.fixture.rejectRemoval) throw new Error("Fixture removal denied");
+        care.helper = "off";
+        return;
+      }
+      if (!enable || !["offline", "off"].includes(care.helper)) throw new Error("Unexpected helper change");
+      if (care.helper === "offline" && window.fixture.rejectRepair) throw new Error("Fixture helper unreachable");
       care.helper = "enabled";
     },
     ControlCharge(action, limit, expected) {
@@ -341,6 +378,7 @@ export function installMyGo({ language, defaults }) {
     },
     PresentChargePanel() {},
     OpenChargeSettings() {},
+    OpenBatterySettings() { throw new Error("Fixture settings unavailable"); },
     MenuBarConfiguration: () => ({ settings, state }),
     MenuBarAction: () => state,
     InstalledApps: () => items.map(({ name, app }) => ({ name, path: app })),

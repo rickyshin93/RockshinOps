@@ -64,6 +64,52 @@ test("charge buttons use only native choices and lock on conflicts and foreign o
   expect(settings({ original: 95 })).toContain('data-charge="restore"');
 });
 
+test("the macOS flyout switches actions with power and keeps the battery policy separate from charging", () => {
+  const panel = {
+    snapshot: { battery: { externalPower: false, percent: 47 }, lowPower: false },
+    care: { managementEnabled: true, limit: 75, levels: [75, 100], helper: "enabled" },
+  } as ChargePanelState;
+  const off = chargeControls(panel);
+  expect(off).toContain('role="switch" aria-checked="false"');
+  expect(off).not.toContain('data-charge="topUp"');
+  panel.snapshot.lowPower = true;
+  expect(chargeControls(panel)).toContain('data-low-power="true"');
+  expect(chargeControls(panel, false)).not.toContain('role="switch"');
+  panel.snapshot.battery.externalPower = true;
+  expect(chargeControls(panel)).toContain('data-charge="topUp"');
+  expect(chargeControls(panel)).not.toContain('role="switch"');
+  panel.snapshot.battery.externalPower = false;
+  panel.care!.managementEnabled = false;
+  const monitor = chargeControls(panel);
+  expect(monitor).toContain('role="switch" aria-checked="true"');
+  expect(monitor).not.toContain('data-charge-input');
+});
+
+test("an unplugged panel keeps both Low Power Mode and a pending restore action", () => {
+  for (const helper of ["offline", "enabled"]) {
+    const html = chargeControls({
+      snapshot: { battery: { externalPower: false, percent: 47 }, lowPower: false },
+      care: { managementEnabled: true, backend: "powerui", limit: 100, temporary: true, topUpFrom: 75, levels: [80, 100], customMin: 20, helper },
+    } as ChargePanelState);
+    expect(html).toContain('data-action="toggle-battery-low-power"');
+    expect(html).toContain(helper === "offline" ? 'data-charge="authorize"' : 'data-charge="cancel"');
+    expect(html).not.toContain('data-charge="topUp"');
+  }
+});
+
+test("Power management can remove a registered helper even without custom limits or charge management", () => {
+  for (const helper of ["enabled", "approval", "offline"]) {
+    expect(settings({ customMin: 0, helper })).toContain('data-action="remove-charge-helper"');
+    const html = chargeManagement({
+      preferences: { chargeManagement: false }, snapshot: { battery: { present: true, percent: 65 } },
+      care: { managementEnabled: false, helper }, chargeError: "Removal denied",
+    } as ViewState);
+    expect(html).toContain('data-action="remove-charge-helper"');
+    expect(html).toContain("Removal denied");
+    expect(html).not.toMatch(/enable-charge-helper|data-charge-input|data-charge=/);
+  }
+});
+
 test("a custom draft moves only the marker and never rounds to a native preset", () => {
   const c = { customMin: 20, levels: [80, 85, 90, 95, 100] } as BatteryCare;
   for (let n = 20; n <= 100; n++) expect(chargeTarget(c, String(n))).toBe(n);

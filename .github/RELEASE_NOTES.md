@@ -1,16 +1,16 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.5.18
+### Changes in v0.5.19
 
-- With file search enabled, Launcher now picks up new downloads, extracted files, moves and renames in the background. Open searches update automatically and keep the selected result when it is still available.
-- Fixed missed downloads at startup and after interrupted file watching. On macOS, Launcher also detects newly available iCloud Drive folders and, when enabled for this session, new WeChat download folders.
-- Reduced memory allocations during repeated renames. File changes no longer send refresh notifications to the clipboard view.
+- On a Mac running on battery, open the menu bar battery panel to switch Low Power Mode on or off. The meter turns yellow when the mode is active and follows changes made in macOS.
+- The switch changes only the battery setting. Plugging in keeps your power adapter setting and brings back **Top up** if charging controls are enabled. Turning Low Power Mode off restores the previous battery mode when known, or Automatic otherwise.
+- You can use the switch with charging controls off. If prompted, choose **Enable helper**, approve it in System Settings, then click the switch again.
 
 ### 中文
 
-- 启用文件搜索后，启动器会在后台更新新下载、解压、移动或改名的文件。已打开的搜索结果自动刷新，原先选中的项目仍在列表中时会保持选中。
-- 修复启动期间和监听中断后漏收新文件的问题。macOS 版能识别稍后挂载的 iCloud 云盘，也能在本次运行已开启微信文件搜索时识别新账号的接收目录。
-- 减少连续改名时的内存分配。切换到剪贴板后，文件变化不再向面板发送刷新通知。
+- Mac 使用电池供电时，打开菜单栏电池面板就能切换「低电量模式」。开启后电量条变黄，在 macOS 中调整也会同步到面板。
+- 开关只调整电池供电时的设置，接电后的电源模式保持不变。已启用充电管理时，接电后原位置会显示「充满」。关闭低电量模式时会恢复之前的电池模式，没有记录时恢复「自动」。
+- 未开启充电管理也能使用省电开关。如果出现授权提示，点「启用助手」，在系统设置中批准后再点一次开关。
 
 ### Upgrade notice / 升级说明
 
@@ -30,7 +30,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.5.18-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.5.19-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 
@@ -38,7 +38,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 System collectors are implemented for macOS, Windows and Linux. All four native CI runners sample CPU, memory, disk, network, processes and a known TCP socket. Interactive desktop acceptance has been performed on macOS Apple Silicon; interactive Windows/Linux desktop verification remains device-dependent.
 
-Restoring the saved limit after a real Mac restart, physical unplug and charge restart timing, repair of an installed public helper, one-time authorization on hardware, charging cutoff from below the target, sleep/wake, full or unplug recovery and permission changes require further hardware verification. This release has not completed interactive Windows/Linux acceptance, multi-display/fullscreen and sleep/wake coverage, or every macOS tray/third-party menu interaction.
+Restoring the saved limit after a real Mac restart, Low Power Mode switching and restoration on hardware, physical unplug and charge restart timing, repair of an installed public helper, one-time authorization on hardware, charging cutoff from below the target, sleep/wake, full or unplug recovery and permission changes require further hardware verification. This release has not completed interactive Windows/Linux acceptance, multi-display/fullscreen and sleep/wake coverage, or every macOS tray/third-party menu interaction.
 
 GPU support: macOS IOKit, Linux AMD sysfs or NVIDIA SMI, Windows NVIDIA SMI. Drivers must expose the relevant counters. Missing GPU, battery or power telemetry is shown as unavailable. Linux displays the first system battery; Windows uses system battery status.
 

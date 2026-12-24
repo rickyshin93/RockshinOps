@@ -1,6 +1,9 @@
 #import "Limit.h"
+#import "PowerMode.h"
 #import "SMC.h"
 #import <AppKit/AppKit.h>
+#import <IOKit/ps/IOPowerSources.h>
+#import <IOKit/ps/IOPSKeys.h>
 #include <notify.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -19,6 +22,15 @@ static ROCChargeResult applySMCLimit(ROCChargeRequest request) {
     }
     rocSMCClose(conn);
     return result;
+}
+
+static BOOL onBattery(void) {
+    CFTypeRef snapshot = IOPSCopyPowerSourcesInfo();
+    if (!snapshot) return NO;
+    CFStringRef source = IOPSGetProvidingPowerSourceType(snapshot);
+    BOOL battery = source && CFEqual(source, CFSTR(kIOPSBatteryPowerValue));
+    CFRelease(snapshot);
+    return battery;
 }
 
 static ROCChargeResult applyLimit(ROCChargeRequest request) {
@@ -60,7 +72,13 @@ static void handle(xpc_object_t message) {
         if (rocIsProbe(message)) {
             result = ROCReady;
         } else if (rocDecode(message, &request)) {
-            result = applyLimit(request);
+            if (request.op == ROCOpBatteryMode) {
+                NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:ROC_POWER_TIMEOUT];
+                result = rocSetBatteryMode(request.target, request.expected,
+                    ^NSString *(NSArray *args) { return rocPMSet(args, deadline); }, ^BOOL{ return onBattery(); });
+            } else {
+                result = applyLimit(request);
+            }
             armIdleExit();
         }
     }

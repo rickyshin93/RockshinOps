@@ -1,5 +1,6 @@
 // Unprivileged harness. Only the fake client and in-memory preferences are used.
 #import "Limit.h"
+#import "PowerMode.h"
 #import "SMC.h"
 #include <assert.h>
 
@@ -161,6 +162,59 @@ static void testSMC(void) {
 }
 @end
 
+static void testBatteryMode(void) {
+    NSTask *slow = [NSTask new];
+    slow.executableURL = [NSURL fileURLWithPath:@"/bin/sleep"];
+    slow.arguments = @[@"5"];
+    NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
+    assert(!rocRunPowerTask(slow, [NSDate dateWithTimeIntervalSinceNow:0.05]));
+    assert(NSProcessInfo.processInfo.systemUptime - start < 2);
+    NSTask *failed = [NSTask new];
+    failed.executableURL = [NSURL fileURLWithPath:@"/usr/bin/false"];
+    assert(!rocRunPowerTask(failed, [NSDate dateWithTimeIntervalSinceNow:2]));
+    xpc_object_t msg = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_int64(msg, "op", ROCOpBatteryMode);
+    for (int from = -1; from <= 3; ++from) {
+        for (int to = -1; to <= 3; ++to) {
+            xpc_dictionary_set_int64(msg, "expected", from);
+            xpc_dictionary_set_int64(msg, "target", to);
+            ROCChargeRequest parsed;
+            BOOL valid = (from == 1 && (to == 0 || to == 2)) || (to == 1 && (from == 0 || from == 2));
+            assert(rocDecode(msg, &parsed) == valid);
+            if (valid) assert(parsed.op == ROCOpBatteryMode && parsed.expected == from && parsed.target == to);
+        }
+    }
+    assert(rocSetBatteryMode(1, 0, ^NSString *(NSArray *args) { (void)args; return nil; }, ^BOOL{ return YES; }) == ROCFailed);
+    assert(rocSetBatteryMode(1, 0, ^NSString *(NSArray *args) { (void)args; return @""; }, ^BOOL{ return YES; }) == ROCFailed);
+    assert(rocBatteryMode(@"Battery Power:\n sleep 1\nAC Power:\n powermode 1", NULL) == ROCModeUnsupported);
+    assert(rocBatteryMode(@"Battery Power:\n no data", NULL) == ROCModeReadFailed);
+    assert(rocBatteryMode(@"Battery Power:\n lowpowermode 2", NULL) == ROCModeReadFailed);
+    assert(rocBatteryMode(@"Battery Power:\n powermode 1x", NULL) == ROCModeReadFailed);
+    for (NSString *key in @[@"powermode", @"lowpowermode"]) {
+        int original = [key isEqualToString:@"powermode"] ? 2 : 0;
+        __block int mode = original, writes = 0;
+        __block BOOL apply = YES;
+        ROCPMSet run = ^NSString *(NSArray *args) {
+            if ([args.firstObject isEqualToString:@"-g"]) {
+                assert(([args isEqual:@[@"-g", @"custom"]]));
+                return [NSString stringWithFormat:@"AC Power:\n powermode 1\nBattery Power:\n %@   %d\n", key, mode];
+            }
+            assert(args.count == 3 && [args[0] isEqual:@"-b"] && [args[1] isEqual:key]);
+            if (apply) mode = [args[2] intValue];
+            writes++;
+            return @"";
+        };
+        BOOL (^battery)(void) = ^BOOL{ return YES; };
+        assert(rocSetBatteryMode(1, original, run, ^BOOL{ return NO; }) == ROCChanged);
+        assert(rocSetBatteryMode(1, 1, run, battery) == ROCChanged);
+        assert(writes == 0);
+        assert(rocSetBatteryMode(1, original, run, battery) == ROCSaved && mode == 1);
+        assert(rocSetBatteryMode(original, 1, run, battery) == ROCSaved && mode == original);
+        apply = NO;
+        assert(rocSetBatteryMode(1, original, run, battery) == ROCFailed && writes == 3);
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         ROCChargeRequest decoded;
@@ -230,6 +284,7 @@ int main(void) {
         xpc_dictionary_set_int64(smcMsg, "target", 2);
         assert(!rocDecode(smcMsg, &decoded));
 
+        testBatteryMode();
         testSMC();
     }
 }

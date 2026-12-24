@@ -39,6 +39,59 @@ async function checkChargeTransition(page) {
   assert.equal(await field.inputValue(), "89");
 }
 
+async function checkBatteryMode(page) {
+  const mode = page.getByRole("switch", { name: /Low Power Mode|低电量模式/ });
+  const topUp = page.locator('[data-charge="topUp"]');
+  const input = page.locator('[data-charge-input="text"]');
+  await topUp.waitFor();
+  await page.evaluate(() => window.fixture.powerSource(false));
+  await mode.waitFor();
+  assert.equal(await topUp.count(), 0);
+  assert.equal(await mode.getAttribute("aria-checked"), "false");
+  assert.equal(await mode.evaluate(button => button.offsetTop === button.parentElement.firstElementChild.offsetTop), true);
+  for (const [helper, action] of [["offline", "authorize"], ["enabled", "cancel"]]) {
+    await page.evaluate(value => window.fixture.pendingTopUp(value), helper);
+    const restore = page.locator(`.charge-actions [data-charge="${action}"]`);
+    await restore.waitFor();
+    assert.ok(await mode.isVisible());
+    assert.ok(await restore.evaluate(button => {
+      const style = getComputedStyle(button);
+      return style.color !== style.backgroundColor && button.scrollWidth <= button.clientWidth;
+    }));
+  }
+  await page.evaluate(() => window.fixture.pendingTopUp(null));
+  await page.locator('[data-charge="cancel"]').waitFor({state: "detached"});
+  await mode.press("Space");
+  await page.locator('.charge-meter[data-low-power="true"]').waitFor();
+  assert.equal(await mode.getAttribute("aria-checked"), "true");
+  await page.evaluate(() => window.fixture.powerSource(true));
+  await topUp.waitFor();
+  assert.equal(await mode.count(), 0);
+  assert.equal(await topUp.isEnabled(), true);
+  await page.evaluate(() => window.fixture.powerSource(false));
+  await mode.waitFor();
+  assert.equal(await mode.getAttribute("aria-checked"), "true");
+  await mode.click();
+  await page.locator('.charge-meter[data-low-power="false"]').waitFor();
+  await page.evaluate(() => {
+    window.fixture.powerSource(false, true);
+    window.fixture.rejectMode = true;
+  });
+  await page.locator('.charge-meter[data-low-power="true"]').waitFor();
+  await mode.click();
+  await page.getByRole("alert").filter({ hasText: "Fixture power change denied" }).waitFor();
+  assert.equal(await mode.getAttribute("aria-checked"), "true");
+  assert.equal(await input.inputValue(), "75");
+  await page.evaluate(() => {
+    window.fixture.rejectMode = false;
+    window.fixture.powerSource(true, false);
+  });
+  await topUp.waitFor();
+  assert.equal(await page.getByRole("alert").count(), 0);
+  const changes = await page.evaluate(() => window.fixture.calls.filter(c => c.name === "SetBatteryLowPower"));
+  assert.deepEqual(changes.map(c => c.args), [[true], [false], [false]]);
+}
+
 async function history(page, key) {
   await page.locator('[data-range="300"]').click();
   await page.locator('[data-range="300"][aria-pressed=true]').waitFor();
@@ -96,7 +149,16 @@ export const pages = {
     await error.waitFor({ state: "hidden" });
     await field.waitFor({ state: "detached" });
     assert.equal(await toggle.getAttribute("aria-checked"), "false");
-    assert.equal(await page.locator('#charge-management [data-charge], #charge-management [data-action$="charge-helper"]').count(), 0);
+    assert.equal(await page.locator('#charge-management [data-charge], #charge-management [data-action="enable-charge-helper"]').count(), 0);
+    const remove = page.locator('[data-action="remove-charge-helper"]');
+    await page.evaluate(() => { window.fixture.rejectRemoval = true; });
+    await remove.click();
+    await page.getByRole("alert").filter({ hasText: "Fixture removal denied" }).waitFor();
+    await page.evaluate(() => { window.fixture.rejectRemoval = false; });
+    await remove.click();
+    await remove.waitFor({ state: "detached" });
+    assert.equal(await toggle.getAttribute("aria-checked"), "false");
+    assert.deepEqual(await waitForCall(page, "ConfigureChargeHelper"), [false]);
     await page.locator('#charge-management .power-flow').waitFor();
     assert.deepEqual(await page.evaluate(() => window.fixture.calls.filter(c => c.name === "SavePreferences").map(c => c.args[0].chargeManagement)), [true, false, false]);
   },
@@ -422,6 +484,7 @@ export const panels = {
       assert.equal(await page.locator(".power-flow .flow-link.active").count(), 1);
       await repairChargeHelper(page, true);
       assert.equal(await slider.inputValue(), "75");
+      await checkBatteryMode(page);
       await checkChargeTransition(page);
       await page.evaluate(() => {
         window.fixture.rejectRepair = true;
@@ -445,6 +508,35 @@ export const panels = {
       await slider.waitFor({ state: "detached" });
       assert.equal(await page.locator("[data-charge], [data-action=charge-options]").count(), 0);
       await page.locator(".charge-activity").waitFor();
+      await page.evaluate(() => {
+        window.fixture.disableChargeHelper();
+        window.fixture.powerSource(false, false);
+      });
+      const mode = page.getByRole("switch");
+      await mode.click();
+      const approve = page.locator('[data-action="enable-power-helper"]');
+      await approve.waitFor();
+      assert.equal(await mode.getAttribute("aria-checked"), "false");
+      await approve.click();
+      await approve.waitFor({ state: "detached" });
+      assert.equal(await mode.getAttribute("aria-checked"), "false");
+      await mode.click();
+      await page.locator('[role=switch][aria-checked=true]').waitFor();
+      assert.equal(await slider.count(), 0);
+      await page.evaluate(() => { window.fixture.rejectMode = true; });
+      await mode.click();
+      await page.locator('[data-action="open-power-settings"]').click();
+      await page.getByRole("alert").filter({ hasText: "Fixture settings unavailable" }).waitFor();
+      await page.evaluate(() => { window.fixture.connectOnWrite = true; });
+      await mode.click();
+      await mode.waitFor({ state: "detached" });
+      await page.getByRole("alert").filter({ hasText: "Fixture power source changed" }).waitFor();
+      await page.evaluate(() => window.fixture.powerSource(true));
+      await page.getByRole("alert").filter({ hasText: "Fixture power source changed" }).waitFor();
+      await page.evaluate(() => window.fixture.powerSource(false));
+      await mode.waitFor();
+      assert.equal(await page.getByRole("alert").count(), 0);
+      assert.deepEqual(await writes(), [["limit", 75, 80], ["limit", 89, 75], ["authorize", 66, 89]]);
     },
   },
 };

@@ -9,8 +9,8 @@ export function receiveChargePolicy(state: BatteryCareState, care: BatteryCare |
     state.chargeDraft = undefined;
     if (care?.managementEnabled && !care.conflict) state.chargeError = t("系统充电策略已变化，请核对后重试。");
   }
+  if (state.care?.managementEnabled && care && !care.managementEnabled) state.chargeError = "";
   state.care = care;
-  if (care && !care.managementEnabled) state.chargeError = "";
   state.careReadError = error;
 }
 
@@ -22,7 +22,7 @@ export function syncChargeInputs(root: HTMLElement) {
 
 export function bindChargeControls(root: HTMLElement, state: BatteryCareState, render: () => void, read: (force: boolean) => Promise<void>) {
   async function change(action: "limit" | "authorize" | "topUp" | "cancel" | "restore" | "setup" | "remove", limit = 0) {
-    if (!state.care?.managementEnabled || state.chargeBusy) return;
+    if (!state.care || state.chargeBusy || (!state.care.managementEnabled && action !== "remove")) return;
     if ((state.care.conflict || state.paused) && action !== "setup" && action !== "remove") return;
     const expected = state.care.limit;
     if (action !== "setup") state.chargeDraft = undefined;

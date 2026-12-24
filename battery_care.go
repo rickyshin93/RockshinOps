@@ -16,6 +16,7 @@ import (
 	"github.com/egoist/mygo"
 	"rockshinops/internal/localization"
 	"rockshinops/internal/metrics"
+	"rockshinops/internal/trayimage"
 )
 
 const (
@@ -74,6 +75,7 @@ type chargeDevice interface {
 type chargeController struct {
 	mu                           sync.Mutex
 	device                       chargeDevice
+	power                        batteryPower
 	original, applied, topUpFrom int
 	limitPath                    string
 	savedLimit                   chargeLimit
@@ -319,6 +321,9 @@ func (c *chargeController) sample(b metrics.Battery, notify bool) int {
 		return 0
 	}
 	defer c.mu.Unlock()
+	if c.power.restore == batteryModeHigh {
+		c.power.observe(b, trayimage.LowPowerMode())
+	}
 	if !c.enabled || c.closed || b.Error != "" || !b.Present {
 		return 0
 	}

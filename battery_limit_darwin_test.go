@@ -302,3 +302,20 @@ func TestChargeHelperRepairStopsWhenRegistrationChangesDuringProbe(t *testing.T)
 		})
 	}
 }
+
+func TestChargeHelperRemovalWithoutChargeManagement(t *testing.T) {
+	old := macChargeHelper
+	defer func() { macChargeHelper = old }()
+	removed := false
+	macChargeHelper = chargeHelperLink{
+		registration: func(int) string { return "enabled" },
+		configure: func(enable, repair bool) error {
+			removed = !enable && !repair
+			return nil
+		},
+	}
+	s := &System{monitor: metrics.NewMonitor(metrics.Options{Interval: time.Second, DiskInterval: time.Minute, HistorySeconds: 60})}
+	if err := s.configureChargeHelper(false); err != nil || !removed || s.charge.enabled {
+		t.Fatalf("remove helper: removed=%t enabled=%t err=%v", removed, s.charge.enabled, err)
+	}
+}

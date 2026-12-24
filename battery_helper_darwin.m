@@ -1,5 +1,12 @@
 #import <ServiceManagement/ServiceManagement.h>
 #import "battery_helper_protocol_darwin.h"
+#import "native/charge-helper/PowerMode.h"
+
+int roc_read_battery_mode(int timeout) {
+    @autoreleasepool {
+        return rocBatteryMode(rocPMSet(@[@"-g", @"custom"], [NSDate dateWithTimeIntervalSinceNow:timeout]), NULL);
+    }
+}
 
 static SMAppService *chargeService(void) {
     return [SMAppService daemonServiceWithPlistName:@ROC_CHARGE_ID ".plist"];
@@ -152,7 +159,7 @@ int roc_send_charge_limit(int target, int expected, int mode) {
     }
 }
 
-int roc_send_smc_charge(int op, int target, int expected) {
+int roc_send_charge_operation(int op, int target, int expected) {
     @autoreleasepool {
         xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
         xpc_dictionary_set_int64(message, "op", op);
