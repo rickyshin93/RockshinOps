@@ -65,11 +65,12 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
   const reading = useRef(false);
   const revision = useRef(0);
   const [error, setError] = useState("");
+  const [readError, setReadError] = useState("");
   const [query, setQuery] = useState("");
   const [selection, setSelected] = useState<MenuBarIdentity | null>(null);
   const [drag, setDrag] = useState<MenuBarItem | null>(null);
   const [dragPreview, setDragPreview] = useState<MenuBarItem[] | null>(null);
-  const pointer = useRef<{ id: number; item: MenuBarItem; x: number; y: number; dx: number; dy: number; ghost: HTMLElement | null; section: string; before: number; valid: boolean; frame?: () => void } | null>(null);
+  const pointer = useRef<{ id: number; item: MenuBarItem; x: number; y: number; dx: number; dy: number; ghost: HTMLElement | null; section: string; before: number; valid: boolean } | null>(null);
   const dragFrame = useRef(0);
   const dragging = useRef(false);
   const [moving, setMoving] = useState<number | null>(null);
@@ -100,8 +101,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
       // Keep cached images visible, but refresh dynamic menu text on reopening.
       // Cold reads already start capture; do not queue a duplicate full batch.
       if (value.state.screenRecording && !value.state.capturing) {
-        const snapshot = await System.menuBarAction("refresh");
-        if (active && version === revision.current) updateState(snapshot);
+        await readState("refresh", () => active);
       }
     }).catch(reason => { if (active && version === revision.current) setError(errorMessage(reason)); });
     return () => { active = false; off(); };
@@ -115,23 +115,27 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     let timer: number;
     async function poll() {
       if (!active) return;
-      const version = revision.current;
-      if (!document.hidden && !reading.current && !operation.current && !pointer.current) {
-        reading.current = true;
-        try {
-          const snapshot = await System.menuBarAction(refreshPreviews ? "refresh" : "state");
-          if (active && version === revision.current && !operation.current && !pointer.current) {
-            updateState(snapshot);
-            if (!snapshot.error) setError("");
-          }
-        } catch (reason) { if (active && version === revision.current) setError(errorMessage(reason)); }
-        finally { reading.current = false; }
-      }
+      if (!document.hidden) await readState(refreshPreviews ? "refresh" : "state", () => active);
       if (active) timer = window.setTimeout(poll, refreshSeconds * 1000);
     }
     timer = window.setTimeout(poll, refreshSeconds * 1000);
     return () => { active = false; window.clearTimeout(timer); };
   }, [config?.settings.enabled, config?.state.capturing, config?.state.iceRunning, blocked, drag, refreshSeconds, refreshPreviews]);
+  async function readState(action: "refresh" | "state", active: () => boolean) {
+    if (reading.current || operation.current || pointer.current) return;
+    reading.current = true;
+    const version = revision.current;
+    const valid = () => active() && version === revision.current && !pointer.current;
+    try {
+      const snapshot = await System.menuBarAction(action);
+      if (valid()) {
+        updateState(snapshot);
+        setReadError("");
+      }
+    } catch (reason) {
+      if (valid()) setReadError(errorMessage(reason));
+    } finally { reading.current = false; }
+  }
   function updateState(snapshot: MenuBarState) {
     setConfig(old => {
       if (!old) return old;
@@ -142,12 +146,13 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
   function beginOperation() {
     if (operation.current || dragging.current) return false;
     operation.current = true;
+    setError(""); setReadError("");
     revision.current++;
     return true;
   }
   const settings = config?.settings;
   const state = config?.state;
-  const notice = error || state?.error;
+  const notice = error || readError || state?.error;
   const selected = state && currentMenuBarItem(state.items, selection);
   const displayedItems = dragPreview || state?.items;
   const itemGroups = useMemo(() => {
@@ -180,14 +185,14 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
   }, []);
   async function run(action: () => Promise<MenuBarState>) {
     if (!beginOperation()) return;
-    setBusy(true); setError("");
+    setBusy(true);
     try { updateState(await action()); }
     catch (reason) { setError(errorMessage(reason)); }
     finally { operation.current = false; setBusy(false); }
   }
   async function reload() {
     if (!beginOperation()) return;
-    setBusy(true); setError("");
+    setBusy(true);
     try {
       const next = await System.menuBarConfiguration();
       setConfig(next);
@@ -200,7 +205,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     if (color && savingColor.current) { queuedColor.current = patch; return true; }
     if (!settings || !beginOperation()) return false;
     savingColor.current = color;
-    setBusy(true); setError("");
+    setBusy(true);
     try {
       let current = settings;
       queuedColor.current = patch;
@@ -210,11 +215,12 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
         await System.saveMenuBarSettings(next);
         current = next;
         setConfig(old => old && { ...old, settings: next });
+        if (queuedColor.current) continue;
+        if (!current.enabled) setSelected(null);
+        // A color change can arrive while the saved settings are being read back.
+        try { updateState(await System.menuBarAction("state")); }
+        catch (reason) { if (!queuedColor.current) setReadError(`${t("设置已保存，刷新菜单栏失败。")}${errorMessage(reason)}`); }
       }
-      savingColor.current = false;
-      if (!current.enabled) setSelected(null);
-      try { updateState(await System.menuBarAction("state")); }
-      catch (reason) { setError(`${t("设置已保存，刷新菜单栏失败。")}${errorMessage(reason)}`); }
       return true;
     } catch (reason) {
       setError(`${t("无法保存设置。")}${errorMessage(reason)}`);
@@ -236,7 +242,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     capturePositions();
     const ghost = pointer.current?.ghost?.getBoundingClientRect();
     if (ghost) positions.current?.set(item.id, { x: ghost.x, y: ghost.y });
-    finishDrag(); beginOperation(); setMoving(item.id); setError("");
+    finishDrag(); beginOperation(); setMoving(item.id);
     const previous = state;
     const preview = moveMenuBarItem(previous.items, item, section, before, atEnd);
     setConfig(old => old ? { ...old, state: { ...old.state, items: preview } } : old);
@@ -286,29 +292,31 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     }
     e.preventDefault();
     cancelAnimationFrame(dragFrame.current);
-    p.frame = () => {
-      p.ghost!.style.transform = `translate3d(${x - p.dx}px, ${y - p.dy}px, 0)`;
-      const strip = document.elementFromPoint(x, y)?.closest<HTMLElement>(".menu-strip");
-      p.valid = Boolean(strip && layout.current?.contains(strip));
-      if (!p.valid || !strip) return;
-      const section = strip.dataset.section!;
-      if (!canMoveToSection(p.item, section)) { p.valid = false; return; }
-      const origin = strip.getBoundingClientRect();
-      // Hit-test resting slots, not their animated transforms, to avoid oscillation.
-      const slots = Array.from(strip.querySelectorAll<HTMLElement>("[data-menu-id]"));
-      let movableEnd = slots.length;
-      while (movableEnd > 0 && slots[movableEnd - 1]!.dataset.fixed) movableEnd--;
-      const movableSlots = slots.slice(0, movableEnd);
-      const own = movableSlots.find(button => Number(button.dataset.menuId) === p.item.id);
-      if (own && x >= origin.x + own.offsetLeft && x <= origin.x + own.offsetLeft + own.offsetWidth && y >= origin.y + own.offsetTop && y <= origin.y + own.offsetTop + own.offsetHeight) return;
-      const target = movableSlots.find(button => Number(button.dataset.menuId) !== p.item.id && (y < origin.y + button.offsetTop || (y <= origin.y + button.offsetTop + button.offsetHeight && x < origin.x + button.offsetLeft + button.offsetWidth / 2)));
-      const before = Number(target?.dataset.menuId) || 0;
-      if (section === p.section && before === p.before) return;
-      p.section = section; p.before = before;
-      capturePositions();
-      setDragPreview(moveMenuBarItem(state!.items, p.item, section, before, !before));
-    };
-    dragFrame.current = requestAnimationFrame(p.frame);
+    dragFrame.current = requestAnimationFrame(() => updatePointer(x, y));
+  }
+  function updatePointer(x: number, y: number) {
+    const p = pointer.current;
+    if (!p?.ghost) return;
+    p.ghost.style.transform = `translate3d(${x - p.dx}px, ${y - p.dy}px, 0)`;
+    const strip = document.elementFromPoint(x, y)?.closest<HTMLElement>(".menu-strip");
+    p.valid = Boolean(strip && layout.current?.contains(strip));
+    if (!p.valid || !strip) return;
+    const section = strip.dataset.section!;
+    if (!canMoveToSection(p.item, section)) { p.valid = false; return; }
+    const origin = strip.getBoundingClientRect();
+    // Hit-test resting slots, not their animated transforms, to avoid oscillation.
+    const slots = Array.from(strip.querySelectorAll<HTMLElement>("[data-menu-id]"));
+    let movableEnd = slots.length;
+    while (movableEnd > 0 && slots[movableEnd - 1]!.dataset.fixed) movableEnd--;
+    const movableSlots = slots.slice(0, movableEnd);
+    const own = movableSlots.find(button => Number(button.dataset.menuId) === p.item.id);
+    if (own && x >= origin.x + own.offsetLeft && x <= origin.x + own.offsetLeft + own.offsetWidth && y >= origin.y + own.offsetTop && y <= origin.y + own.offsetTop + own.offsetHeight) return;
+    const target = movableSlots.find(button => Number(button.dataset.menuId) !== p.item.id && (y < origin.y + button.offsetTop || (y <= origin.y + button.offsetTop + button.offsetHeight && x < origin.x + button.offsetLeft + button.offsetWidth / 2)));
+    const before = Number(target?.dataset.menuId) || 0;
+    if (section === p.section && before === p.before) return;
+    p.section = section; p.before = before;
+    capturePositions();
+    setDragPreview(moveMenuBarItem(state!.items, p.item, section, before, !before));
   }
   function finishDrag() {
     cancelAnimationFrame(dragFrame.current);
@@ -330,7 +338,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     const p = pointer.current;
     if (!p || p.id !== e.pointerId) return;
     cancelAnimationFrame(dragFrame.current);
-    p.frame?.();
+    updatePointer(e.clientX, e.clientY);
     const preview = moveMenuBarItem(state!.items, p.item, p.section, p.before, !p.before);
     const changed = preview.some((item, index) => item.id !== state!.items[index]?.id || item.section !== state!.items[index]?.section);
     if (p.ghost && p.valid && changed) void move(p.item, p.section, p.before, !p.before);
@@ -367,7 +375,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
         </div>
         {!state?.accessibility && <div className="menu-help"><p>{t("需要辅助功能权限以操作菜单栏图标。")}</p><ActionButton blocked={blocked} className="secondary-button" onClick={() => void run(() => System.menuBarPermission("accessibility"))}>{t("打开辅助功能设置")}</ActionButton><p>{t("如果系统开关已开启但仍无法拖动，请退出 RockshinOps，在辅助功能列表中移除旧条目，重新添加当前安装的 RockshinOps 并开启权限，再打开应用。本地临时签名版本更新后可能需要重新授权。")}</p></div>}
         {!state?.screenRecording && <p className="menu-help">{t("授权屏幕录制后可显示真实图标；当前显示应用名称。")}</p>}
-        {state?.agentLayout && <p className="menu-help">{t("在「可见」区拖动可调整顶部菜单栏顺序。在隐藏分区拖动可调整展开栏顺序。")}</p>}
+        {settings?.enabled && state?.agentLayout && <p className="menu-help">{t("在「可见」区拖动可调整顶部菜单栏顺序。在隐藏分区拖动可调整展开栏顺序。")}</p>}
         {itemGroups.filter(({ id }) => id !== "alwaysHidden" || settings?.alwaysHidden).map(({ id, title, items }) => {
           const fixedStart = trailingFixedIndex(items);
           return <section className="menu-section" key={id} aria-labelledby={`section-${id}`}><div className="menu-section-heading"><h2 id={`section-${id}`}>{t(title)}<span>{items.length}</span></h2>{selected && selected.movable && !selected.toggle && <ActionButton blocked={blocked} className="secondary-button" disabled={!editable || selected.section === id} onClick={() => move(selected, id)}>{t("移到此分区")}</ActionButton>}</div>

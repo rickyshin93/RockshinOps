@@ -1,16 +1,18 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.5.19
+### Changes in v0.5.20
 
-- On a Mac running on battery, open the menu bar battery panel to switch Low Power Mode on or off. The meter turns yellow when the mode is active and follows changes made in macOS.
-- The switch changes only the battery setting. Plugging in keeps your power adapter setting and brings back **Top up** if charging controls are enabled. Turning Low Power Mode off restores the previous battery mode when known, or Automatic otherwise.
-- You can use the switch with charging controls off. If prompted, choose **Enable helper**, approve it in System Settings, then click the switch again.
+- On macOS 27, adjacent icons are less likely to be mistaken for icons outside the menu bar. RockshinOps waits for positions to settle, makes room by collapsing expanded groups when needed, and checks the order after each move.
+- Releasing outside a section cancels the drag. If a move fails, RockshinOps tries to restore the previous layout and keeps the error visible. Icons moved into a hidden section keep the order shown in the preview.
+- Search keeps the selected icon as results change. If it disappears, pressing Return no longer opens another app. Fixed missing or incorrect previews on vertically stacked displays.
+- Fixed early dismissal of Control Center popovers, stale menu bar readings after changing settings and lost color changes during a save.
 
 ### 中文
 
-- Mac 使用电池供电时，打开菜单栏电池面板就能切换「低电量模式」。开启后电量条变黄，在 macOS 中调整也会同步到面板。
-- 开关只调整电池供电时的设置，接电后的电源模式保持不变。已启用充电管理时，接电后原位置会显示「充满」。关闭低电量模式时会恢复之前的电池模式，没有记录时恢复「自动」。
-- 未开启充电管理也能使用省电开关。如果出现授权提示，点「启用助手」，在系统设置中批准后再点一次开关。
+- 修复了 macOS 27 上相邻图标被误判为超出菜单栏、导致拖不动的问题。移动前会等图标位置稳定，必要时先收起已展开的分区腾出空间，移动后再核对实际顺序。
+- 在分区外松手会取消拖动。移动失败时会尝试恢复原布局，错误提示不会再被后台刷新清掉。移入隐藏分区的图标顺序与预览一致。
+- 搜索结果刷新后仍选中原来的图标。若图标消失，按回车不会误开其他应用。修复了显示器上下排列时预览缺失或截错屏幕的问题。
+- 修复了控制中心弹窗提前收起、更改设置后菜单栏仍显示旧读数，以及连续选色时最后一次修改未保存的问题。
 
 ### Upgrade notice / 升级说明
 
@@ -30,7 +32,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.5.19-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.5.20-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

@@ -32,6 +32,8 @@ static AXError attribute(AXUIElementRef el,CFStringRef name,CFTypeRef *out){
 #define AXUIElementGetPid(el,out) (*(out)=[((__bridge NSDictionary *)(el))[@"pid"] intValue])
 #define AXUIElementCopyAttributeValue attribute
 #define AXUIElementCopyElementAtPosition(system,x,y,out) (*(out)=(__bridge_retained AXUIElementRef)fixtureHit,kAXErrorSuccess)
+#define CGGetDisplaysWithPoint(p,n,display,count) (*(display)=(p).y>=900 ? 2 : 1,*(count)=1,kCGErrorSuccess)
+#define CGDisplayBounds(display) CGRectMake(0,(display)==2 ? 900 : 0,1440,900)
 #import "../native_darwin.m"
 void rockshin_menubar_action(char *s) {}
 void rockshin_menubar_image(unsigned int wid, int pid, const char *s) {}
@@ -42,7 +44,19 @@ static NSDictionary *appSlot(int pid, CGRect slot, CGRect extra) {
     return node(getpid(),@"AXGroup",slot,@{@"AXChildren":@[app]});
 }
 int main(void){@autoreleasepool{
+    fixtureAgent=@{};
+    if(MBScanAgentSlots()!=nil){fprintf(stderr,"unreadable AX tree reported as empty\n");return 18;}
+    fixtureAgent=@{@"AXExtrasMenuBar":@{@"AXChildren":@[]}};
+    NSArray *empty=MBScanAgentSlots();
+    if(!empty || empty.count)return 19;
     CGRect download=CGRectMake(1106,5.5,22,22),network=CGRectMake(1240,0,88,33);
+    CGRect lower=CGRectOffset(download,0,900);
+    fixtureAgent=@{@"AXWindows":@[@{@"AXChildren":@[appSlot(900001,CGRectMake(1098,900,38,33),lower),
+        appSlot(900002,CGRectOffset(network,0,250),CGRectOffset(network,0,250))]}]};
+    NSArray *lowerSlots=MBScanAgentSlots();
+    if(lowerSlots.count!=1 || !CGRectEqualToRect(MBAgentRect(lowerSlots.firstObject),lower)){
+        fprintf(stderr,"expected only the menu icon on the display below the primary\n");return 20;
+    }
     NSArray *groups=@[appSlot(900001,CGRectMake(1098,0,38,33),download),
                       appSlot(900002,network,CGRectMake(1178,4.5,68,24))];
     fixtureAgent=@{@"AXWindows":@[@{@"AXChildren":groups}]};
@@ -96,6 +110,18 @@ int main(void){@autoreleasepool{
         NSDictionary *direct=node(900002,role,stale,@{});
         fixtureAgent=@{@"AXWindows":@[@{@"AXChildren":@[node(getpid(),@"AXGroup",current,@{@"AXChildren":@[direct]})]}]};
         if(!CGRectEqualToRect(MBAgentRect(MBScanAgentSlots().firstObject),current))return 14;
+    }
+    // Each button rounds one point past its slot. Only the slot to the left
+    // of the chevron is off the usable bar.
+    NSDictionary *chevron=node(getpid(),@"AXButton",CGRectMake(1073,5.5,26,22),
+                                @{@"AXIdentifier":@"menu-bar-overflow-indicator"});
+    NSArray *edge=@[node(getpid(),@"AXGroup",CGRectMake(1074,0,24,33),@{@"AXChildren":@[chevron]}),
+                    appSlot(900001,CGRectMake(1098,0,38,33),CGRectMake(1097,4.5,40,24)),
+                    appSlot(900002,CGRectMake(1036,0,38,33),CGRectMake(1037,4.5,36,24))];
+    fixtureAgent=@{@"AXWindows":@[@{@"AXChildren":edge}]};
+    NSArray *tagged=MBFilterAndTagAgentSlots(MBScanAgentSlots());
+    if(tagged.count!=2 || [tagged[0][@"overflowed"] boolValue] || ![tagged[1][@"overflowed"] boolValue]){
+        fprintf(stderr,"rounded chevron must not cover the next distinct slot\n");return 17;
     }
     return 0;
 }}

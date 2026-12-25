@@ -212,7 +212,7 @@ export function installMyGo({ language, defaults }) {
     usePanel: true,
     light: appearance,
     dark: appearance,
-    divider: "arrow",
+    divider: "line",
     toggleHotkey: "",
     searchHotkey: "",
     panelHotkey: "",
@@ -225,6 +225,7 @@ export function installMyGo({ language, defaults }) {
   };
   const state = {
     supported: true,
+    agentLayout: true,
     accessibility: true,
     screenRecording: true,
     expanded: false,
@@ -253,6 +254,9 @@ export function installMyGo({ language, defaults }) {
   window.fixture = {
     calls,
     unexpected,
+    holdMenuRead() {
+      this.menuGate = new Promise(resolve => { this.releaseMenuRead = resolve; });
+    },
     holdLauncherQuery() {
       this.launcherGate = new Promise(resolve => { this.releaseLauncherQuery = resolve; });
     },
@@ -380,7 +384,21 @@ export function installMyGo({ language, defaults }) {
     OpenChargeSettings() {},
     OpenBatterySettings() { throw new Error("Fixture settings unavailable"); },
     MenuBarConfiguration: () => ({ settings, state }),
+    SaveMenuBarSettings(next) {
+      if (window.fixture.rejectMenuSave) throw new Error("Fixture menu settings rejected");
+      Object.assign(settings, next);
+    },
     MenuBarAction: () => state,
+    MoveMenuBarItem(id, pid, section, before, beforePID) {
+      if (window.fixture.rejectMenuMove) throw new Error("Fixture menu bar is full");
+      const item = state.items.find(i => i.id === id && i.pid === pid);
+      const rest = state.items.filter(i => i !== item);
+      const index = rest.findIndex(i => i.id === before && i.pid === beforePID && i.section === section);
+      if (!item || index < 0) throw new Error("Unexpected menu bar drop");
+      rest.splice(index, 0, { ...item, section });
+      state.items = rest;
+      return state;
+    },
     InstalledApps: () => items.map(({ name, app }) => ({ name, path: app })),
     ScanCleanup: () => ({
       id: 1,
@@ -430,6 +448,11 @@ export function installMyGo({ language, defaults }) {
         throw new Error("Unmodeled MyGo call: " + method);
       }
       calls.push({ name, args: structuredClone(args) });
+      if (name === "MenuBarAction" && window.fixture.menuGate) {
+        const gate = window.fixture.menuGate;
+        window.fixture.menuGate = null;
+        await gate;
+      }
       if (name === "LauncherQuery" && window.fixture.launcherGate) {
         await window.fixture.launcherGate;
         window.fixture.launcherGate = null;

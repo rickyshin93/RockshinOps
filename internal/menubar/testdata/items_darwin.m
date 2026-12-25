@@ -286,7 +286,7 @@ int main(int argc, const char **argv) { @autoreleasepool {
     if(![afterFixed[@"error"] isEqual:@"无法将图标移动到固定系统图标之后。"]) {
         NSLog(@"FAIL: inserting between fixed system items must be rejected, got %@",afterFixed[@"error"]);return 1;
     }
-    subject.panel=[[MBPanel alloc] initWithContentRect:NSMakeRect(0,0,360,200) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    subject.panel=[[FixturePanel alloc] initWithContentRect:NSMakeRect(0,0,360,200) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     subject.searchMode=YES;
     subject.panelItems=withFixed;
     subject.selectedIndex=0;
@@ -299,6 +299,17 @@ int main(int argc, const char **argv) { @autoreleasepool {
     if(subject.selectedIndex!=1 || !subject.panelButtons[1].selectedRow || subject.panelButtons[0].selectedRow) {
         puts("FAIL: moveDown must advance search panel selection");return 1;
     }
+    MBItemButton *chosen=subject.panelButtons[1];
+    NSMutableDictionary *other=[withFixed[1] mutableCopy];
+    other[@"pid"]=@(chosen.itemPID+1);
+    NSMutableArray *inserted=withFixed.mutableCopy;
+    [inserted insertObject:other atIndex:1];
+    [subject reconcilePanel:inserted];
+    if(subject.selectedIndex!=2 || !subject.panelButtons[2].selectedRow ||
+       subject.panelButtons[2].tag!=chosen.tag || subject.panelButtons[2].itemPID!=chosen.itemPID){
+        puts("FAIL: refreshing search results redirected the selected icon");return 1;
+    }
+    [subject reconcilePanel:withFixed];
     [subject control:subject.search textView:nil doCommandBySelector:@selector(moveUp:)];
     if(subject.selectedIndex!=0 || !subject.panelButtons[0].selectedRow) {
         puts("FAIL: moveUp must move search panel selection back");return 1;
@@ -311,6 +322,17 @@ int main(int argc, const char **argv) { @autoreleasepool {
     [subject.panelButtons[2] mouseExited:nil];
     if(subject.panelButtons[2].hovered || subject.hoveredButton!=nil) {
         puts("FAIL: exiting the hovered row must clear hover state");return 1;
+    }
+    [subject reconcilePanel:[withFixed subarrayWithRange:NSMakeRange(1,withFixed.count-1)]];
+    if(subject.selectedIndex!=-1 || subject.panelButtons[0].selectedRow){
+        puts("FAIL: Enter must not activate a replacement for a vanished result");return 1;
+    }
+    [subject control:subject.search textView:nil doCommandBySelector:@selector(moveDown:)];
+    if(subject.selectedIndex!=0 || !subject.panelButtons[0].selectedRow)return 1;
+    [subject reconcilePanel:@[]];
+    [subject reconcilePanel:withFixed];
+    if(subject.selectedIndex!=-1 || subject.panelButtons[0].selectedRow){
+        puts("FAIL: an empty refresh must not redirect Enter to a new first row");return 1;
     }
     subject.search.stringValue=@"no-such-icon";
     [subject controlTextDidChange:nil];

@@ -17,6 +17,7 @@ static BOOL mockAXTrusted = YES;
 static BOOL mockScreenRecording = NO;
 static NSArray<NSDictionary *> *mockSlots;
 static BOOL mockRejectAssessment = NO;
+static int rejectActivation;
 static BOOL deferAssessment;
 static void (^finishAssessment)(id,NSError *);
 static NSArray *mockPopupWindows;
@@ -27,8 +28,11 @@ static NSArray<NSString *> *lastAllowedBundles = nil;
 static int mockAXPressCount = 0;
 static int mockAXPressFail = 0;
 static CGImageRef captureImage;
+static BOOL missingCapture,failCapture;
+static CGRect lastCapture;
 static dispatch_semaphore_t captureGate;
 static CGImageRef mockCapture(CGRect rect,CFArrayRef windows,CGWindowImageOption options) {
+    if(failCapture){lastCapture=rect;return NULL;}
     if(captureGate){
         dispatch_semaphore_wait(captureGate,DISPATCH_TIME_FOREVER);
         return NULL;
@@ -36,7 +40,7 @@ static CGImageRef mockCapture(CGRect rect,CFArrayRef windows,CGWindowImageOption
     return CGImageRetain(captureImage);
 }
 static void *mockSymbol(void *handle,const char *name) {
-    if(!strcmp(name,"CGWindowListCreateImageFromArray"))return (void *)mockCapture;
+    if(!strcmp(name,"CGWindowListCreateImageFromArray"))return missingCapture ? NULL : (void *)mockCapture;
     return dlsym(handle,name);
 }
 
@@ -179,6 +183,7 @@ static NSArray<NSDictionary *> *MBScanAgentSlots(void) {
 }
 
 #define MB_CUSTOM_ASSESSMENT 1
+static NSArray *slotsAfterFilter;
 static void MBActivateAssessment(NSArray<NSNumber *> *allowedSystemItems, NSArray<NSString *> *allowedBundles, void (^completion)(id assertion, NSError *error)) {
     mockActivateCount++;
     lastAllowedSystem = allowedSystemItems.copy;
@@ -187,10 +192,11 @@ static void MBActivateAssessment(NSArray<NSNumber *> *allowedSystemItems, NSArra
         finishAssessment=completion;
         return;
     }
-    if (mockRejectAssessment) {
+    if (mockRejectAssessment || mockActivateCount==rejectActivation) {
         completion(nil, [NSError errorWithDomain:@"MockAssessment" code:403 userInfo:@{NSLocalizedDescriptionKey: @"entitlement required"}]);
         return;
     }
+    if(slotsAfterFilter){mockSlots=slotsAfterFilter;slotsAfterFilter=nil;}
     completion([MockAssertion27 new], nil);
 }
 static void MBInvalidateAssessment(id assertion) {
@@ -291,6 +297,97 @@ static NSDictionary *moveTo(NSDictionary *item, NSString *section, NSDictionary 
                     @"before":before[@"id"] ?: @0,@"beforePID":before[@"pid"] ?: @0});
 }
 
+// Like the editor, submit on a worker so AppKit can publish subsequent frames.
+static NSDictionary *editorMove(NSDictionary *request) {
+    __block NSDictionary *result=nil;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        NSDictionary *response=MBMove(request);
+        dispatch_async(dispatch_get_main_queue(),^{result=response;});
+    });
+    NSDate *limit=[NSDate dateWithTimeIntervalSinceNow:2];
+    while(!result && limit.timeIntervalSinceNow>0)
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+    return result;
+}
+
+static int checkEditorOrdering(NSDictionary *request, NSArray *pair) {
+    NSDictionary *indicator=@{@"pid":@200,@"bundle":@"com.apple.MenuBarAgent",@"identifier":@"menu-bar-overflow-indicator",
+                              @"x":@758,@"y":@4,@"width":@22,@"height":@24};
+    NSMutableDictionary *shifting=[pair[1] mutableCopy];
+    shifting[@"x"]=@860;
+    NSMutableDictionary *rounded=[pair[1] mutableCopy];
+    rounded[@"width"]=@82;
+    rounded[@"bounds"]=[NSValue valueWithRect:CGRectMake(781,0,80,33)];
+    NSMutableDictionary *adjacent=[pair[0] mutableCopy];
+    adjacent[@"bounds"]=[NSValue valueWithRect:CGRectMake(861,0,78,33)];
+    NSMutableDictionary *left=[pair[0] mutableCopy];
+    left[@"x"]=@690;
+    NSArray *cases=@[
+        @[@"one overlapping frame",@[pair[0],shifting],pair],
+        @[@"flush with the chevron",@[pair[0],pair[1],indicator],@[pair[0],pair[1],indicator]],
+        @[@"adjacent buttons with rounded edges",@[adjacent,rounded],@[adjacent,rounded]],
+        @[@"one frame already in order",@[left,pair[1]],pair]
+    ];
+    int failures=0;
+    for(NSArray *scenario in cases){
+        mockSlots=pair;nextSlots=scenario[1];settledSlots=scenario[2];
+        mockDrags=0;
+        NSDictionary *result=editorMove(request);
+        if(!result || [result[@"error"] length] || mockDrags!=1 || ![result[@"items"][0][@"id"] isEqual:request[@"id"]]){
+            fprintf(stderr,"%s: error=%s drags=%d\n",[scenario[0] UTF8String],[result[@"error"] UTF8String],mockDrags);
+            failures++;
+        }
+    }
+    mockSlots=@[pair[0],rounded];mockDrags=0;
+    if(![editorMove(request)[@"error"] length] || mockDrags){
+        fprintf(stderr,"intersecting slots must not be treated as rounded neighbors\n");return 140;
+    }
+    mockSlots=pair;mockIgnoreDrag=YES;
+    NSDictionary *unchanged=editorMove(request);
+    mockIgnoreDrag=NO;
+    if(![unchanged[@"error"] length] || mockDrags!=1 || manager.moving){
+        fprintf(stderr,"an unconfirmed drag must fail without sending a second gesture\n");return 141;
+    }
+    // Show All can push the target under the system chevron. Reapply the
+    // saved filter to make room, and restore Show All if it still doesn't fit.
+    NSMutableDictionary *cover=indicator.mutableCopy;
+    cover[@"x"]=@780;
+    NSArray *crowded=[pair arrayByAddingObject:cover];
+    manager.sections27[@"sys:6"]=@"hidden";
+    manager.sections27[@"sys:1"]=@"alwaysHidden";
+    manager.expanded=YES;
+    [manager syncAssessmentAssertion];
+    mockSlots=crowded;mockDrags=0;
+    rejectActivation=mockActivateCount+2;
+    NSDictionary *rollback=editorMove(request);
+    if(!rollback || manager.expanded || mockDrags || ![rollback[@"error"] containsString:@"拒绝"]){
+        fprintf(stderr,"failed filter rollback incorrectly reported an expanded bar\n");failures++;
+    }
+    rejectActivation=0;
+    [manager.sections27 removeObjectForKey:@"sys:1"];
+    manager.expanded=YES;manager.showingAll=YES;
+    [manager syncAssessmentAssertion];
+    mockSlots=crowded;mockDrags=0;
+    int prior=mockActivateCount;
+    NSDictionary *blocked=editorMove(request);
+    if(![blocked[@"error"] isEqual:@"图标或目标位置被遮挡。请先把其他图标移到「隐藏」，再试一次。"] ||
+       mockDrags || !manager.expanded || !manager.showingAll ||
+       manager.assessmentAssertion || mockActivateCount!=prior+1){
+        fprintf(stderr,"obscured target must not receive a drag or leave a filter applied\n");return 138;
+    }
+    slotsAfterFilter=pair;
+    NSDictionary *moved=editorMove(request);
+    if(!moved || [moved[@"error"] length] || mockDrags!=1 || manager.expanded || manager.showingAll ||
+       !manager.assessmentAssertion || [lastAllowedSystem containsObject:@6]){
+        fprintf(stderr,"crowded expanded bar did not make room for the drop\n");return 139;
+    }
+    [manager.sections27 removeObjectForKey:@"sys:6"];
+    [manager syncAssessmentAssertion];
+    mockDrags=0;
+    mockSlots=pair;
+    return failures ? 137 : 0;
+}
+
 static BOOL captureFinished(MBManager *subject) {
     NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:1];
     while(subject.capturing && deadline.timeIntervalSinceNow>0)
@@ -360,11 +457,18 @@ static int checkTransitions(NSArray *slots,NSDictionary *settings){
     [manager restoreTemporaryItem];
     mockSlots=@[other,chat];mockIgnoreDrag=YES;
     if(![manager showItem:selected[@"id"] pid:selected[@"pid"] click:NO].length || manager.temporaryItem || mockDrags!=start+2)return 126;
+    rejectActivation=mockActivateCount+2;
+    NSString *rollbackError=[manager showItem:selected[@"id"] pid:selected[@"pid"] click:NO];
+    rejectActivation=0;
+    if(![rollbackError containsString:@"拒绝"] || !manager.returningTemporary){
+        fprintf(stderr,"failed placement lost the error from returning the hidden item\n");return 145;
+    }
+    if([manager restoreTemporaryItem].length || manager.temporaryItem)return 146;
     mockIgnoreDrag=NO;revealDrag=NO;
     mockSlots=@[other,transient];
     [manager expand];
     if([manager showItem:selected[@"id"] pid:selected[@"pid"] click:NO].length || manager.expanded ||
-       !manager.temporaryItem || mockDrags!=start+2)return 136;
+       !manager.temporaryItem || mockDrags!=start+3)return 136;
     [manager restoreTemporaryItem];
     mockRejectAssessment=YES;
     if(![manager showItem:selected[@"id"] pid:selected[@"pid"] click:NO].length || manager.temporaryItem)return 127;
@@ -462,6 +566,28 @@ static int checkRestoration(NSArray *slots, NSDictionary *settings) {
     NSString *group=@"app:com.tencent.xinWeChat";
     [manager.sections27 removeObjectForKey:group];
     NSDictionary *visible=findItem([manager agentItems],@"WeChat");
+    NSDictionary *(^bar)(int,CGFloat)=^NSDictionary *(int wid,CGFloat y){
+        return @{(__bridge NSString *)kCGWindowOwnerName:@"MenuBarAgent",(__bridge NSString *)kCGWindowLayer:@24,
+                 (__bridge NSString *)kCGWindowNumber:@(wid),(__bridge NSString *)kCGWindowBounds:
+                 CFBridgingRelease(CGRectCreateDictionaryRepresentation(CGRectMake(0,y,1440,33)))};
+    };
+    mockPopupWindows=@[bar(31,0),bar(32,-900)];
+    int captureFailures=0;
+    missingCapture=YES;manager.lastError=@"";
+    [manager captureAgentItems:@[visible] missingOnly:NO];
+    if(![manager.lastError isEqual:@"当前系统不支持菜单栏窗口捕获。"] || manager.capturing){
+        fprintf(stderr,"missing capture API silently accepted\n");captureFailures++;
+    }
+    missingCapture=NO;failCapture=YES;manager.lastError=@"";
+    [manager captureAgentItems:@[visible] missingOnly:NO];
+    if(!captureFinished(manager) || ![manager.lastError containsString:@"WeChat"] || ![manager.imageURLs[identity] isEqual:cold[@"image"]]){
+        fprintf(stderr,"capture failure must report the icon and preserve its last image\n");captureFailures++;
+    }
+    if(lastCapture.origin.y!=0 || lastCapture.size.height!=33){
+        fprintf(stderr,"captured a different display at y=%.1f\n",lastCapture.origin.y);captureFailures++;
+    }
+    failCapture=NO;manager.lastError=@"";mockPopupWindows=nil;
+    if(captureFailures)return 144;
     [manager captureAgentItems:@[visible] missingOnly:NO];
     manager.sections27[group]=@"hidden";
     if(!manager.capturing || !captureFinished(manager) || ![manager.imageURLs[identity] isEqual:cold[@"image"]]){
@@ -556,6 +682,68 @@ static int checkRestoration(NSArray *slots, NSDictionary *settings) {
     }
     [manager stop];
     return 0;
+}
+
+@interface DragManager27 : MBManager
+@end
+@implementation DragManager27
+- (BOOL)inMenuBar:(NSPoint)point {return YES;}
+@end
+
+static int checkBarInteractions(NSArray *slots, NSDictionary *settings){
+    manager=[DragManager27 new];
+    [manager.sections27 removeAllObjects];[manager.order27 removeAllObjects];
+    manager.control=(id)[MockControlItem27 new];
+    NSMutableDictionary *options=settings.mutableCopy;
+    options[@"showAllOnDrag"]=@YES;
+    manager.settings=options;
+    int failed=0;
+    NSEvent *drag=[NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged location:NSZeroPoint
+        modifierFlags:NSEventModifierFlagCommand timestamp:0 windowNumber:0 context:nil eventNumber:0 clickCount:1 pressure:1];
+    NSUInteger start=manager.assertionGeneration;
+    manager.hoverTimer=[NSTimer scheduledTimerWithTimeInterval:10 target:manager selector:@selector(hover:) userInfo:nil repeats:NO];
+    for(int i=0;i<30;i++)[manager event:drag];
+    if(manager.hoverTimer.valid){fprintf(stderr,"drag left the old hover timer armed\n");failed++;}
+    if(!manager.showingAll || manager.assertionGeneration!=start+1){
+        fprintf(stderr,"one drag rebuilt the layout %lu times\n",manager.assertionGeneration-start);failed++;
+    }
+    [manager collapse];
+    NSMutableDictionary *anonymous=[slots[0] mutableCopy];
+    anonymous[@"bundle"]=@"";anonymous[@"title"]=@"Anonymous";
+    mockSlots=@[anonymous,slots[1],slots[2]];
+    NSArray *items=[manager agentItems];
+    NSDictionary *unknown=findItem(items,@"Anonymous");
+    if(!unknown || ![unknown[@"movable"] boolValue] || ![moveTo(unknown,@"hidden",nil)[@"error"] length] || manager.sections27.count){
+        fprintf(stderr,"a PID-only icon cannot be hidden persistently\n");failed++;
+    }
+    [manager.sections27 removeAllObjects];
+    NSDictionary *first=findItem(items,@"AlDente"), *second=findItem(items,@"ZeroTier");
+    moveTo(first,@"hidden",nil);
+    NSDictionary *added=moveTo(second,@"hidden",nil);
+    NSArray *hidden=[manager itemsForPanel:added[@"items"]];
+    if(hidden.count!=2 || ![hidden[0][@"id"] isEqual:first[@"id"]] || ![hidden[1][@"id"] isEqual:second[@"id"]]){
+        fprintf(stderr,"move to Hidden reversed the preview order\n");failed++;
+    }
+    [manager expand];
+    mockRejectAssessment=YES;
+    NSString *error=[manager showItem:first[@"id"] pid:first[@"pid"] click:NO];
+    mockRejectAssessment=NO;
+    if(!error.length || !manager.expanded || !manager.rehideTimer.valid || manager.temporaryItem){
+        fprintf(stderr,"rejected temporary reveal lost the previous expansion\n");failed++;
+    }
+    [manager collapse];
+    manager.temporaryItem=@{@"groupKey":@"sys:6",@"pid":@200};
+    manager.temporaryFrame=CGRectMake(800,4,26,24);
+    mockPopupWindows=@[@{(__bridge NSString *)kCGWindowOwnerPID:@201,(__bridge NSString *)kCGWindowNumber:@123,
+                        (__bridge NSString *)kCGWindowLayer:@(NSPopUpMenuWindowLevel)}];
+    if(![manager temporaryInterfaceVisible]){
+        fprintf(stderr,"live system icon ignored its Control Center menu\n");failed++;
+    }
+    manager.temporaryItem=@{@"groupKey":@"sys:4",@"pid":@204};
+    if([manager temporaryInterfaceVisible])return 143;
+    mockPopupWindows=nil;
+    [manager stop];
+    return failed ? 142 : 0;
 }
 
 int main(void) {
@@ -697,6 +885,8 @@ int main(void) {
             fprintf(stderr,"saved order must not override the actual battery and disk positions\n");return 88;
         }
         NSDictionary *moveDisk=@{@"id":storage[@"id"],@"pid":storage[@"pid"],@"section":@"visible",@"before":ownCharge[@"id"],@"beforePID":ownCharge[@"pid"]};
+        int editorError=checkEditorOrdering(moveDisk,mockSlots);
+        if(editorError)return editorError;
         mockButtons=1;
         if(![MBMove(moveDisk)[@"error"] isEqual:@"移动菜单栏图标前请松开鼠标。"] || mockDrags)return 97;
         mockButtons=0;
@@ -909,6 +1099,8 @@ int main(void) {
         int result=checkRestoration(allLiveSlots,settings);
         if(result)return result;
         result=checkTransitions(allLiveSlots,settings);
+        if(result)return result;
+        result=checkBarInteractions(allLiveSlots,settings);
         if(result)return result;
 
         // 11. Verify MBStripMenuBarBackground strips opaque light-grey menu bar backdrop

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.20
+
+- On macOS 27, adjacent icons are less likely to be mistaken for icons outside the menu bar. RockshinOps waits for positions to settle, makes room by collapsing expanded groups when needed, and checks the order after each move.
+- Releasing outside a section cancels the drag. If a move fails, RockshinOps tries to restore the previous layout and keeps the error visible. Icons moved into a hidden section keep the order shown in the preview.
+- Search keeps the selected icon as results change. If it disappears, pressing Return no longer opens another app. Fixed missing or incorrect previews on vertically stacked displays.
+- Fixed early dismissal of Control Center popovers, stale menu bar readings after changing settings and lost color changes during a save.
+
+### 中文
+
+- 修复了 macOS 27 上相邻图标被误判为超出菜单栏、导致拖不动的问题。移动前会等图标位置稳定，必要时先收起已展开的分区腾出空间，移动后再核对实际顺序。
+- 在分区外松手会取消拖动。移动失败时会尝试恢复原布局，错误提示不会再被后台刷新清掉。移入隐藏分区的图标顺序与预览一致。
+- 搜索结果刷新后仍选中原来的图标。若图标消失，按回车不会误开其他应用。修复了显示器上下排列时预览缺失或截错屏幕的问题。
+- 修复了控制中心弹窗提前收起、更改设置后菜单栏仍显示旧读数，以及连续选色时最后一次修改未保存的问题。
+
 ## 0.5.19
 
 - On a Mac running on battery, open the menu bar battery panel to switch Low Power Mode on or off. The meter turns yellow when the mode is active and follows changes made in macOS.

@@ -156,12 +156,16 @@ func verifyDesktop(ctx context.Context, d *desktop, item objc.ID) {
 			image != 0 && objc.Send[bool](image, objc.RegisterName("isTemplate")) &&
 			nativeText(button, "title") == "", "wrong status button image or tooltip")
 		postMenuNotificationObject("NSMenuDidBeginTrackingNotification", menu)
+		s.mu.Lock()
+		older, publish := s.trayFrameLocked(snapshot)
+		s.mu.Unlock()
 		prefs := s.Preferences()
 		prefs.MenuBarItems = []string{"cpu"}
 		prefs.Language = "zh"
 		prefs.ChargeManagement = true
 		_, err := s.SavePreferences(prefs)
 		requireNative(err == nil, "save tray settings: %v", err)
+		publish(older) // A sample taken before SavePreferences can arrive after it.
 		requireNative(nativeText(button, "toolTip") == tip, "menu updated while tracking")
 		postMenuNotificationObject("NSMenuDidEndTrackingNotification", menu)
 	})

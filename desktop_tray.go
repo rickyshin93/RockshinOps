@@ -139,6 +139,7 @@ func (d *desktop) installTray(updateItem *mygo.MenuItem) {
 		tray.OnAppearanceChange(paintLatest)
 	}
 	var dispatchMu sync.Mutex
+	var newestSequence uint64
 	var lastDispatchedTitle, lastDispatchedLang, lastDispatchedCapErr, lastDispatchedBatErr string
 	var lastDispatchedMenuBar []string
 	var lastDispatchedExternal, lastDispatchedPresent, lastDispatchedCharging bool
@@ -187,6 +188,12 @@ func (d *desktop) installTray(updateItem *mygo.MenuItem) {
 		now := time.Now()
 		awakeWatching := awake != nil && awake.watching.Load()
 		dispatchMu.Lock()
+		// A delayed producer must not replace a newer pending frame or its skip criteria.
+		if frame.sequence <= newestSequence {
+			dispatchMu.Unlock()
+			return
+		}
+		newestSequence = frame.sequence
 		skip := !service.mainVisible.Load() &&
 			!awakeWatching &&
 			!lastDispatchedAt.IsZero() &&
