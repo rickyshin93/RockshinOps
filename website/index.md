@@ -10,7 +10,7 @@ Search apps and local filenames together. Type a name, a few initials or Chinese
 
 ## A calmer menu bar. Everything still within reach.
 
-Organize your Mac’s menu bar into visible, hidden and always-hidden sections. Drag icons into place and bring back just the one you need.
+Drag icons between Visible, Hidden and Always Hidden on your Mac. Release outside a section to cancel.
 
 ## See more. Find faster. Stay in control.
 
@@ -50,17 +50,17 @@ Free for macOS, Windows and Linux. No account or subscription required.
 
 Enable Launcher and choose a shortcut in the app. It starts off by default.
 
-macOS only. Accessibility allows icon movement; Screen Recording supplies icon previews.
+macOS only. Allow Accessibility to move icons and Screen Recording to see previews.
 
 RockshinOps v0.2.12 interface with demonstration data. Features and readings vary by platform and hardware.
 
-Version 0.5.19
+Version 0.5.20
 
-- [Apple Silicon](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-arm64.dmg)
-- [Intel](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-amd64.dmg)
-- [Installer .exe](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-setup-0.5.19-amd64.exe)
-- [Debian / Ubuntu .deb](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops_0.5.19_amd64.deb)
-- [Archive .tar.gz](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-linux-amd64.tar.gz)
+- [Apple Silicon](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.20/rockshinops-0.5.20-arm64.dmg)
+- [Intel](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.20/rockshinops-0.5.20-amd64.dmg)
+- [Installer .exe](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.20/rockshinops-setup-0.5.20-amd64.exe)
+- [Debian / Ubuntu .deb](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.20/rockshinops_0.5.20_amd64.deb)
+- [Archive .tar.gz](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.20/rockshinops-0.5.20-linux-amd64.tar.gz)
 
 Signed with the project certificate. Not notarized.
 

@@ -10,7 +10,7 @@
 
 ## 菜单栏清爽了，常用图标还在。
 
-把 Mac 菜单栏分成显示、隐藏与始终隐藏三个区域。拖动整理位置，需要时只临时显示选中的图标。
+把 Mac 菜单栏图标拖到「可见」「隐藏」或「始终隐藏」分区。在分区外松手即可取消。
 
 ## 看得清，找得快，用得顺。
 
@@ -50,17 +50,17 @@ macOS、Windows 和 Linux 均免费。无需账户，无需订阅。
 
 启动器默认关闭；在应用中启用并设置你的快捷键。
 
-仅支持 macOS。辅助功能权限用于移动图标；屏幕录制权限用于图标预览。
+仅支持 macOS。允许辅助功能后可移动图标，允许屏幕录制后可查看预览。
 
 RockshinOps v0.2.12 界面，使用演示数据。功能与读数因平台和硬件而异。
 
-版本 0.5.19
+版本 0.5.20
 
-- [Apple Silicon](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-arm64.dmg)
-- [Intel](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-amd64.dmg)
-- [安装程序 .exe](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-setup-0.5.19-amd64.exe)
-- [Debian / Ubuntu .deb](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops_0.5.19_amd64.deb)
-- [压缩包 .tar.gz](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.19/rockshinops-0.5.19-linux-amd64.tar.gz)
+- [Apple Silicon](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.20/rockshinops-0.5.20-arm64.dmg)
+- [Intel](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.20/rockshinops-0.5.20-amd64.dmg)
+- [安装程序 .exe](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.20/rockshinops-setup-0.5.20-amd64.exe)
+- [Debian / Ubuntu .deb](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.20/rockshinops_0.5.20_amd64.deb)
+- [压缩包 .tar.gz](https://github.com/rickyshin93/RockshinOps/releases/download/v0.5.20/rockshinops-0.5.20-linux-amd64.tar.gz)
 
 使用项目证书签名，尚未公证。
 
