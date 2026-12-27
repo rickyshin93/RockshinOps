@@ -366,9 +366,9 @@ func (c *Controller) Policy(b metrics.Battery, energyLevel int, onEnergyReady fu
 	if c.enabled {
 		st = c.chargePolicyLocked(b)
 	}
-	// Low Power Mode can request approval even when charging controls are off.
-	// Once requested, follow registration without probing the on-demand helper.
-	if !b.ExternalPower && st.Helper == "" && c.helper.service != "" {
+	// Keep the panel's repair action available if reading the policy failed.
+	// Low Power Mode also follows approval when charging controls are off.
+	if (st.HelperRecovery || !b.ExternalPower) && st.Helper == "" && c.helper.service != "" {
 		st.Helper = c.helper.status(c.cfg.HelperCheckSeconds, 0)
 	}
 	st.Energy = energy
@@ -377,6 +377,11 @@ func (c *Controller) Policy(b metrics.Battery, energyLevel int, onEnergyReady fu
 
 func (c *Controller) chargePolicyLocked(b metrics.Battery) Care {
 	st, err := c.readLocked(c.cfg.MachineInfoTimeoutSeconds)
+	// The UI refresh after repair can precede the next hardware sample. Reconcile
+	// the drained request here without reapplying any startup target.
+	if err == nil && c.recoveringHelperWriteLocked() {
+		err = c.reclaimSessionLocked(&st)
+	}
 	custom := st.Custom(st.Limit)
 	if err == nil && !st.IsSMC() && !st.Temporary && b.ExternalPower &&
 		(custom || (!b.Charging && b.Percent < float64(st.Limit))) {
@@ -388,6 +393,7 @@ func (c *Controller) chargePolicyLocked(b metrics.Battery) Care {
 		c.checkedLimit = 0
 	}
 	st.ManagementEnabled = true
+	st.HelperRecovery = c.helperWritePendingLocked()
 	if err != nil {
 		st.Error = err.Error()
 	}
@@ -483,11 +489,13 @@ func (c *Controller) ConfigureHelper(enable bool, b metrics.Battery) error {
 	if c.closed || c.helper.status(c.cfg.HelperCheckSeconds, 0) == "manual" {
 		return errors.New(localization.T("此版本未包含限充助手。"))
 	}
-	err := c.helper.set(enable, c.cfg.MachineInfoTimeoutSeconds)
-	if enable {
+	if !enable && c.helperWritePendingLocked() {
+		return errors.New(localization.T("上次限充操作尚未确认，请先恢复助手连接。"))
+	}
+	if err := c.helper.set(enable, c.cfg.MachineInfoTimeoutSeconds); err != nil {
 		return formatHelperSetupError(err)
 	}
-	return err
+	return nil
 }
 
 // SetLowPower switches battery Low Power Mode via the helper, returning helper approval state
@@ -1001,6 +1009,10 @@ func (c *Controller) recoveringHelperWriteLocked() bool {
 	return c.resumePending && c.savedLimit.InFlight
 }
 
+func (c *Controller) helperWritePendingLocked() bool {
+	return c.recoveringHelperWriteLocked() || (c.uncertain != nil && c.uncertain.inFlight)
+}
+
 func (c *Controller) pendingSessionLocked() bool {
 	return c.resumePending && c.original == 0 && c.savedLimit.Version >= savedLimitSchemaV2 &&
 		!c.savedLimit.Restored && !c.savedLimit.InFlight
@@ -1013,33 +1025,35 @@ func (c *Controller) readForChangeLocked(probeSeconds int) (Care, error) {
 	if err != nil || !c.pendingSessionLocked() {
 		return st, err
 	}
-	if err := c.resumeLimitLocked(st, nil); err != nil {
-		return st, err
+	err = c.reclaimSessionLocked(&st)
+	return st, err
+}
+
+func (c *Controller) reclaimSessionLocked(st *Care) error {
+	if err := c.resumeLimitLocked(*st, nil); err != nil {
+		return err
 	}
 	if c.applied != 0 {
 		st.Limit, st.Temporary = c.applied, c.topUpFrom != 0
 	}
-	return st, nil
+	st.Original, st.TopUpFrom = c.original, c.topUpFrom
+	return nil
 }
 
 func (c *Controller) readLocked(probeSeconds int) (Care, error) {
 	// An XPC timeout can leave a write or rollback queued. Neither a matching
 	// target nor a changed backend proves the helper finished. Drain its queue
 	// before using hardware state for ownership checks, new writes or cleanup.
-	liveWrite := c.uncertain != nil && c.uncertain.inFlight
-	if liveWrite || c.recoveringHelperWriteLocked() {
-		c.helper.status(c.cfg.HelperCheckSeconds, 0)
-		if !c.helper.probe(max(1, c.cfg.MachineInfoTimeoutSeconds)) {
-			// Keep the helper setup and repair controls available while writes are blocked.
-			st, err := c.readRawLocked(0)
-			return st, errors.Join(errors.New(localization.T("限充助手仍在处理上一次请求，请稍后再试。")), err)
-		}
+	if c.helperWritePendingLocked() && !c.helper.drain(c.cfg.HelperCheckSeconds, c.cfg.MachineInfoTimeoutSeconds) {
+		// Keep the helper setup and repair controls available while writes are blocked.
+		st, err := c.readRawLocked(0)
+		return st, errors.Join(errors.New(localization.T("上次限充操作尚未确认，请先恢复助手连接。")), err)
 	}
 	st, err := c.readRawLocked(probeSeconds)
 	if err != nil {
 		return st, err
 	}
-	if liveWrite {
+	if c.uncertain != nil {
 		c.uncertain.inFlight = false
 	}
 	var persistErr error
@@ -1356,8 +1370,12 @@ func (c *Controller) resumeLimitLocked(st Care, sample *metrics.Battery) error {
 		c.resumePending = true
 		return nil
 	}
-	if st.NeedsHelper(saved.Limit) && st.Helper != "enabled" {
-		return fmt.Errorf(localization.T("未能恢复 %d%% 的充电上限，请检查限充助手后重新设置。"), saved.Limit)
+	if st.NeedsHelper(saved.Limit) {
+		// Registration can outlive the installed daemon across an app upgrade.
+		// A failed read-only probe must not become a timed-out hardware write.
+		if st.Helper != "enabled" || c.helper.status(0, max(1, c.cfg.MachineInfoTimeoutSeconds)) != "enabled" {
+			return fmt.Errorf(localization.T("未能恢复 %d%% 的充电上限，请检查限充助手后重新设置。"), saved.Limit)
+		}
 	}
 	if err := c.applyLocked(st, saved.Limit, 0, sample.Percent); err != nil {
 		// R7-P1-05 / R8-P1-11: An expected-value mismatch (ROCChanged) means another controller mutated hardware

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"rockshinops/internal/localization"
 )
@@ -11,15 +12,17 @@ import (
 // helperLink tracks registration and on-demand liveness of the privileged charge helper.
 // Serialized by Controller.mu.
 type helperLink struct {
-	adapter Adapter
-	service string
-	health  string
+	adapter       Adapter
+	service       string
+	health        string
+	failedProbeAt time.Time
 }
 
 func (h *helperLink) status(interval, probeSeconds int) string {
 	service := h.adapter.HelperRegistration(interval)
 	if h.service != service {
 		h.service, h.health = service, ""
+		h.failedProbeAt = time.Time{}
 	}
 	if service != "enabled" && service != "legacy" {
 		return service
@@ -38,10 +41,22 @@ func (h *helperLink) status(interval, probeSeconds int) string {
 func (h *helperLink) probe(timeoutSeconds int) bool {
 	if h.adapter.ProbeHelper(timeoutSeconds) {
 		h.health = "enabled"
+		h.failedProbeAt = time.Time{}
 		return true
 	}
+	h.failedProbeAt = time.Now()
 	h.markOffline()
 	return false
+}
+
+// A failed probe can consume the whole timeout. Share it across status reads and
+// background samples, but always let an explicit repair check the service now.
+func (h *helperLink) drain(interval, timeout int) bool {
+	h.status(interval, 0)
+	if time.Since(h.failedProbeAt) < time.Duration(interval)*time.Second {
+		return false
+	}
+	return h.probe(max(1, timeout))
 }
 
 func (h *helperLink) markOffline() {

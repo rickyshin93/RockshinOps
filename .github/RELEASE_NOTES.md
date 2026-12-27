@@ -1,12 +1,14 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.5.23
+### Changes in v0.5.24
 
-- Fixed menu bar management failing to enable and incorrectly reporting missing Accessibility permission on macOS after upgrading to 0.5.22.
+- Fixed an approved macOS charge helper becoming unreachable after an app update. RockshinOps refreshes stale registrations when the helper is idle.
+- Fixed recovery from an unconfirmed charging request, preserving the current limit and making helper repair available without repeating the request.
 
 ### 中文
 
-- 修复升级至 0.5.22 后，macOS 菜单栏管理无法启用及辅助功能权限状态显示错误的问题。
+- 修复应用更新后已批准的 macOS 限充助手可能无法连接的问题，助手空闲时自动更新过期登记。
+- 修复限充请求结果未确认时的恢复流程，保留当前上限和助手修复入口，避免重复执行请求。
 
 ### Upgrade notice / 升级说明
 
@@ -26,7 +28,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.5.23-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.5.24-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

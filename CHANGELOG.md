@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.24
+
+- Fixed an approved macOS charge helper becoming unreachable after an app update. RockshinOps refreshes stale registrations when the helper is idle.
+- Fixed recovery from an unconfirmed charging request, preserving the current limit and making helper repair available without repeating the request.
+
+### 中文
+
+- 修复应用更新后已批准的 macOS 限充助手可能无法连接的问题，助手空闲时自动更新过期登记。
+- 修复限充请求结果未确认时的恢复流程，保留当前上限和助手修复入口，避免重复执行请求。
+
 ## 0.5.23
 
 - Fixed menu bar management failing to enable and incorrectly reporting missing Accessibility permission on macOS after upgrading to 0.5.22.

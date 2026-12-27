@@ -268,6 +268,90 @@ func TestCanceledQuitRechecksRestoredChargeTarget(t *testing.T) {
 	}
 }
 
+func TestChargeStartupChecksRegisteredHelperBeforeReapplyingCustomLimit(t *testing.T) {
+	c, d := newFixture(100)
+	d.state.Backend, d.state.CustomMin = battery.BackendPowerUI, 20
+	d.helperReachable = false
+	d.writeErr = errors.Join(battery.ErrHelperOffline, battery.ErrWriteInFlight, battery.ErrWriteUncertain)
+	path := filepath.Join(t.TempDir(), "charge-limit.json")
+	saved := `{"version":2,"backend":"powerui","original":100,"limit":75,"restored":true}`
+	if err := os.WriteFile(path, []byte(saved), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c.LoadLimit(path)
+	b := metrics.Battery{Present: true, ExternalPower: true, Percent: 99}
+	c.Sample(b, false)
+	st := c.Policy(b, 1, nil)
+	if len(d.writes) != 0 || d.probes != 1 || st.Helper != "offline" || st.Limit != 100 || st.Error == "" {
+		t.Fatalf("unreachable helper got writes=%v probes=%d policy=%+v", d.writes, d.probes, st)
+	}
+	if err := c.Finish(nil); err != nil {
+		t.Fatalf("unsubmitted request blocked quit: %v", err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != saved {
+		t.Fatalf("lost confirmed startup target: %s %v", raw, err)
+	}
+}
+
+func TestChargeRepairAfterUpgrade(t *testing.T) {
+	b := metrics.Battery{Present: true, ExternalPower: true, Percent: 99}
+	for _, landed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("lateWrite=%t", landed), func(t *testing.T) {
+			c, d := newFixture(100)
+			d.state.Backend, d.state.CustomMin = battery.BackendPowerUI, 20
+			d.helperReachable = false
+			path := filepath.Join(t.TempDir(), "charge-limit.json")
+			saved := `{"version":2,"backend":"powerui","original":100,"limit":75,"partial":true,"inFlight":true}`
+			if err := os.WriteFile(path, []byte(saved), 0600); err != nil {
+				t.Fatal(err)
+			}
+			c.LoadLimit(path)
+			for range 4 {
+				c.Sample(b, false)
+				st := c.Policy(b, 1, nil)
+				if st.Helper != "offline" || !st.HelperRecovery || st.Error == "" || st.Limit != 100 {
+					t.Fatalf("missing helper recovery state: %+v", st)
+				}
+			}
+			d.readErr = errors.New("PowerUI not ready")
+			if st := c.Policy(b, 1, nil); !st.HelperRecovery || st.Helper != "offline" || !strings.Contains(st.Error, d.readErr.Error()) {
+				t.Fatalf("panel lost helper repair during hardware read failure: %+v", st)
+			}
+			d.readErr = nil
+			if d.probes != 1 {
+				t.Errorf("repeated long probes during polling: %d", d.probes)
+			}
+			if err := c.ControlCharge("authorize", 76, 100, b); err == nil || len(d.writes) > 0 {
+				t.Fatal("one-shot authorization raced an unresolved write")
+			}
+			if err := c.ConfigureHelper(false, b); err == nil {
+				t.Error("removed the only way to verify a pending write")
+			}
+			if raw, err := os.ReadFile(path); err != nil || string(raw) != saved {
+				t.Fatalf("forgot pending request: %s %v", raw, err)
+			}
+			d.configureFn = func(enable, repair bool) error {
+				d.helperReachable = enable && repair
+				if landed {
+					d.state.Limit = 75
+				}
+				return nil
+			}
+			if err := c.ConfigureHelper(true, b); err != nil || d.repairs != 1 {
+				t.Fatalf("repair: %v repairs=%d", err, d.repairs)
+			}
+			// An immediate UI read and edit must work before the next monitor tick.
+			st := c.Policy(b, 1, nil)
+			if st.Error != "" || st.HelperRecovery || st.Helper != "enabled" || (st.Original == 100) != landed || len(d.writes) > 0 {
+				t.Fatalf("wrong policy after repair: %+v writes=%v", st, d.writes)
+			}
+			if err := c.ControlCharge("limit", 76, st.Limit, b); err != nil || !slices.Equal(d.writes, []int{76}) {
+				t.Fatalf("edit after repair: %v writes=%v", err, d.writes)
+			}
+		})
+	}
+}
+
 func TestChargeChangesWaitForPendingHelperRecovery(t *testing.T) {
 	b := metrics.Battery{Present: true, ExternalPower: true, Percent: 70}
 	for _, restart := range []bool{false, true} {

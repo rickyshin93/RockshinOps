@@ -90,6 +90,7 @@ type Care struct {
 	Levels            []int            `json:"levels"`
 	CustomMin         int              `json:"customMin"`
 	Helper            string           `json:"helper"`
+	HelperRecovery    bool             `json:"helperRecovery,omitempty"`
 	Pending           bool             `json:"pending"`
 	OptimizedLimit    int              `json:"optimizedLimit,omitempty"`
 	Original          int              `json:"original"`

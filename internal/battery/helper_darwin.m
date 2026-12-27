@@ -42,7 +42,8 @@ static NSInteger registrarStatus(NSString *action, NSString **failure) {
     NSData *data = [output.fileHandleForReading readDataToEndOfFile];
     [task waitUntilExit];
     NSInteger result = task.terminationStatus;
-    if (task.terminationReason == NSTaskTerminationReasonExit && result >= 0 && result <= 3) return result;
+    if (task.terminationReason == NSTaskTerminationReasonExit &&
+        ((result >= 0 && result <= 3) || (result == ROC_REGISTRAR_DEFERRED && [action isEqualToString:@"refresh"]))) return result;
     if (failure) *failure = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease] ?: @"Charge registrar failed";
     return -1;
 }
@@ -112,6 +113,25 @@ static int sendChargeXPC(xpc_object_t message, int timeoutSeconds, int *uncertai
     if (scopedStatus(0) != SMAppServiceStatusEnabled) {
         if (chargeService().status != SMAppServiceStatusEnabled) return ROCOffline;
         service = @ROC_CHARGE_ID;
+    } else {
+        // Only an installed, signed copy may refresh its own previously approved
+        // service. If the old job is busy, check again on the next request.
+        static BOOL checkedUpgrade;
+        if (!checkedUpgrade) {
+            checkedUpgrade = YES;
+            NSArray *locations = NSSearchPathForDirectoriesInDomains(NSApplicationDirectory, NSLocalDomainMask | NSUserDomainMask, YES);
+            if ([locations containsObject:NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent]) {
+                NSString *failure = nil;
+                NSInteger status = registrarStatus(@"refresh", &failure);
+                if (failure) NSLog(@"Charge helper refresh: %@", failure);
+                if (status == ROC_REGISTRAR_DEFERRED) {
+                    checkedUpgrade = NO;
+                } else if (status != SMAppServiceStatusEnabled) {
+                    lastScopedCheck = 0;
+                    return ROCOffline;
+                }
+            }
+        }
     }
     NSString *helper = rocPeerRequirement(service);
     if (!helper) return ROCOffline;

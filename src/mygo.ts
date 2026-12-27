@@ -178,6 +178,7 @@ export interface Care {
   levels: number[];
   customMin: number;
   helper: string;
+  helperRecovery?: boolean;
   pending: boolean;
   optimizedLimit?: number;
   original: number;

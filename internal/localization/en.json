@@ -10,6 +10,7 @@
   "请先在充电管理中启用限充助手。": "Enable the charge helper in Charging first.",
   "限充助手无法连接，请修复助手后重试。": "Cannot reach the charge helper. Repair it and try again.",
   "限充助手无法连接": "Charge helper unreachable",
+  "上次限充操作尚未确认，请先恢复助手连接。": "The last charge limit change is unconfirmed. Reconnect the helper first.",
   "修复助手": "Repair helper",
   "单次授权至 {{limit}}%": "Authorize {{limit}}% once",
   "当前上限仍为 {{limit}}%，单次授权仅应用本次更改。": "The limit is still {{limit}}%. Authorization applies to this change only.",

@@ -6,6 +6,9 @@
 #define ROC_APP_ID "dev.rockshinops.desktop"
 #define ROC_CHARGE_ID ROC_APP_ID ".charge"
 
+// Registrar exit codes 0–3 mirror SMAppServiceStatus, 4 is an error.
+#define ROC_REGISTRAR_DEFERRED 5
+
 #include "native/charge-helper/Result.h"
 
 static NSString *rocSigningFingerprint(void) {

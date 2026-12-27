@@ -25,7 +25,7 @@ export interface ChargePanelState extends BatteryCareState {
 
 function locked(state: BatteryCareState) {
   const c = state.care;
-  return state.paused || state.chargeBusy || c?.conflict || (c?.temporary && !c.topUpFrom);
+  return state.paused || state.chargeBusy || c?.helperRecovery || c?.conflict || (c?.temporary && !c.topUpFrom);
 }
 
 export function chargeTarget(c: BatteryCare, draft: string): number | null {
@@ -55,7 +55,7 @@ function helperStatus(c: BatteryCare) {
 
 function setupInEditor(state: BatteryCareState): boolean {
   const c = state.care;
-  if (!c || c.temporary || c.conflict || state.paused) return false;
+  if (!c || c.helperRecovery || c.temporary || c.conflict || state.paused) return false;
   if (c.backend === "powerui" && c.helper === "offline") return false;
   if (isSMC(c) && c.helper && c.helper !== "manual" && c.helper !== "enabled") return true;
   if (state.chargeDraft == null) return false;
@@ -64,7 +64,7 @@ function setupInEditor(state: BatteryCareState): boolean {
 }
 
 function authorizeOnce(state: BatteryCareState, c: BatteryCare, target: number | null, primary = false): string {
-  if (c.backend !== "powerui" || c.helper !== "offline" || !target || target === c.limit || c.levels.includes(target)) return "";
+  if (c.helperRecovery || c.backend !== "powerui" || c.helper !== "offline" || !target || target === c.limit || c.levels.includes(target)) return "";
   return `<button ${primary ? 'class="primary-button"' : ""} data-charge="authorize" data-limit="${target}" ${locked(state) ? "disabled" : ""}>${t("单次授权至 {{limit}}%", { limit: target })}</button>`;
 }
 
@@ -112,9 +112,9 @@ function powerFeedback(state: ChargePanelState): string {
 
 function chargeEditor(state: ChargePanelState, c: BatteryCare, popup: boolean): string {
   const b = state.snapshot.battery;
-  const disabled = state.paused || c.conflict || c.temporary || (state.chargeBusy && state.writingLimit == null);
+  const disabled = state.paused || c.helperRecovery || c.conflict || c.temporary || (state.chargeBusy && state.writingLimit == null);
   const saved = c.topUpFrom || c.limit;
-  const draft = c.temporary || c.conflict ? String(saved) : state.chargeDraft ?? String(state.writingLimit ?? saved);
+  const draft = c.helperRecovery || c.temporary || c.conflict ? String(saved) : state.chargeDraft ?? String(state.writingLimit ?? saved);
   const target = chargeTarget(c, draft);
   const mark = target ?? state.writingLimit ?? saved;
   const minimum = c.customMin || c.levels[0]!;
@@ -141,7 +141,7 @@ function chargeEditor(state: ChargePanelState, c: BatteryCare, popup: boolean): 
       : t("首次使用自定义上限需批准助手，之后按需启动。")
     : invalid ? c.customMin
       ? t("请输入 {{min}} 到 100 之间的整数。", { min: minimum }) : t("请选择系统支持的档位。")
-    : state.chargeBusy || state.chargeError || state.careReadError || mark !== saved ? "" : chargeStateHint(b, c);
+    : c.helperRecovery || state.chargeBusy || state.chargeError || state.careReadError || mark !== saved ? "" : chargeStateHint(b, c);
   return `<div class="charge-toolbar">
     <label class="charge-edit">${popup ? t("限制：") : t("上限")}<span><input data-charge-input="text" aria-label="${t("充电上限")}" type="text" inputmode="numeric" autocomplete="off" maxlength="3" value="${e(draft)}" aria-invalid="${invalid}" ${disabled ? "disabled" : ""}>%</span></label>
     ${primary}
@@ -163,7 +163,7 @@ function chargeEditor(state: ChargePanelState, c: BatteryCare, popup: boolean): 
 
 function chargePresets(state: BatteryCareState, c: BatteryCare): string {
   const levels = c.levels.map(level => {
-    const active = level === (state.writingLimit ?? c.limit) && !c.temporary;
+    const active = level === (c.helperRecovery ? c.limit : state.writingLimit ?? c.limit) && !c.temporary;
     return `<button type="button" data-charge="limit" data-limit="${level}" class="${active ? "selected" : ""}" aria-pressed="${active}" ${locked(state) || c.temporary ? "disabled" : ""}>${level}%</button>`;
   }).join("");
   return `<div class="charge-levels" role="group" aria-label="${t("充电上限")}">${levels}</div>`;
@@ -189,7 +189,7 @@ export function chargeControls(state: ChargePanelState, popup = true): string {
   return `<section class="charge-controls${state.paused ? " flow-paused" : ""}" aria-label="${t("充电上限")}" aria-busy="${!!state.chargeBusy}">
     ${c?.levels?.length ? chargeEditor(state, c, popup) : fallback + (error ? "" : t("读取中…"))}
     ${powerFeedback(state)}
-    ${popup && c.helper === "offline" && !state.powerSetup && !setupInEditor(state) ? `<div class="charge-actions">
+    ${popup && (c.helper === "offline" || (c.helperRecovery && ["off", "approval"].includes(c.helper))) && !state.powerSetup && !setupInEditor(state) ? `<div class="charge-actions">
       <span class="charge-hint">${helperStatus(c)}</span>
       <button data-action="enable-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${helperAction(c.helper)}</button>
     </div>` : ""}
@@ -205,12 +205,12 @@ function helperControls(state: BatteryCareState): string {
   const c = state.care;
   if (!c?.helper || c.helper === "manual") return "";
   const registered = ["enabled", "approval", "offline"].includes(c.helper);
-  const canSetUp = c.managementEnabled && c.customMin && c.helper !== "enabled" && !setupInEditor(state);
+  const canSetUp = c.managementEnabled && (c.customMin || c.helperRecovery) && c.helper !== "enabled" && !setupInEditor(state);
   if (!registered && !canSetUp) return "";
   return `<div class="charge-actions">
     <p class="charge-hint">${helperStatus(c)}</p>
     ${canSetUp ? `<button data-action="enable-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${helperAction(c.helper)}</button>` : ""}
-    ${registered ? `<button data-action="remove-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${t("移除助手")}</button>` : ""}
+    ${registered && !c.helperRecovery ? `<button data-action="remove-charge-helper" ${state.chargeBusy ? "disabled" : ""}>${t("移除助手")}</button>` : ""}
   </div>`;
 }
 
@@ -230,7 +230,7 @@ function chargeOptions(state: BatteryCareState): string {
 
 export function chargeManagement(state: ViewState): string {
   const prefs = state.prefs ?? initialPreferencesState();
-  const { managed, switching, disabled, hint } = chargeManagementSwitch(prefs, state.chargeBusy);
+  const { managed, switching, disabled, hint } = chargeManagementSwitch(prefs, state.chargeBusy || state.care?.helperRecovery);
   const panel = { ...state, snapshot: state.snapshot!, chargeBusy: state.chargeBusy || switching };
   return `<div id="charge-management" tabindex="-1">
     <div class="charge-master" aria-busy="${switching}">

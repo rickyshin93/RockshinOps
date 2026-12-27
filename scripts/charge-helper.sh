@@ -74,7 +74,7 @@ if [[ "$action" == build ]]; then
 </dict></plist>
 EOF
   /usr/bin/xcrun clang -arch "$arch" -mmacosx-version-min=15.0 -fobjc-arc -Os -Wall -Wextra -Werror \
-    native/charge-helper/registrar.m -framework Foundation -framework Security -framework ServiceManagement -o "$registrar_binary"
+    -DROC_POWER_TIMEOUT="$timeout" native/charge-helper/registrar.m -framework Foundation -framework Security -framework ServiceManagement -o "$registrar_binary"
   /usr/bin/xcrun clang -arch "$arch" -mmacosx-version-min=15.0 -fobjc-arc -Os -Wall -Wextra -Werror \
     -DROC_MIN_CHARGE="$min" -DROC_IDLE_SECONDS="$idle" -DROC_POWER_TIMEOUT="$timeout" -DROC_SCOPED_SERVICE native/charge-helper/main.m \
     -framework AppKit -framework IOKit -framework Security -o "$scoped_binary"

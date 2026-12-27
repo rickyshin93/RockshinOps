@@ -1,5 +1,18 @@
-#import <ServiceManagement/ServiceManagement.h>
+#import "Registration.h"
 #import "../../battery_helper_protocol_darwin.h"
+
+static NSString *registeredJob(void) {
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:@"/bin/launchctl"];
+    task.arguments = @[@"print", [@"system/" stringByAppendingString:rocScopedChargeService()]];
+    NSPipe *output = [NSPipe pipe];
+    task.standardOutput = output;
+    if (![task launchAndReturnError:NULL]) return nil;
+    NSData *data = [output.fileHandleForReading readDataToEndOfFile];
+    [task waitUntilExit];
+    if (task.terminationStatus != 0) return nil;
+    return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+}
 
 int main(int argc, char **argv) {
     @autoreleasepool {
@@ -11,11 +24,20 @@ int main(int argc, char **argv) {
         BOOL enable = strcmp(argv[1], "enable") == 0;
         BOOL disable = strcmp(argv[1], "disable") == 0;
         BOOL repair = strcmp(argv[1], "repair") == 0;
+        if (strcmp(argv[1], "refresh") == 0) {
+            NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"];
+            if (current != SMAppServiceStatusEnabled || !version.length) return (int)current;
+            ROCRegistrationAction action = registrationAction(registeredJob(), NSBundle.mainBundle.bundleIdentifier, version);
+            if (action == ROCKeep) return (int)current;
+            if (action == ROCDefer) return ROC_REGISTRAR_DEFERRED;
+            current = service.status;
+            repair = YES;
+        }
         if (!enable && !disable && !repair) return strcmp(argv[1], "status") == 0 ? (int)current : 4;
         if (repair && current != SMAppServiceStatusEnabled) return (int)current;
         if (enable && (current == SMAppServiceStatusEnabled || current == SMAppServiceStatusRequiresApproval)) return (int)current;
         if (disable && (current == SMAppServiceStatusNotRegistered || current == SMAppServiceStatusNotFound)) return (int)current;
-        if ((disable || repair) && ![service unregisterAndReturnError:&error]) {
+        if ((disable && ![service unregisterAndReturnError:&error]) || (repair && !unregisterForRepair(service, &error))) {
             fprintf(stderr, "%s\n", error.description.UTF8String ?: "SMAppService.unregister");
             return 4;
         }

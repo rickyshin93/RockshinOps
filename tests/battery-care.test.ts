@@ -389,6 +389,29 @@ test("a registered but unreachable charge helper offers repair without hiding re
   expect(controls({ ...policy, topUpFrom: 75, temporary: true, limit: 100 })).toContain(t("修复助手"));
 });
 
+test("an unconfirmed helper write shows the system reading and keeps repair available without another write", () => {
+  const policy = { backend: "powerui", helper: "offline", helperRecovery: true, customMin: 20, limit: 100,
+    error: t("上次限充操作尚未确认，请先恢复助手连接。") };
+  for (const html of [settings(policy), controls(policy, true, "76")]) {
+    expect(html).toContain('data-action="enable-charge-helper"');
+    expect(html).toMatch(/data-charge-input="text"[^>]*value="100"[^>]*disabled/);
+    expect(html).toMatch(/data-charge-input="slider"[^>]*disabled/);
+    expect(html).not.toContain('data-charge="authorize"');
+    expect(html).not.toContain('data-action="remove-charge-helper"');
+    expect(html).toContain(policy.error);
+  }
+  const state = { care: { ...policy, helperRecovery: false, managementEnabled: true, levels: [80, 100] },
+    chargeDraft: "76", applyWhenIdle: true, writingLimit: 75, chargeError: "CallError: timeout" } as ChargePanelState;
+  receiveChargePolicy(state, { ...state.care!, helperRecovery: true });
+  expect(state.chargeError).toBe("");
+  state.chargeError = "Repair failed";
+  receiveChargePolicy(state, state.care);
+  expect(state.chargeError).toBe("Repair failed");
+  expect(state.chargeDraft).toBeUndefined();
+  expect(state.applyWhenIdle).toBe(false);
+  expect(controls({ ...policy, helper: "approval" })).toContain(t("前往批准"));
+});
+
 test("one-time approval is offered only for custom PowerUI limits on an unreachable service", () => {
   const c = { backend: "powerui", customMin: 20, helper: "offline" };
   expect(controls(c, true, "75")).toContain('data-charge="authorize" data-limit="75"');

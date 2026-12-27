@@ -4,12 +4,18 @@ import { type Care as BatteryCare, Battery } from "./mygo";
 
 export function receiveChargePolicy(state: BatteryCareState, care: BatteryCare | undefined, error = "") {
   const changed = state.care?.limit !== care?.limit && care?.limit !== state.writingLimit;
-  if (state.chargeDraft != null && (changed || !care?.managementEnabled || care.temporary || care.conflict || !care.levels?.length)) {
+  if (care?.helperRecovery) {
+    if (!state.care?.helperRecovery) state.chargeError = "";
+    state.applyWhenIdle = false;
+    state.chargeDraft = undefined;
+    state.writingLimit = undefined;
+  } else if (state.chargeDraft != null && (changed || !care?.managementEnabled || care.temporary || care.conflict || !care.levels?.length)) {
     state.applyWhenIdle = false;
     state.chargeDraft = undefined;
     if (care?.managementEnabled && !care.conflict) state.chargeError = t("系统充电策略已变化，请核对后重试。");
   }
   if (state.care?.managementEnabled && care && !care.managementEnabled) state.chargeError = "";
+  if (state.care?.helperRecovery && care && !care.helperRecovery) state.chargeError = "";
   state.care = care;
   state.careReadError = error;
 }
@@ -23,6 +29,7 @@ export function syncChargeInputs(root: HTMLElement) {
 export function bindChargeControls(root: HTMLElement, state: BatteryCareState, render: () => void, read: (force: boolean) => Promise<void>) {
   async function change(action: "limit" | "authorize" | "topUp" | "cancel" | "restore" | "setup" | "remove", limit = 0) {
     if (!state.care || state.chargeBusy || (!state.care.managementEnabled && action !== "remove")) return;
+    if (state.care.helperRecovery && action !== "setup") return;
     if ((state.care.conflict || state.paused) && action !== "setup" && action !== "remove") return;
     const expected = state.care.limit;
     if (action !== "setup") state.chargeDraft = undefined;
@@ -37,8 +44,10 @@ export function bindChargeControls(root: HTMLElement, state: BatteryCareState, r
       else await Battery.controlCharge(action, limit, expected);
     } catch (reason) {
       state.applyWhenIdle = false;
+      state.writingLimit = undefined;
       if (action !== "setup") state.chargeDraft = undefined;
-      state.chargeError = String(reason);
+      state.chargeError = reason instanceof Error ? reason.message : String(reason);
+      render();
     }
     await read(true);
     state.chargeBusy = false;

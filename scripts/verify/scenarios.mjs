@@ -59,14 +59,25 @@ async function checkSettingsStartup(page) {
 }
 
 async function repairChargeHelper(page, editLimit) {
-  await page.evaluate(() => window.fixture.setChargeHelper("offline"));
+  await page.evaluate(recovery => window.fixture.setChargeHelper("offline", recovery), !editLimit);
   const repair = page.locator('[data-action="enable-charge-helper"]');
   await repair.waitFor();
   assert.match(await repair.innerText(), /Repair helper|修复助手/);
-  if (editLimit) await page.locator('[data-charge-input="text"]').fill("75");
+  const field = page.locator('[data-charge-input="text"]');
+  if (editLimit) {
+    await field.fill("75");
+  } else {
+    await page.getByRole("alert").filter({ hasText: "Fixture unconfirmed charge limit" }).waitFor();
+    assert.ok(await field.isDisabled());
+    assert.ok(await page.locator('[data-action="toggle-charge-management"]').isDisabled());
+    assert.equal(await page.locator('[data-charge="authorize"], [data-action="remove-charge-helper"]').count(), 0);
+    assert.ok(await repair.isEnabled());
+  }
   assert.equal(await page.evaluate(() => window.fixture.calls.some(c => c.name === "ControlCharge")), false);
   await repair.click();
   await repair.waitFor({ state: "detached" });
+  assert.ok(await field.isEnabled());
+  assert.equal(await page.getByRole("alert").filter({ hasText: "Fixture unconfirmed charge limit" }).count(), 0);
   if (editLimit) await waitForCall(page, "ControlCharge");
   const actions = await page.evaluate(() => window.fixture.calls.filter(c => ["ConfigureChargeHelper", "ControlCharge"].includes(c.name)));
   const expected = [{ name: "ConfigureChargeHelper", args: [true] }];

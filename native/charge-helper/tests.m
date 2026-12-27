@@ -2,7 +2,45 @@
 #import "Limit.h"
 #import "PowerMode.h"
 #import "SMC.h"
+#import "Registration.h"
 #include <assert.h>
+
+@interface FakeRegistration : NSObject
+@property BOOL removed;
+@property NSError *failure;
+@end
+
+@implementation FakeRegistration
+- (void)unregisterWithCompletionHandler:(void (^)(NSError *))handler {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        self.removed = !self.failure;
+        handler(self.failure);
+    });
+}
+@end
+
+static void testRegistration(void) {
+    NSString *idle = @"\tactive count = 0\n\tstate = not running\n\tparent bundle identifier = fixture\n"
+                     @"\tparent bundle version = 0.5.19\n\t\tactive count = 1\n";
+    NSString *failed = [[idle stringByReplacingOccurrencesOfString:@"not running" withString:@"spawn scheduled"]
+                        stringByAppendingString:@"\tlast exit code = 78: EX_CONFIG\n\tjob state = spawn failed\n"];
+    assert(registrationAction(failed, @"fixture", @"0.5.23") == ROCRefresh);
+    assert(registrationAction(failed, @"fixture", @"0.5.19") == ROCRefresh);
+    assert(registrationAction(idle, @"fixture", @"0.5.100") == ROCRefresh);
+    assert(registrationAction(idle, @"fixture", @"0.5.19") == ROCKeep);
+    assert(registrationAction(failed, @"fixture", @"0.5.9") == ROCKeep);
+    assert(registrationAction(failed, @"other", @"0.5.23") == ROCKeep);
+    assert(registrationAction(nil, @"fixture", @"0.5.23") == ROCKeep);
+    NSString *active = [idle stringByReplacingOccurrencesOfString:@"not running" withString:@"running"];
+    assert(registrationAction(active, @"fixture", @"0.5.23") == ROCDefer);
+    assert(registrationAction(active, @"fixture", @"0.5.19") == ROCKeep);
+    assert(registrationAction([failed stringByReplacingOccurrencesOfString:@"count = 0" withString:@"count = 1"], @"fixture", @"0.5.23") == ROCDefer);
+    FakeRegistration *service = [FakeRegistration new];
+    NSError *error = nil;
+    assert(unregisterForRepair((id)service, &error) && service.removed && !error);
+    service.failure = [NSError errorWithDomain:NSPOSIXErrorDomain code:EPERM userInfo:nil];
+    assert(!unregisterForRepair((id)service, &error) && !service.removed && error == service.failure);
+}
 
 typedef struct {
     uint32_t key;
@@ -456,6 +494,7 @@ int main(void) {
         xpc_dictionary_set_int64(smcMsg, "target", 2);
         assert(!rocDecode(smcMsg, &decoded));
 
+        testRegistration();
         testBatteryMode();
         testSMC();
     }

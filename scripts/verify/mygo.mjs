@@ -275,8 +275,10 @@ export function installMyGo({ language, defaults }) {
       care.limit = limit;
       this.emit("chargePolicyChanged", true);
     },
-    setChargeHelper(status) {
+    setChargeHelper(status, recovery = false) {
       care.helper = status;
+      care.helperRecovery = recovery;
+      care.error = recovery ? "Fixture unconfirmed charge limit" : "";
       this.emit("chargePolicyChanged", true);
     },
     pendingTopUp(helper) {
@@ -379,6 +381,8 @@ export function installMyGo({ language, defaults }) {
       if (!enable || !["offline", "off"].includes(care.helper)) throw new Error("Unexpected helper change");
       if (care.helper === "offline" && window.fixture.rejectRepair) throw new Error("Fixture helper unreachable");
       care.helper = "enabled";
+      care.helperRecovery = false;
+      care.error = "";
     },
     ControlCharge(action, limit, expected) {
       const allowed = action === "limit" && care.helper === "enabled" || action === "authorize" && care.helper === "offline";
