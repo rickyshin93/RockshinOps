@@ -1,4 +1,5 @@
 #import "platform_darwin.h"
+#import <Carbon/Carbon.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
 #import <pthread.h>
@@ -500,25 +501,34 @@ NSImage *MBControlImage(void) {
     return image;
 }
 
-NSString *MBControlPNG(void) {
-    static NSString *cached = nil;
+// NSStatusBar tints template images when drawing. PNG export has no template flag.
+NSString *MBPreviewPNG(NSImage *image, NSSize size, BOOL dark) {
+    if (!image.isTemplate) return MBPNG(image);
+    if (size.width <= 0 || size.height <= 0) return @"";
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:ceil(size.width * 2) pixelsHigh:ceil(size.height * 2) bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    if (!rep) return @"";
+    rep.size = size;
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithBitmapImageRep:rep]];
+    NSSize s = image.size;
+    [image drawInRect:NSMakeRect((size.width - s.width) / 2, (size.height - s.height) / 2, s.width, s.height) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+    [[NSColor colorWithWhite:dark ? 1 : 0.08 alpha:1] setFill];
+    NSRectFillUsingOperation(NSMakeRect(0, 0, size.width, size.height), NSCompositingOperationSourceIn);
+    [NSGraphicsContext restoreGraphicsState];
+    NSImage *preview = [[NSImage alloc] initWithSize:size];
+    [preview addRepresentation:rep];
+    return MBPNG(preview);
+}
+
+NSString *MBControlPNG(BOOL dark) {
+    static NSString *lightIcon, *darkIcon;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSImage *symbol = MBControlImage();
-        if (!symbol) return;
-        symbol = [symbol imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithHierarchicalColor:[NSColor colorWithWhite:0.55 alpha:1]]] ?: symbol;
-        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:44 pixelsHigh:44 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
-        if (!rep) return;
-        rep.size = NSMakeSize(22, 22);
-        [NSGraphicsContext saveGraphicsState];
-        [NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithBitmapImageRep:rep]];
-        NSSize s = symbol.size;
-        [symbol drawInRect:NSMakeRect((22 - s.width) / 2, (22 - s.height) / 2, s.width, s.height) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
-        [NSGraphicsContext restoreGraphicsState];
-        NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-        if (png.length) cached = [@"data:image/png;base64," stringByAppendingString:[png base64EncodedStringWithOptions:0]];
+        lightIcon = MBPreviewPNG(symbol, NSMakeSize(22, 22), NO);
+        darkIcon = MBPreviewPNG(symbol, NSMakeSize(22, 22), YES);
     });
-    return cached ?: @"";
+    return dark ? darkIcon : lightIcon;
 }
 
 NSArray<NSStatusItem *> *MBOwnItems(void) {
@@ -531,6 +541,7 @@ NSArray<NSStatusItem *> *MBOwnItems(void) {
         NSString *name = item.autosaveName ?: @"";
         if ([name hasPrefix:@"RockshinOps.MenuBar."]) continue;
         if (!name.length) {
+            if (!item.button.image && !item.button.title.length && !item.button.toolTip.length) continue;
             NSString *tip = item.button.toolTip ?: @"";
             if ([tip containsString:@"Battery"] || [tip containsString:@"电池"] || [tip containsString:@"充电"]) {
                 item.autosaveName = @"RockshinOps.Battery";
@@ -895,6 +906,7 @@ static BOOL MBMenuTrackingActive(NSInteger ownPanelWindowNumber) {
 - (void)dealloc {
     [_workspaceDebounceTimer invalidate];
     if (_observingWorkspace) {
+        [NSDistributedNotificationCenter.defaultCenter removeObserver:self name:(__bridge NSString *)kTISNotifySelectedKeyboardInputSourceChanged object:nil];
         @try { [NSWorkspace.sharedWorkspace removeObserver:self forKeyPath:@"runningApplications"]; } @catch (NSException *ignored) {}
         _observingWorkspace = NO;
     }
@@ -906,7 +918,7 @@ static BOOL MBMenuTrackingActive(NSInteger ownPanelWindowNumber) {
 
 - (BOOL)panelIsDark {
     NSAppearance *app = self.control.button.effectiveAppearance ?: NSApp.effectiveAppearance;
-    return [app bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua, NSAppearanceNameAqua]] == NSAppearanceNameDarkAqua;
+    return [[app bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua, NSAppearanceNameAqua]] isEqualToString:NSAppearanceNameDarkAqua];
 }
 
 - (BOOL)commitImage:(NSImage *)image dataURL:(NSString *)url version:(uint64_t)version forID:(uint32_t)wid pid:(pid_t)pid {
@@ -1235,6 +1247,7 @@ static BOOL MBMenuTrackingActive(NSInteger ownPanelWindowNumber) {
         }
     } else if (!self.observingWorkspace) {
         [NSWorkspace.sharedWorkspace addObserver:self forKeyPath:@"runningApplications" options:0 context:NULL];
+        [NSDistributedNotificationCenter.defaultCenter addObserver:self selector:@selector(inputSourceChanged:) name:(__bridge NSString *)kTISNotifySelectedKeyboardInputSourceChanged object:nil];
         self.observingWorkspace = YES;
     }
     if (![settings[@"showOnHover"] boolValue]) {
@@ -1243,6 +1256,10 @@ static BOOL MBMenuTrackingActive(NSInteger ownPanelWindowNumber) {
     }
     [self refreshAppearance];
     [self installMonitors];
+}
+
+- (void)inputSourceChanged:(NSNotification *)notification {
+    if (self.panelPresented) rockshin_menubar_ui_event("input-source-changed", 0, 0, 0, self.lifecycleGen, 0);
 }
 
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
@@ -1270,6 +1287,7 @@ static BOOL MBMenuTrackingActive(NSInteger ownPanelWindowNumber) {
     [self.revealTimer invalidate]; self.revealTimer = nil;
     [self.workspaceDebounceTimer invalidate]; self.workspaceDebounceTimer = nil;
     if (self.observingWorkspace) {
+        [NSDistributedNotificationCenter.defaultCenter removeObserver:self name:(__bridge NSString *)kTISNotifySelectedKeyboardInputSourceChanged object:nil];
         @try { [NSWorkspace.sharedWorkspace removeObserver:self forKeyPath:@"runningApplications"]; } @catch (NSException *ignored) {}
         self.observingWorkspace = NO;
     }
@@ -2070,7 +2088,7 @@ char *rockshin_mb_capabilities(void) {
                 @"ownPID": @(getpid()),
                 @"ownBundleID": NSBundle.mainBundle.bundleIdentifier ?: @"",
                 @"duplicateCopyConflict": MBJSONBool(MBDuplicateCopyConflict()),
-                @"togglePNG": MBControlPNG(),
+                @"togglePNG": MBControlPNG(host.panelIsDark),
             };
         });
         return MBJSONCString(caps);

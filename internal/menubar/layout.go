@@ -3,6 +3,7 @@ package menubar
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -408,7 +409,9 @@ func ReconcileAgentCache(
 	}
 
 	runningByBundle := make(map[string]RunningApp, len(snap.RunningApps))
+	runningByPID := make(map[int]RunningApp, len(snap.RunningApps))
 	for _, app := range snap.RunningApps {
+		runningByPID[app.PID] = app
 		if app.BundleID != "" {
 			if _, exists := runningByBundle[app.BundleID]; !exists {
 				runningByBundle[app.BundleID] = app
@@ -605,6 +608,18 @@ func ReconcileAgentCache(
 		entry.ElementKey = slot.ElementKey
 	}
 
+	orderRank := make(map[string]int, len(layout.Order))
+	savedButtons := make(map[string][]string)
+	matchedGroups := make(map[string]bool)
+	for i, key := range layout.Order {
+		orderRank[key] = i
+		if group, _, ok := strings.Cut(key, "::"); ok {
+			savedButtons[group] = append(savedButtons[group], key)
+			if seenKeys[key] {
+				matchedGroups[group] = true
+			}
+		}
+	}
 	var pruneKeys []string
 	for itemKey, entry := range cache {
 		if seenKeys[itemKey] {
@@ -613,7 +628,11 @@ func ReconcileAgentCache(
 		entry.Live = false
 		entry.ElementHandle = 0
 		entry.ElementKey = ""
-		if strings.HasPrefix(entry.GroupKey, "own:") || liveGroups[entry.GroupKey] {
+		_, ordered := orderRank[itemKey]
+		// Retain a missing saved sibling on a partial AX scan, but let a wholly
+		// new set of live keys replace stale placeholders after an app update.
+		partial := ordered && matchedGroups[entry.GroupKey]
+		if strings.HasPrefix(entry.GroupKey, "own:") || (liveGroups[entry.GroupKey] && !partial) {
 			pruneKeys = append(pruneKeys, itemKey)
 			continue
 		}
@@ -629,7 +648,11 @@ func ReconcileAgentCache(
 			continue
 		}
 		if concealed && entry.Bundle != "" {
-			if app, ok := runningByBundle[entry.Bundle]; ok {
+			app, ok := runningByPID[entry.PID]
+			if !ok || app.BundleID != entry.Bundle {
+				app, ok = runningByBundle[entry.Bundle]
+			}
+			if ok {
 				if entry.ID != 0 && entry.PID != app.PID {
 					replacedPruned = append(replacedPruned, ItemIdentity{ID: entry.ID, PID: entry.PID})
 				}
@@ -656,7 +679,7 @@ func ReconcileAgentCache(
 		cachedGroups[entry.GroupKey] = true
 	}
 	for groupKey, section := range layout.Sections {
-		if section == "visible" || cachedGroups[groupKey] {
+		if section == "visible" || (cachedGroups[groupKey] && !matchedGroups[groupKey]) {
 			continue
 		}
 		if strings.HasPrefix(groupKey, "app:") {
@@ -668,33 +691,22 @@ func ReconcileAgentCache(
 			if !ok {
 				continue
 			}
-			prefix := groupKey + "::"
-			itemKey := ""
-			for _, savedKey := range layout.Order {
-				if strings.HasPrefix(savedKey, prefix) {
-					itemKey = savedKey
-					break
-				}
-			}
-			if itemKey == "" {
-				itemKey = prefix + "0"
-			}
 			owner := app.LocalizedName
 			if owner == "" {
 				owner = bundle
 			}
-			cache[itemKey] = &AgentEntry{
-				ID:          HashID(itemKey),
-				PID:         app.PID,
-				Bundle:      bundle,
-				GroupKey:    groupKey,
-				ItemKey:     itemKey,
-				SysID:       -1,
-				Name:        owner,
-				Owner:       owner,
-				Placeholder: true,
-				Movable:     true,
-				Live:        false,
+			keys := savedButtons[groupKey]
+			if len(keys) == 0 {
+				keys = []string{groupKey + "::0"}
+			}
+			for _, key := range keys {
+				if cache[key] != nil {
+					continue
+				}
+				cache[key] = &AgentEntry{
+					ID: HashID(key), PID: app.PID, Bundle: bundle, GroupKey: groupKey, ItemKey: key,
+					SysID: -1, Name: owner, Owner: owner, Placeholder: true, Movable: true,
+				}
 			}
 		} else if strings.HasPrefix(groupKey, "sys:") {
 			sysID, err := strconv.Atoi(strings.TrimPrefix(groupKey, "sys:"))
@@ -718,12 +730,11 @@ func ReconcileAgentCache(
 		}
 	}
 
-	orderRank := make(map[string]int, len(layout.Order))
-	for i, k := range layout.Order {
-		orderRank[k] = i
-	}
 	entries := make([]*AgentEntry, 0, len(cache))
 	for _, entry := range cache {
+		if entry.SysID == 4 && snap.InputSourceName != "" {
+			entry.Name = snap.InputSourceName
+		}
 		entries = append(entries, entry)
 	}
 	sort.Slice(entries, func(i, j int) bool {
@@ -1046,30 +1057,34 @@ func VerifyMove(items []Item, req MoveRequest, appendToSection bool, stringsMap 
 }
 
 // BuildConcealedOrder computes the updated saved panel order when moving an item into a concealed section.
-func BuildConcealedOrder(items []Item, entryByItem func(Item) *AgentEntry, movedItemKey, beforeItemKey string) []string {
+func BuildConcealedOrder(items []Item, entryByItem func(Item) *AgentEntry, moved *AgentEntry, beforeItemKey string, layout LayoutData) []string {
 	keys := make([]string, 0, len(items))
+	present := make(map[string]bool)
+	var moving []string
 	for _, item := range items {
 		e := entryByItem(item)
 		if e == nil {
 			continue
 		}
-		if item.Section != "visible" && e.ItemKey != movedItemKey {
+		present[e.GroupKey] = true
+		if e.ItemKey == moved.ItemKey || (item.Section == "visible" && e.GroupKey == moved.GroupKey) {
+			moving = append(moving, e.ItemKey)
+		} else if item.Section != "visible" {
 			keys = append(keys, e.ItemKey)
 		}
 	}
-	idx := len(keys)
-	if beforeItemKey != "" {
-		for i, k := range keys {
-			if k == beforeItemKey {
-				idx = i
-				break
-			}
+	// Reordering a running app must not erase the saved buttons of a quit app.
+	for i, key := range layout.Order {
+		group, _, _ := strings.Cut(key, "::")
+		if section := layout.Sections[group]; !present[group] && section != "" && section != "visible" {
+			keys = slices.Insert(keys, min(i, len(keys)), key)
 		}
 	}
-	keys = append(keys, "")
-	copy(keys[idx+1:], keys[idx:])
-	keys[idx] = movedItemKey
-	return keys
+	idx := slices.Index(keys, beforeItemKey)
+	if idx < 0 {
+		idx = len(keys)
+	}
+	return slices.Insert(keys, idx, moving...)
 }
 
 // LiveAgentEntry resolves the live AgentEntry matching original.
@@ -1078,19 +1093,23 @@ func LiveAgentEntry(cache map[string]*AgentEntry, original *AgentEntry) *AgentEn
 	if original == nil {
 		return nil
 	}
-	var match *AgentEntry
+	match := cache[original.ItemKey]
 	if original.Placeholder {
+		var peers []*AgentEntry
 		for _, entry := range cache {
-			if !entry.Live || entry.GroupKey != original.GroupKey {
-				continue
+			if entry.GroupKey == original.GroupKey {
+				peers = append(peers, entry)
 			}
-			if match != nil {
+		}
+		if len(peers) == 1 {
+			match = peers[0]
+		} else {
+			// Only a stable, named AX identifier can disambiguate siblings.
+			key := strings.TrimPrefix(original.ItemKey, original.GroupKey+"::")
+			if _, err := strconv.Atoi(key); err == nil || strings.Contains(key, "::") {
 				return nil
 			}
-			match = entry
 		}
-	} else {
-		match = cache[original.ItemKey]
 	}
 	if match == nil || !match.Live || (original.PID != 0 && original.PID != match.PID) {
 		return nil

@@ -4,7 +4,7 @@ package menubar
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc
-#cgo LDFLAGS: -framework Cocoa -framework ApplicationServices
+#cgo LDFLAGS: -framework Cocoa -framework ApplicationServices -framework Carbon
 #include <stdlib.h>
 #include "platform_darwin.h"
 */
@@ -498,7 +498,10 @@ func (darwinAgentPort) EnsureFallbackIcon(req FallbackIconRequest) string {
 }
 
 func (darwinAgentPort) CaptureAgentIcon(spec AgentCaptureSpec, lifecycleGen uint64) (string, error) {
-	fixed := C.int(0)
+	fixed, dark := C.int(0), C.int(0)
+	if spec.Dark {
+		dark = 1
+	}
 	if spec.FixedSystem {
 		fixed = 1
 	}
@@ -506,7 +509,7 @@ func (darwinAgentPort) CaptureAgentIcon(spec AgentCaptureSpec, lifecycleGen uint
 	url, ok := cGoStringFree(C.rockshin_mb_agent_capture(
 		C.uint(spec.BarWID),
 		C.double(spec.CropRect.X), C.double(spec.CropRect.Y), C.double(spec.CropRect.Width), C.double(spec.CropRect.Height),
-		fixed, C.uint(spec.ID), C.int(spec.PID), C.uint64_t(lifecycleGen), &unsupported,
+		fixed, dark, C.uint(spec.ID), C.int(spec.PID), C.uint64_t(lifecycleGen), &unsupported,
 	))
 	if unsupported != 0 {
 		return "", ErrCaptureUnsupported

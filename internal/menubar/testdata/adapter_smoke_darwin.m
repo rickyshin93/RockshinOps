@@ -304,6 +304,22 @@ static void checkApplicationIcon(CGImageRef artwork) {
     }
 }
 
+static void checkPreview(NSString *url, BOOL dark, NSInteger width) {
+    NSData *data = [[NSData alloc] initWithBase64EncodedString:[url componentsSeparatedByString:@","].lastObject options:0];
+    NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:data];
+    if (rep.pixelsWide != width || [rep colorAtX:0 y:0].alphaComponent > 0) fail(@"invalid preview size or background");
+    BOOL visible = NO;
+    for (NSInteger y = 0; y < rep.pixelsHigh; y++) {
+        for (NSInteger x = 0; x < rep.pixelsWide; x++) {
+            NSColor *pixel = [[rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.deviceRGBColorSpace];
+            if (pixel.alphaComponent < 0.75) continue;
+            if (dark ? pixel.redComponent < 0.9 : pixel.redComponent > 0.2) fail(@"wrong preview contrast");
+            visible = YES;
+        }
+    }
+    if (!visible) fail(@"preview has no visible glyph");
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -312,14 +328,17 @@ int main(void) {
 
         // 1. Control icon + PNG encoder contract.
         if (!MBControlImage()) fail(@"MBControlImage returned nil");
-        NSString *ctrlPNG = MBControlPNG();
+        NSString *ctrlPNG = MBControlPNG(NO);
         if (![ctrlPNG hasPrefix:@"data:image/png;base64,"] || ctrlPNG.length < 40) {
             fail(@"MBControlPNG did not produce a valid PNG data URL");
         }
 
+        checkPreview(ctrlPNG, NO, 44);
+        checkPreview(MBControlPNG(YES), YES, 44);
+
         // 2. Backdrop stripping & capture trimming contract (monochrome + colorful).
         CGImageRef mono = makeSyntheticMenuBarImage(32, 32, NO);
-        CGImageRef monoClean = MBStripMenuBarBackground(mono, NO);
+        CGImageRef monoClean = MBStripMenuBarBackground(mono, NO, NO);
         if (!monoClean) fail(@"MBStripMenuBarBackground(mono) returned NULL");
         if (alphaAt(monoClean, 0, 0) != 0) fail(@"expected monochrome backdrop corner stripped to alpha=0");
         if (alphaAt(monoClean, 16, 16) < 180) fail(@"expected monochrome glyph center preserved");
@@ -327,14 +346,31 @@ int main(void) {
         if (!trimmed || ![MBPNG(trimmed) hasPrefix:@"data:image/png;base64,"]) {
             fail(@"MBCapturedIcon/MBPNG failed on stripped monochrome icon");
         }
+        CGImageRef white = MBStripMenuBarBackground(mono, NO, YES);
+        NSImage *status = [[NSImage alloc] initWithCGImage:monoClean size:NSMakeSize(16, 16)];
+        checkPreview(MBPNG([[NSImage alloc] initWithCGImage:white size:NSMakeSize(16, 16)]), YES, 32);
+        CGImageRef darkInk = MBStripMenuBarBackground(white, NO, NO);
+        checkPreview(MBPNG([[NSImage alloc] initWithCGImage:darkInk size:NSMakeSize(16, 16)]), NO, 32);
+        CGImageRelease(darkInk);
+        CGImageRelease(white);
+        status.template = YES;
+        checkPreview(MBPreviewPNG(status, status.size, YES), YES, 32);
+        checkPreview(MBPreviewPNG(status, status.size, NO), NO, 32);
         CGImageRelease(monoClean);
         CGImageRelease(mono);
 
         CGImageRef color = makeSyntheticMenuBarImage(32, 32, YES);
-        CGImageRef colorClean = MBStripMenuBarBackground(color, NO);
+        CGImageRef colorClean = MBStripMenuBarBackground(color, NO, YES);
         if (!colorClean) fail(@"MBStripMenuBarBackground(color) returned NULL");
         if (alphaAt(colorClean, 0, 0) != 0) fail(@"expected colorful backdrop corner stripped to alpha=0");
         if (alphaAt(colorClean, 16, 16) < 200) fail(@"expected colorful glyph center preserved");
+        NSImage *art = [[NSImage alloc] initWithCGImage:colorClean size:NSMakeSize(16, 16)];
+        if (![MBPreviewPNG(art, art.size, YES) isEqual:MBPNG(art)] || ![MBPreviewPNG(art, art.size, NO) isEqual:MBPNG(art)]) {
+            fail(@"non-template status image was tinted");
+        }
+        CGImageRef unchanged = MBStripMenuBarBackground(colorClean, NO, NO);
+        if (unchanged != colorClean) fail(@"transparent color artwork was tinted");
+        CGImageRelease(unchanged);
         checkApplicationIcon(colorClean);
         CGImageRelease(colorClean);
         CGImageRelease(color);
@@ -886,7 +922,7 @@ int main(void) {
         }
         int unsupAfter = 0;
         if (rockshin_mb_ws_capture(10, 77, 33, &unsupAfter) != NULL ||
-            rockshin_mb_agent_capture(10, 0, 0, 20, 20, 0, 10, 77, 33, &unsupAfter) != NULL ||
+            rockshin_mb_agent_capture(10, 0, 0, 20, 20, 0, 0, 10, 77, 33, &unsupAfter) != NULL ||
             testCaptureCount != 1) {
             fail([NSString stringWithFormat:@"R8-P2-02: post-stop capture bypassed admission barrier (count=%d)", testCaptureCount]);
         }

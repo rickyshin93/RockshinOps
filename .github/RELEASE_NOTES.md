@@ -1,12 +1,16 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.5.25
+### Changes in v0.5.26
 
-- Fixed unwanted gray backgrounds around some hidden menu bar icons on macOS 27, preserving original transparent artwork when available.
+- Fixed missing input method icons and hidden sibling buttons on macOS 27. Input source previews follow the selected keyboard.
+- Fixed monochrome previews against light and dark backgrounds while preserving color artwork and transparent edges.
+- Preserve hidden icon order when applications quit and show a recognizable label when an image is unavailable.
 
 ### 中文
 
-- 修复 macOS 27 隐藏菜单栏中部分应用图标出现灰色底框的问题，优先保留原始图标的透明背景。
+- 修复 macOS 27 输入法图标和同一应用的多个隐藏图标丢失的问题，输入法预览随当前输入源更新。
+- 修复菜单栏单色图标在深浅背景下的显示颜色，保留彩色图标和透明边缘。
+- 应用退出后保留隐藏图标顺序，无法读取图像时显示可识别的名称缩写。
 
 ### Upgrade notice / 升级说明
 
@@ -26,7 +30,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.5.25-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.5.26-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

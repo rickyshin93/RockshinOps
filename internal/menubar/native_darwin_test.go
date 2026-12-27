@@ -17,6 +17,7 @@ func TestNativeDarwinAdapterContractSmoke(t *testing.T) {
 		"-fobjc-arc",
 		"-framework", "Cocoa",
 		"-framework", "ApplicationServices",
+		"-framework", "Carbon",
 		"-o", bin,
 		"testdata/adapter_smoke_darwin.m",
 		"panel_darwin.m",

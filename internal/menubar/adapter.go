@@ -110,6 +110,8 @@ type AgentSnapshot struct {
 	ControlX           float64         `json:"controlX"`
 	HasControlWindow   bool            `json:"hasControlWindow"`
 	ControlCenterOwner string          `json:"controlCenterOwner"`
+	InputSourceID      string          `json:"inputSourceID"`
+	InputSourceName    string          `json:"inputSourceName"`
 	BarDark            bool            `json:"barDark"`
 }
 
@@ -167,6 +169,7 @@ type AgentCaptureSpec struct {
 	CropRect    Rect
 	EntryRect   Rect
 	FixedSystem bool
+	Dark        bool
 }
 
 // FallbackIconRequest asks the native adapter to render an app or SF Symbol fallback icon.

@@ -1,4 +1,5 @@
 #import "platform_darwin.h"
+#import <Carbon/Carbon.h>
 #import <objc/message.h>
 #import <dlfcn.h>
 
@@ -87,10 +88,48 @@ NSImage *MBApplicationIcon(NSRunningApplication *app) {
     return nil;
 }
 
+// Read the selected keyboard, not the TextInputMenuAgent process hosting its button.
+static NSImage *MBInputSourceIcon(void) {
+    TISInputSourceRef source = TISCopyCurrentKeyboardInputSource();
+    if (!source) return nil;
+    NSURL *url = (__bridge NSURL *)TISGetInputSourceProperty(source, kTISPropertyIconImageURL);
+    NSString *bundle = (__bridge NSString *)TISGetInputSourceProperty(source, kTISPropertyBundleID);
+    CFRelease(source);
+    NSImage *image = url.isFileURL ? [[NSImage alloc] initWithContentsOfURL:url.absoluteURL] : nil;
+    if (image.isValid) return image;
+    if (bundle.length && ![bundle hasPrefix:@"com.apple."]) {
+        return MBApplicationIcon([NSRunningApplication runningApplicationsWithBundleIdentifier:bundle].firstObject);
+    }
+    return nil;
+}
+
+// Transparent menu captures and input-source artwork can be unmarked template
+// masks. Test premultiplied RGBA before tinting so color and two-tone art survive.
+static BOOL MBTintMask(uint8_t *data, size_t w, size_t h, size_t stride, BOOL dark) {
+    BOOL black = YES, white = YES;
+    for (size_t y = 0; y < h; y++) {
+        const uint8_t *p = data + y * stride;
+        for (size_t x = 0; x < w; x++, p += 4) {
+            if (p[3] < 16) continue;
+            int tolerance = p[3] / 10 + 1;
+            black &= MAX(p[0], MAX(p[1], p[2])) <= tolerance;
+            white &= MIN(p[0], MIN(p[1], p[2])) >= p[3] - tolerance;
+            if (!black && !white) return NO;
+        }
+    }
+    for (size_t y = 0; y < h; y++) {
+        uint8_t *p = data + y * stride;
+        for (size_t x = 0; x < w; x++, p += 4) {
+            p[0] = p[1] = p[2] = dark ? p[3] : (20 * p[3] + 127) / 255;
+        }
+    }
+    return YES;
+}
+
 static NSImage *MBFallbackIconForEntry(NSRunningApplication *app, NSInteger sysID, NSString *name, BOOL dark) {
-    NSImage *source = nil;
+    NSImage *source = sysID == 4 ? MBMain(^id { return MBInputSourceIcon(); }) : nil;
     BOOL isTemplate = NO;
-    if (sysID >= 0) {
+    if (!source && sysID >= 0) {
         source = [NSImage imageWithSystemSymbolName:MBSystemItemSymbol(sysID) accessibilityDescription:name];
         isTemplate = source != nil;
     }
@@ -119,6 +158,9 @@ static NSImage *MBFallbackIconForEntry(NSRunningApplication *app, NSInteger sysI
     [drawImg drawInRect:NSMakeRect((side - drawn.width) / 2.0, (side - drawn.height) / 2.0, drawn.width, drawn.height)
                fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0 respectFlipped:YES hints:nil];
     [NSGraphicsContext restoreGraphicsState];
+    if (sysID == 4 && !isTemplate) {
+        MBTintMask(rep.bitmapData, rep.pixelsWide, rep.pixelsHigh, rep.bytesPerRow, dark);
+    }
     NSImage *out = [[NSImage alloc] initWithSize:rep.size];
     [out addRepresentation:rep];
     out.template = NO;
@@ -126,7 +168,7 @@ static NSImage *MBFallbackIconForEntry(NSRunningApplication *app, NSInteger sysI
 }
 
 // Remove the opaque frosted menu bar backdrop from macOS 27 layer-24 MenuBarAgent captures.
-CGImageRef MBStripMenuBarBackground(CGImageRef src, BOOL fixedSystemItem) CF_RETURNS_RETAINED {
+CGImageRef MBStripMenuBarBackground(CGImageRef src, BOOL fixedSystemItem, BOOL dark) CF_RETURNS_RETAINED {
     if (!src) return NULL;
     size_t w = CGImageGetWidth(src), h = CGImageGetHeight(src);
     if (w < 4 || h < 4 || w > 4096 || h > 512) return CGImageRetain(src);
@@ -150,7 +192,10 @@ CGImageRef MBStripMenuBarBackground(CGImageRef src, BOOL fixedSystemItem) CF_RET
         totalBorder += 2;
     }
     if (transparentBorder * 10 >= totalBorder * 7) {
-        CGContextRelease(ctx); free(buf); return CGImageRetain(src);
+        CGImageRef result = MBTintMask(buf, w, h, w * 4, dark) ? CGBitmapContextCreateImage(ctx) : NULL;
+        CGContextRelease(ctx);
+        free(buf);
+        return result ?: CGImageRetain(src);
     }
 
     // R8-P2-06: Combine border row buffers into a single checked allocation so OOM falls back safely.
@@ -238,13 +283,8 @@ CGImageRef MBStripMenuBarBackground(CGImageRef src, BOOL fixedSystemItem) CF_RET
                 }
                 if (a <= 0.004) { p[0] = p[1] = p[2] = p[3] = 0; continue; }
                 if (a > 1.0) a = 1.0;
-                double invA = 1.0 / a;
-                double fgR = MIN(255.0, MAX(0.0, (r - (1.0 - a) * er) * invA));
-                double fgG = MIN(255.0, MAX(0.0, (g - (1.0 - a) * eg) * invA));
-                double fgB = MIN(255.0, MAX(0.0, (b - (1.0 - a) * eb) * invA));
-                p[0] = (uint8_t)lrint(fgR * a);
-                p[1] = (uint8_t)lrint(fgG * a);
-                p[2] = (uint8_t)lrint(fgB * a);
+                // The captured wallpaper and preview strip may have opposite appearances.
+                p[0] = p[1] = p[2] = (uint8_t)lrint((dark ? 255 : 20) * a);
                 p[3] = (uint8_t)lrint(a * 255.0);
             }
         }
@@ -635,6 +675,11 @@ char *MBAgentSnapshotJSON(NSArray<NSDictionary *> *rawSlots) {
 
         NSDictionary *snap = MBMain(^id {
             MBUIHost *host = [MBUIHost shared];
+            BOOL dark = host.panelIsDark;
+            TISInputSourceRef source = TISCopyCurrentKeyboardInputSource();
+            NSString *sourceID = source ? (__bridge NSString *)TISGetInputSourceProperty(source, kTISPropertyInputSourceID) : nil;
+            NSString *sourceName = source ? (__bridge NSString *)TISGetInputSourceProperty(source, kTISPropertyLocalizedName) : nil;
+            if (source) CFRelease(source);
             NSMutableArray *ownJSON = [NSMutableArray new];
             NSArray<NSStatusItem *> *metrics = MBOwnItems();
             NSArray<NSStatusItem *> *ownItems = host.control ? [metrics arrayByAddingObject:host.control] : metrics;
@@ -645,12 +690,14 @@ char *MBAgentSnapshotJSON(NSArray<NSDictionary *> *rawSlots) {
                 NSString *imgPNG = @"";
                 if (!toggle && button.image) {
                     static NSMapTable<NSImage *, NSString *> *ownPNGCache;
-                    if (!ownPNGCache) {
+                    static BOOL cachedDark;
+                    if (!ownPNGCache || cachedDark != dark) {
+                        cachedDark = dark;
                         ownPNGCache = [NSMapTable weakToStrongObjectsMapTable];
                     }
                     imgPNG = [ownPNGCache objectForKey:button.image];
                     if (!imgPNG) {
-                        imgPNG = MBPNG(button.image) ?: @"";
+                        imgPNG = MBPreviewPNG(button.image, button.image.size, dark);
                         if (ownPNGCache.count >= 16) {
                             [ownPNGCache removeAllObjects];
                         }
@@ -688,7 +735,9 @@ char *MBAgentSnapshotJSON(NSArray<NSDictionary *> *rawSlots) {
                 @"controlX": @(controlWin ? controlWin.frame.origin.x : -10000.0),
                 @"hasControlWindow": MBJSONBool(controlWin != nil),
                 @"controlCenterOwner": ccApp.localizedName ?: @"",
-                @"barDark": MBJSONBool(host.panelIsDark),
+                @"barDark": MBJSONBool(dark),
+                @"inputSourceID": sourceID ?: @"",
+                @"inputSourceName": sourceName ?: @"",
             };
         });
         return MBJSONCString(snap);
@@ -1097,7 +1146,10 @@ char *rockshin_mb_agent_fallback_icon(unsigned int wid, int pid, const char *bun
     @autoreleasepool {
         NSString *bundle = [NSString stringWithUTF8String:bundleCStr ?: ""];
         NSString *name = [NSString stringWithUTF8String:nameCStr ?: ""];
-        NSRunningApplication *app = bundle.length ? [NSRunningApplication runningApplicationsWithBundleIdentifier:bundle].firstObject : nil;
+        NSRunningApplication *app = pid > 0 ? [NSRunningApplication runningApplicationWithProcessIdentifier:pid] : nil;
+        if (bundle.length && ![app.bundleIdentifier isEqualToString:bundle]) {
+            app = [NSRunningApplication runningApplicationsWithBundleIdentifier:bundle].firstObject;
+        }
         NSImage *icon = MBFallbackIconForEntry(app, sysID, name, dark != 0);
         if (!icon) return NULL;
         NSString *url = MBPNG(icon);
@@ -1106,7 +1158,7 @@ char *rockshin_mb_agent_fallback_icon(unsigned int wid, int pid, const char *bun
     }
 }
 
-char *rockshin_mb_agent_capture(unsigned int barWID, double x, double y, double w, double h, int fixedSystem, unsigned int wid, int pid, uint64_t lifecycleGen, int *unsupported) {
+char *rockshin_mb_agent_capture(unsigned int barWID, double x, double y, double w, double h, int fixedSystem, int dark, unsigned int wid, int pid, uint64_t lifecycleGen, int *unsupported) {
     @autoreleasepool {
         *unsupported = 0;
         if (!MBCaptureAllowed(lifecycleGen)) return NULL;
@@ -1136,7 +1188,7 @@ char *rockshin_mb_agent_capture(unsigned int barWID, double x, double y, double 
         NSImage *result = nil;
         if (img) {
             if (CGImageGetWidth(img) > 0 && CGImageGetHeight(img) > 0) {
-                CGImageRef cleaned = MBStripMenuBarBackground(img, fixedSystem != 0);
+                CGImageRef cleaned = MBStripMenuBarBackground(img, fixedSystem != 0, dark != 0);
                 result = MBCapturedIcon(cleaned ?: img);
                 if (cleaned) CGImageRelease(cleaned);
             }

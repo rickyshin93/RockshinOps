@@ -148,6 +148,7 @@ type Engine struct {
 	images               map[ItemIdentity]string
 	imageVersion         uint64
 	fallbackDark         bool
+	inputSourceID        string
 	fallbackTheme        map[ItemIdentity]bool
 
 	stopped                   bool
@@ -2180,7 +2181,9 @@ func (e *Engine) scanItemsWithVersion() ([]Item, uint64, uint64, error) {
 			pruneVer = e.imageVersion
 		}
 		dark := snap.BarDark
-		e.fallbackDark = dark
+		themeChanged := e.fallbackDark != dark
+		sourceChanged := e.inputSourceID != snap.InputSourceID
+		e.fallbackDark, e.inputSourceID = dark, snap.InputSourceID
 		type fallbackJob struct {
 			index int
 			req   FallbackIconRequest
@@ -2192,6 +2195,16 @@ func (e *Engine) scanItemsWithVersion() ([]Item, uint64, uint64, error) {
 				continue
 			}
 			ident := ItemIdentity{ID: it.ID, PID: it.PID}
+			if themeChanged {
+				delete(e.liveCaptured, ident)
+			}
+			if sourceChanged && it.ID == HashID("sys:4") && it.Image != "" {
+				delete(e.liveCaptured, ident)
+				delete(e.fallbackTheme, ident)
+				delete(e.images, ident)
+				items[i].Image = ""
+				e.imageVersion++
+			}
 			// R6-P2-06: Track the actual committed fallback theme per identity so a concurrent scan
 			// or failed icon generation never permanently strands stale-theme fallback icons in cache.
 			curTheme, hasTheme := e.fallbackTheme[ident]
@@ -2479,6 +2492,7 @@ func (e *Engine) startCapture(items []Item, missingOnly bool) {
 				CropRect:    crop,
 				EntryRect:   entry.Rect,
 				FixedSystem: IsSystemHost(entry.Bundle) && entry.SysID < 0,
+				Dark:        e.fallbackDark,
 			})
 		}
 		if len(specs) == 0 {
@@ -2489,6 +2503,7 @@ func (e *Engine) startCapture(items []Item, missingOnly bool) {
 		e.captureGeneration++
 		gen := e.captureGeneration
 		lcGen := e.lifecycleGeneration
+		inputSourceID := e.inputSourceID
 		remaining := len(specs)
 		e.mu.Unlock()
 
@@ -2539,7 +2554,8 @@ func (e *Engine) startCapture(items []Item, missingOnly bool) {
 				cur := e.agentCache[spec.ItemKey]
 				ident := ItemIdentity{ID: spec.ID, PID: spec.PID}
 				alive := !e.hasLiveSnapshot || e.liveIdentities[ident]
-				valid := alive && e.canCaptureAgentEntryLocked(cur) && cur.PID == spec.PID && cur.Rect.Equal(spec.EntryRect)
+				valid := alive && e.canCaptureAgentEntryLocked(cur) && cur.PID == spec.PID && cur.Rect.Equal(spec.EntryRect) &&
+					spec.Dark == e.fallbackDark && (cur.SysID != 4 || inputSourceID == e.inputSourceID)
 				if valid && (err != nil || url == "") {
 					e.lastError = e.msgLocked("无法捕获菜单栏图标：") + spec.Name
 				}
@@ -3540,7 +3556,7 @@ func (e *Engine) executeAgentMove(req MoveRequest, opLifecycle uint64) (bool, st
 		if beforeEntry != nil {
 			beforeKey = beforeEntry.ItemKey
 		}
-		newOrder = BuildConcealedOrder(items, func(it Item) *AgentEntry { return e.agentEntryByItemLocked(it) }, original.ItemKey, beforeKey)
+		newOrder = BuildConcealedOrder(items, func(it Item) *AgentEntry { return e.agentEntryByItemLocked(it) }, original, beforeKey, e.layout)
 	}
 
 	e.lastError = ""
@@ -4538,6 +4554,10 @@ func (e *Engine) HandleUIEvent(ev UIEvent) {
 			e.driver.ArmRehide(tok)
 		} else {
 			e.driver.CancelRehide(tok)
+		}
+	case "input-source-changed":
+		if e.driver.Capabilities().PanelVisible {
+			_, _ = e.readState(false, false)
 		}
 	case "workspace-settled":
 		// R6-P2-01: Atomically check e.moving and allocate assertionGeneration under one e.mu lock.

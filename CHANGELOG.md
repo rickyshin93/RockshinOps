@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.26
+
+- Fixed missing input method icons and hidden sibling buttons on macOS 27. Input source previews update with the selected keyboard.
+- Fixed monochrome menu bar previews on light and dark backgrounds, while preserving color artwork and transparent edges.
+- Keep saved hidden icon order when applications quit and show an identifiable label if an image is unavailable.
+
+### 中文
+
+- 修复 macOS 27 输入法图标和同一应用的多个隐藏图标丢失的问题，输入法预览随当前输入源更新。
+- 修复菜单栏单色图标在深浅背景下的显示颜色，保留彩色图标和透明边缘。
+- 应用退出后保留隐藏图标顺序，无法读取图像时显示可识别的名称缩写。
+
 ## 0.5.25
 
 - Fixed unwanted gray backgrounds around some hidden menu bar icons on macOS 27, preserving original transparent artwork when available.

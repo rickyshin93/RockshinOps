@@ -64,7 +64,7 @@ int rockshin_mb_agent_click_own(const char *autosaveName, double *x, double *y, 
 int rockshin_mb_agent_control_center_pid(void);
 int rockshin_mb_agent_pid(void);
 char *rockshin_mb_agent_fallback_icon(unsigned int wid, int pid, const char *bundle, int sysID, const char *name, int dark);
-char *rockshin_mb_agent_capture(unsigned int barWID, double x, double y, double w, double h, int fixedSystem, unsigned int wid, int pid, uint64_t lifecycleGen, int *unsupported);
+char *rockshin_mb_agent_capture(unsigned int barWID, double x, double y, double w, double h, int fixedSystem, int dark, unsigned int wid, int pid, uint64_t lifecycleGen, int *unsupported);
 
 #ifdef __OBJC__
 #import <Cocoa/Cocoa.h>
@@ -123,7 +123,8 @@ NSImage *MBCapturedIcon(CGImageRef image);
 NSImage *MBApplicationIcon(NSRunningApplication *app);
 NSString *MBPNG(NSImage *image);
 NSImage *MBControlImage(void);
-NSString *MBControlPNG(void);
+NSString *MBControlPNG(BOOL dark);
+NSString *MBPreviewPNG(NSImage *image, NSSize size, BOOL dark);
 
 NSArray<NSStatusItem *> *MBOwnItems(void);
 id MBAXCopyAttribute(AXUIElementRef el, CFStringRef attr);
@@ -134,7 +135,7 @@ BOOL MBAgentPointIsBlank(CGPoint point, NSArray *slots);
 NSArray<NSDictionary *> *MBParseAgentSlots(NSArray *children, pid_t agentPID, NSString *controlCenterOwner);
 NSArray<NSDictionary *> *MBScanAgentSlots(void);
 BOOL MBAgentHitMatches(CGPoint point, pid_t pid, CGRect frame);
-CGImageRef MBStripMenuBarBackground(CGImageRef src, BOOL fixedSystemItem) CF_RETURNS_RETAINED;
+CGImageRef MBStripMenuBarBackground(CGImageRef src, BOOL fixedSystemItem, BOOL dark) CF_RETURNS_RETAINED;
 
 @interface MBUIHost : NSObject <NSSearchFieldDelegate>
 + (instancetype)shared;
