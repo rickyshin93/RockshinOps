@@ -225,6 +225,13 @@ static void smokeFakeInvalidator(id assertion) {
 - (instancetype)init { self = [super init]; _button = [MBStubControlButton new]; return self; }
 @end
 
+@interface MBStubRunningApp : NSObject
+@property NSURL *bundleURL;
+@property NSImage *icon;
+@end
+@implementation MBStubRunningApp
+@end
+
 static void fail(NSString *msg) {
     fprintf(stderr, "FAIL: %s\n", msg.UTF8String);
     exit(1);
@@ -271,6 +278,32 @@ static uint8_t alphaAt(CGImageRef img, size_t x, size_t y) {
     return a;
 }
 
+static void checkApplicationIcon(CGImageRef artwork) {
+    MBStubRunningApp *app = [MBStubRunningApp new];
+    app.icon = MBControlImage();
+    if (MBApplicationIcon((id)app) != app.icon) fail(@"missing bundle should use the system icon");
+
+    // The Go harness builds this executable in t.TempDir().
+    NSURL *dir = [NSURL fileURLWithPath:NSProcessInfo.processInfo.arguments.firstObject.stringByDeletingLastPathComponent];
+    app.bundleURL = [dir URLByAppendingPathComponent:@"IconFixture.app"];
+    NSURL *contents = [app.bundleURL URLByAppendingPathComponent:@"Contents"];
+    NSURL *resources = [contents URLByAppendingPathComponent:@"Resources"];
+    NSDictionary *info = @{@"CFBundleIconFile": @"Original.png"};
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:artwork];
+    NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    if (![NSFileManager.defaultManager createDirectoryAtURL:resources withIntermediateDirectories:YES attributes:nil error:nil] ||
+        ![info writeToURL:[contents URLByAppendingPathComponent:@"Info.plist"] atomically:YES] ||
+        ![png writeToURL:[resources URLByAppendingPathComponent:@"Original.png"] atomically:YES]) {
+        fail(@"could not create application icon fixture");
+    }
+    NSImage *icon = MBApplicationIcon((id)app);
+    CGImageRef loaded = [icon CGImageForProposedRect:NULL context:nil hints:nil];
+    if (icon == app.icon || !loaded || CGImageGetWidth(loaded) != 32 || CGImageGetHeight(loaded) != 32 ||
+        alphaAt(loaded, 0, 0) != 0 || alphaAt(loaded, 16, 16) < 200) {
+        fail(@"expected original transparent bundle artwork instead of system icon");
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -302,6 +335,7 @@ int main(void) {
         if (!colorClean) fail(@"MBStripMenuBarBackground(color) returned NULL");
         if (alphaAt(colorClean, 0, 0) != 0) fail(@"expected colorful backdrop corner stripped to alpha=0");
         if (alphaAt(colorClean, 16, 16) < 200) fail(@"expected colorful glyph center preserved");
+        checkApplicationIcon(colorClean);
         CGImageRelease(colorClean);
         CGImageRelease(color);
 

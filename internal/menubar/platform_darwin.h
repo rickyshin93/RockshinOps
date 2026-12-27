@@ -120,6 +120,7 @@ void MBRestoreCursor(CGPoint previous, CGPoint target);
 
 NSBitmapImageRep *MBTrimCapture(NSBitmapImageRep *rep);
 NSImage *MBCapturedIcon(CGImageRef image);
+NSImage *MBApplicationIcon(NSRunningApplication *app);
 NSString *MBPNG(NSImage *image);
 NSImage *MBControlImage(void);
 NSString *MBControlPNG(void);

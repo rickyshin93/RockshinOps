@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.25
+
+- Fixed unwanted gray backgrounds around some hidden menu bar icons on macOS 27, preserving original transparent artwork when available.
+
+### 中文
+
+- 修复 macOS 27 隐藏菜单栏中部分应用图标出现灰色底框的问题，优先保留原始图标的透明背景。
+
 ## 0.5.24
 
 - Fixed an approved macOS charge helper becoming unreachable after an app update. RockshinOps refreshes stale registrations when the helper is idle.

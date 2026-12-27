@@ -66,10 +66,19 @@ static NSString *MBSystemItemSymbol(NSInteger sysID) {
     }
 }
 
-static NSImage *MBApplicationIcon(NSRunningApplication *app) {
+NSImage *MBApplicationIcon(NSRunningApplication *app) {
     if (!app) return nil;
-    if (app.icon) return app.icon;
     NSURL *url = app.bundleURL;
+    // macOS can put a gray tile behind transparent artwork in NSRunningApplication.icon.
+    NSBundle *bundle = url ? [NSBundle bundleWithURL:url] : nil;
+    NSString *file = [bundle objectForInfoDictionaryKey:@"CFBundleIconFile"];
+    if ([file isKindOfClass:NSString.class] && file.length) {
+        NSURL *resource = [bundle URLForResource:file withExtension:file.pathExtension.length ? nil : @"icns"];
+        NSImage *original = resource ? [[NSImage alloc] initWithContentsOfURL:resource] : nil;
+        if (original.isValid) return original;
+    }
+    NSImage *icon = app.icon;
+    if (icon) return icon;
     if (url.path.length) return [NSWorkspace.sharedWorkspace iconForFile:url.path];
     if (app.bundleIdentifier.length) {
         NSURL *appURL = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:app.bundleIdentifier];
