@@ -1,8 +1,8 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type SetStateAction, type ReactNode, type KeyboardEvent, type ButtonHTMLAttributes, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { System, events, type ImageUpdate, type MenuBarConfiguration, type Settings as MenuBarSettings, type State as MenuBarState, type Item as MenuBarItem, type Appearance } from "./mygo";
+import { MenuBar, events, type MenuBarConfiguration, type Settings as MenuBarSettings, type State as MenuBarState, type Item as MenuBarItem, type Appearance } from "./mygo";
 import { icon } from "./icons";
-import { canMoveToSection, currentMenuBarItem, type MenuBarIdentity, mergeMenuBarImages, moveMenuBarItem, reconcileMenuBarState, trailingFixedIndex } from "./menu-bar-layout";
+import { canMoveToSection, createMenuBarImageCache, currentMenuBarItem, type MenuBarIdentity, mergeMenuBarImages, moveMenuBarItem, pruneMenuBarImages, reconcileMenuBarState, recordMenuBarImage, trailingFixedIndex } from "./menu-bar-layout";
 import { MenuBarIcon } from "./menu-bar-icon";
 import { acceleratorFromEvent } from "./shortcut";
 
@@ -50,8 +50,19 @@ function Hotkey({ label, value, disabled, change }: { label: string; value: stri
 export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }: { isMacOS: boolean; refreshSeconds: number }) {
   const { t } = useTranslation();
   const [config, setConfiguration] = useState<MenuBarConfiguration | null>(null);
-  const images = useRef(new Map<number, ImageUpdate>());
+  const images = useRef(createMenuBarImageCache());
+  // Authoritative backend snapshot update: prunes superseded entries against the fresh snapshot, then overlays cached events.
   function setConfig(value: SetStateAction<MenuBarConfiguration | null>) {
+    setConfiguration(old => {
+      const next = typeof value === "function" ? value(old) : value;
+      if (!next) return next;
+      pruneMenuBarImages(images.current, next.state);
+      const state = mergeMenuBarImages(next.state, images.current);
+      return state === next.state ? next : { ...next, state };
+    });
+  }
+  // Local UI/event overlay: merges cached images without pruning against an older snapshot.
+  function setLocalConfig(value: SetStateAction<MenuBarConfiguration | null>) {
     setConfiguration(old => {
       const next = typeof value === "function" ? value(old) : value;
       if (!next) return next;
@@ -92,10 +103,10 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     let active = true;
     const version = revision.current;
     const off = events.menuBarImageChanged.on(image => {
-      images.current.set(image.id, image);
-      setConfig(old => old);
+      if (!recordMenuBarImage(images.current, image)) return;
+      setLocalConfig(old => old);
     });
-    System.menuBarConfiguration().then(async value => {
+    MenuBar.menuBarConfiguration().then(async value => {
       if (!active || version !== revision.current) return;
       setConfig(value);
       // Keep cached images visible, but refresh dynamic menu text on reopening.
@@ -127,7 +138,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     const version = revision.current;
     const valid = () => active() && version === revision.current && !pointer.current;
     try {
-      const snapshot = await System.menuBarAction(action);
+      const snapshot = await MenuBar.menuBarAction(action);
       if (valid()) {
         updateState(snapshot);
         setReadError("");
@@ -194,9 +205,9 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     if (!beginOperation()) return;
     setBusy(true);
     try {
-      const next = await System.menuBarConfiguration();
+      const next = await MenuBar.menuBarConfiguration();
       setConfig(next);
-      updateState(await System.menuBarAction("refresh"));
+      updateState(await MenuBar.menuBarAction("refresh"));
     }
     catch (reason) { setError(errorMessage(reason)); }
     finally { operation.current = false; setBusy(false); }
@@ -212,13 +223,13 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
       while (queuedColor.current) {
         const next = { ...current, ...queuedColor.current };
         queuedColor.current = null;
-        await System.saveMenuBarSettings(next);
+        await MenuBar.saveMenuBarSettings(next);
         current = next;
-        setConfig(old => old && { ...old, settings: next });
+        setLocalConfig(old => old && { ...old, settings: next });
         if (queuedColor.current) continue;
         if (!current.enabled) setSelected(null);
         // A color change can arrive while the saved settings are being read back.
-        try { updateState(await System.menuBarAction("state")); }
+        try { updateState(await MenuBar.menuBarAction("state")); }
         catch (reason) { if (!queuedColor.current) setReadError(`${t("设置已保存，刷新菜单栏失败。")}${errorMessage(reason)}`); }
       }
       return true;
@@ -245,17 +256,17 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     finishDrag(); beginOperation(); setMoving(item.id);
     const previous = state;
     const preview = moveMenuBarItem(previous.items, item, section, before, atEnd);
-    setConfig(old => old ? { ...old, state: { ...old.state, items: preview } } : old);
+    setLocalConfig(old => old ? { ...old, state: { ...old.state, items: preview } } : old);
     try {
-      const next = await System.moveMenuBarItem(item.id, item.pid, section, before, neighbor?.pid ?? 0, atEnd);
+      const next = await MenuBar.moveMenuBarItem(item.id, item.pid, section, before, neighbor?.pid ?? 0, atEnd);
       capturePositions();
       setConfig(old => old ? { ...old, state: reconcileMenuBarState(old.state, next) } : old);
     } catch (reason) {
       setError(errorMessage(reason));
       capturePositions();
-      setConfig(old => old ? { ...old, state: previous } : old);
+      setLocalConfig(old => old ? { ...old, state: previous } : old);
       try {
-        const actual = await System.menuBarAction("refresh");
+        const actual = await MenuBar.menuBarAction("refresh");
         capturePositions();
         setConfig(old => old ? { ...old, state: actual } : old);
       } catch (refreshError) { setError(`${errorMessage(reason)} · ${errorMessage(refreshError)}`); }
@@ -369,11 +380,11 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
     <div id="menu-tab-panel" role="tabpanel" aria-labelledby={`menu-tab-${tab}`}>
       {tab === "layout" && <div className="menu-layout" ref={layout} onPointerMove={trackPointer} onPointerUp={endPointer} onPointerCancel={cancelDrag} onLostPointerCapture={() => { if (pointer.current) cancelDrag(); }} onPointerDown={e => { if (!(e.target as Element).closest("button, input, label")) setSelected(null); }}>
         <div className="menu-layout-actions"><label className="menu-search"><span dangerouslySetInnerHTML={{ __html: icon("search") }} /><input aria-label={t("搜索菜单栏图标")} placeholder={t("搜索菜单栏图标")} value={query} onChange={e => setQuery(e.target.value)} /></label>
-          <ActionButton blocked={blocked} className="secondary-button" disabled={!settings?.enabled} onClick={() => void run(() => System.menuBarAction(state?.expanded ? "collapse" : (settings?.alwaysHidden ? "all" : "expand")))}>{state?.expanded ? t("收起") : (settings?.alwaysHidden ? t("显示全部分区") : t("展开"))}</ActionButton>
-          <ActionButton blocked={blocked} className="secondary-button" disabled={!settings?.enabled || !(state?.screenRecording || state?.items.some(item => item.image))} onClick={() => void run(() => System.menuBarAction("panel"))}>{t("打开展开栏")}</ActionButton>
-          <ActionButton blocked={blocked} className="secondary-button" aria-label={t("搜索菜单栏图标")} title={t("搜索菜单栏图标")} disabled={!settings?.enabled || !(state?.screenRecording || state?.items.some(item => item.image))} onClick={() => void run(() => System.menuBarAction("search"))}><span dangerouslySetInnerHTML={{ __html: icon("search") }} /></ActionButton>
+          <ActionButton blocked={blocked} className="secondary-button" disabled={!settings?.enabled} onClick={() => void run(() => MenuBar.menuBarAction(state?.expanded ? "collapse" : (settings?.alwaysHidden ? "all" : "expand")))}>{state?.expanded ? t("收起") : (settings?.alwaysHidden ? t("显示全部分区") : t("展开"))}</ActionButton>
+          <ActionButton blocked={blocked} className="secondary-button" disabled={!settings?.enabled || !(state?.screenRecording || state?.items.some(item => item.image))} onClick={() => void run(() => MenuBar.menuBarAction("panel"))}>{t("打开展开栏")}</ActionButton>
+          <ActionButton blocked={blocked} className="secondary-button" aria-label={t("搜索菜单栏图标")} title={t("搜索菜单栏图标")} disabled={!settings?.enabled || !(state?.screenRecording || state?.items.some(item => item.image))} onClick={() => void run(() => MenuBar.menuBarAction("search"))}><span dangerouslySetInnerHTML={{ __html: icon("search") }} /></ActionButton>
         </div>
-        {!state?.accessibility && <div className="menu-help"><p>{t("需要辅助功能权限以操作菜单栏图标。")}</p><ActionButton blocked={blocked} className="secondary-button" onClick={() => void run(() => System.menuBarPermission("accessibility"))}>{t("打开辅助功能设置")}</ActionButton><p>{t("如果系统开关已开启但仍无法拖动，请退出 RockshinOps，在辅助功能列表中移除旧条目，重新添加当前安装的 RockshinOps 并开启权限，再打开应用。本地临时签名版本更新后可能需要重新授权。")}</p></div>}
+        {!state?.accessibility && <div className="menu-help"><p>{t("需要辅助功能权限以操作菜单栏图标。")}</p><ActionButton blocked={blocked} className="secondary-button" onClick={() => void run(() => MenuBar.menuBarPermission("accessibility"))}>{t("打开辅助功能设置")}</ActionButton><p>{t("如果系统开关已开启但仍无法拖动，请退出 RockshinOps，在辅助功能列表中移除旧条目，重新添加当前安装的 RockshinOps 并开启权限，再打开应用。本地临时签名版本更新后可能需要重新授权。")}</p></div>}
         {!state?.screenRecording && <p className="menu-help">{t("授权屏幕录制后可显示真实图标；当前显示应用名称。")}</p>}
         {settings?.enabled && state?.agentLayout && <p className="menu-help">{t("在「可见」区拖动可调整顶部菜单栏顺序。在隐藏分区拖动可调整展开栏顺序。")}</p>}
         {itemGroups.filter(({ id }) => id !== "alwaysHidden" || settings?.alwaysHidden).map(({ id, title, items }) => {
@@ -387,7 +398,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
             </div>
           </section>;
         })}
-        {settings?.enabled && <div className="menu-selection">{selected ? <><span className="menu-selection-name">{selected.name}{selected.owner !== selected.name && <span>{selected.owner}</span>}</span>{!selected.movable && <span className="menu-fixed-note">{t("系统固定位置")}</span>}{selected.toggle ? <span className="menu-fixed-note">{t("仅可左右移动")}</span> : <ActionButton blocked={blocked} className="secondary-button" disabled={!editable} onClick={() => void run(() => System.activateMenuBarItem(selected.id, selected.pid))}>{t("打开图标菜单")}</ActionButton>}{selected.movable && (["previous", "next"] as const).map(direction => { const same = state!.items.filter(i => i.section === selected.section); const movableLimit = trailingFixedIndex(same); const index = same.findIndex(i => i.id === selected.id); const target = direction === "previous" ? same[index - 1] : (index + 2 < movableLimit ? same[index + 2] : undefined); return <ActionButton blocked={blocked} key={direction} className="secondary-button" disabled={!editable || (direction === "previous" ? index <= 0 : index >= movableLimit - 1)} onClick={() => move(selected, selected.section, target?.id || 0, direction === "next" && !target)}>{direction === "previous" ? t("向左移动") : t("向右移动")}</ActionButton>; })}<button className="menu-clear" onClick={() => setSelected(null)}>{t("取消选择")}</button></> : <span className="menu-selection-hint">{t("点击图标选择，拖动调整位置")}</span>}</div>}
+        {settings?.enabled && <div className="menu-selection">{selected ? <><span className="menu-selection-name">{selected.name}{selected.owner !== selected.name && <span>{selected.owner}</span>}</span>{!selected.movable && <span className="menu-fixed-note">{t("系统固定位置")}</span>}{selected.toggle ? <span className="menu-fixed-note">{t("仅可左右移动")}</span> : <ActionButton blocked={blocked} className="secondary-button" disabled={!editable} onClick={() => void run(() => MenuBar.activateMenuBarItem(selected.id, selected.pid))}>{t("打开图标菜单")}</ActionButton>}{selected.movable && (["previous", "next"] as const).map(direction => { const same = state!.items.filter(i => i.section === selected.section); const movableLimit = trailingFixedIndex(same); const index = same.findIndex(i => i.id === selected.id); const target = direction === "previous" ? same[index - 1] : (index + 2 < movableLimit ? same[index + 2] : undefined); return <ActionButton blocked={blocked} key={direction} className="secondary-button" disabled={!editable || (direction === "previous" ? index <= 0 : index >= movableLimit - 1)} onClick={() => move(selected, selected.section, target?.id || 0, direction === "next" && !target)}>{direction === "previous" ? t("向左移动") : t("向右移动")}</ActionButton>; })}<button className="menu-clear" onClick={() => setSelected(null)}>{t("取消选择")}</button></> : <span className="menu-selection-hint">{t("点击图标选择，拖动调整位置")}</span>}</div>}
       </div>}
       {tab === "general" && <div className="settings-card">
         {toggle("usePanel", "使用独立展开栏", "在菜单栏下方显示隐藏图标，适合带刘海的显示器。")}
@@ -414,7 +425,7 @@ export const MenuBarView = memo(function MenuBarView({ isMacOS, refreshSeconds }
             {state?.[key] ? <span className="menu-granted"><span dangerouslySetInnerHTML={{ __html: icon("check") }} />{t("已授权")}</span> : (
               <ActionButton blocked={blocked} className="menu-grant" onClick={() => void run(() => {
                 if (key === "screenRecording") setRequestedScreenRecording(true);
-                return System.menuBarPermission(key);
+                return MenuBar.menuBarPermission(key);
               })}>{t("授权")}<span dangerouslySetInnerHTML={{ __html: icon("chevron") }} /></ActionButton>
             )}
           </Row>

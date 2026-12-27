@@ -51,12 +51,26 @@ static BOOL rocDecode(xpc_object_t message, ROCChargeRequest *request) {
     return YES;
 }
 
-static int rocActiveLimit(id<ROCChargeClient> client) {
+static BOOL rocReadActiveState(id<ROCChargeClient> client, int *outMode, int *outLimit) {
     NSError *error = nil;
     NSUInteger mode = [client isMCLCurrentlyEnabled:&error];
-    if (error || mode != 1) return 0;
+    if (error) return NO;
+    if (mode != 1) {
+        *outMode = (int)mode;
+        *outLimit = 0;
+        return YES;
+    }
     int current = [client getMCLLimitWithError:&error];
-    return error ? 0 : current;
+    if (error) return NO;
+    *outMode = 1;
+    *outLimit = current;
+    return YES;
+}
+
+static int rocActiveLimit(id<ROCChargeClient> client) {
+    int mode = -1, limit = 0;
+    if (!rocReadActiveState(client, &mode, &limit)) return -1;
+    return mode == 1 ? limit : 0;
 }
 
 // The caller supplies only integers. The preference domain, keys and notification
@@ -68,15 +82,17 @@ static ROCChargeResult rocSetLimit(ROCChargeRequest request, id<ROCChargeClient>
     NSArray *levels = [client availableChargeLimitsWithError:&error];
     if (error || !levels.count || [levels containsObject:@(request.target)]) return ROCUnsupported;
     NSDictionary *previous = readPrefs();
-    if (!previous) return ROCFailed;
+    if (!previous) return ROCPreconditionFailed;
     if ([client isMCLCurrentlyEnabled:&error] != (NSUInteger)request.mode || error ||
         [client getMCLLimitWithError:&error] != request.expected || error) return ROCChanged;
     if (request.mode == 1 && ([previous[@"MCLFeatureState"] intValue] != 1 ||
         [previous[@"mclLimitValue"] intValue] != request.expected)) return ROCChanged;
 
-    int (^savedLimit)(void) = ^int {
+    BOOL (^readSavedLimit)(int *) = ^BOOL(int *outLimit) {
         NSDictionary *prefs = readPrefs();
-        return [prefs[@"MCLFeatureState"] intValue] == 1 ? [prefs[@"mclLimitValue"] intValue] : 0;
+        if (!prefs) return NO;
+        *outLimit = [prefs[@"MCLFeatureState"] intValue] == 1 ? [prefs[@"mclLimitValue"] intValue] : 0;
+        return YES;
     };
     BOOL enabling = request.mode != 1;
     if (enabling) {
@@ -85,14 +101,23 @@ static ROCChargeResult rocSetLimit(ROCChargeRequest request, id<ROCChargeClient>
         BOOL ready = NO;
         for (int i = 0; i < 20; i++) {
             [NSThread sleepForTimeInterval:0.1];
-            if (rocActiveLimit(client) == 80 && savedLimit() == 80) { ready = YES; break; }
+            int savedNow = 0;
+            if (rocActiveLimit(client) == 80 && readSavedLimit(&savedNow) && savedNow == 80) { ready = YES; break; }
         }
         if (!ready) {
-            // Restore a partial enable only if the saved policy is still ours.
+            // Restore a partial enable only if BOTH live active state and saved prefs are still ours.
             NSDictionary *now = readPrefs();
-            if (rocActiveLimit(client) == 80 && [now isEqual:previous]) {
-                if (request.mode == 0) [client disableMCL:&error];
-                else [client temporarilyDisableMCL:&error];
+            int curMode = -1, curLimit = 0;
+            if (now && rocReadActiveState(client, &curMode, &curLimit) &&
+                curMode == 1 && curLimit == 80 && [now isEqual:previous]) {
+                BOOL modeOK = (request.mode == 0) ? ([client disableMCL:&error] && !error)
+                                                  : ([client temporarilyDisableMCL:&error] && !error);
+                int afterMode = -1, afterLimit = 0;
+                // R8-P1-05: Require a successful active-state query matching exact original mode!
+                if (modeOK && rocReadActiveState(client, &afterMode, &afterLimit) && afterMode == request.mode) {
+                    return ROCPreconditionFailed;
+                }
+                return ROCPartialWrite;
             }
             return ROCFailed;
         }
@@ -101,15 +126,45 @@ static ROCChargeResult rocSetLimit(ROCChargeRequest request, id<ROCChargeClient>
     if (written) {
         for (int i = 0; i < 20; i++) {
             [NSThread sleepForTimeInterval:0.1];
-            if (rocActiveLimit(client) == request.target)
-                return savedLimit() == request.target ? ROCSaved : ROCChanged;
+            if (rocActiveLimit(client) == request.target) {
+                int savedNow = 0;
+                // R8-P1-05: Unreadable preferences after confirmed active limit MUST report uncertain failure,
+                // never ROCChanged (which would wrongly classify a landed write as a definitive rejection).
+                if (!readSavedLimit(&savedNow)) return ROCFailed;
+                return savedNow == request.target ? ROCSaved : ROCChanged;
+            }
         }
     }
-    // Roll back only our own write, never overwrite a concurrent external change.
-    int current = savedLimit();
-    if (current != request.target && !(enabling && current == 80 && rocActiveLimit(client) == 80)) return ROCChanged;
-    if (request.mode == 0) [client disableMCL:&error];
-    else if (request.mode == 3) [client temporarilyDisableMCL:&error];
-    writePrefs(previous);
-    return ROCFailed;
+    // R8-P1-09: Roll back ONLY when BOTH saved prefs AND active PowerUI policy are proven to be ours;
+    // never overwrite a concurrent external change to either saved prefs or active limit!
+    int current = 0;
+    if (!readSavedLimit(&current)) return ROCFailed;
+    int activeMode = -1, activeLimit = 0;
+    if (!rocReadActiveState(client, &activeMode, &activeLimit)) return ROCFailed;
+    BOOL prefOurs = (current == request.target) || (enabling && current == 80);
+    BOOL activeOurs = NO;
+    if (enabling) {
+        activeOurs = (activeMode == 1 && (activeLimit == request.target || activeLimit == 80)) ||
+                     (activeMode == request.mode);
+    } else {
+        activeOurs = (activeMode == 1 && (activeLimit == request.target || activeLimit == request.expected));
+    }
+    if (!prefOurs || !activeOurs) return ROCChanged;
+    BOOL modeOK = YES;
+    if (request.mode == 0) modeOK = [client disableMCL:&error] && !error;
+    else if (request.mode == 3) modeOK = [client temporarilyDisableMCL:&error] && !error;
+    BOOL prefOK = writePrefs(previous);
+    if (modeOK && prefOK) {
+        NSDictionary *after = readPrefs();
+        int afterMode = -1, afterLimit = 0;
+        // R8-P1-05: Active-state query error MUST NEVER masquerade as restored-to-off (0).
+        BOOL activeReadOK = rocReadActiveState(client, &afterMode, &afterLimit);
+        BOOL activeOK = activeReadOK && (request.mode == 1
+            ? (afterMode == 1 && afterLimit == request.expected)
+            : (afterMode == request.mode));
+        if (after && [after isEqual:previous] && activeOK) {
+            return ROCPreconditionFailed;
+        }
+    }
+    return ROCPartialWrite;
 }

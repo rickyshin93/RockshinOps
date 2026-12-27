@@ -1,6 +1,6 @@
 import { type BatteryCareState, chargeTarget, needsChargeHelper } from "./battery-care";
 import { t } from "./i18n";
-import { type BatteryCare, System } from "./mygo";
+import { type Care as BatteryCare, Battery } from "./mygo";
 
 export function receiveChargePolicy(state: BatteryCareState, care: BatteryCare | undefined, error = "") {
   const changed = state.care?.limit !== care?.limit && care?.limit !== state.writingLimit;
@@ -33,8 +33,8 @@ export function bindChargeControls(root: HTMLElement, state: BatteryCareState, r
     state.chargeError = "";
     render();
     try {
-      if (action === "setup" || action === "remove") await System.configureChargeHelper(action === "setup");
-      else await System.controlCharge(action, limit, expected);
+      if (action === "setup" || action === "remove") await Battery.configureChargeHelper(action === "setup");
+      else await Battery.controlCharge(action, limit, expected);
     } catch (reason) {
       state.applyWhenIdle = false;
       if (action !== "setup") state.chargeDraft = undefined;
@@ -106,7 +106,7 @@ export function bindChargeControls(root: HTMLElement, state: BatteryCareState, r
     if (command === "enable-charge-helper") void change("setup");
     if (command === "remove-charge-helper") void change("remove");
     if (command === "charge-options" || command === "open-battery-settings") {
-      const open = command === "charge-options" ? System.openChargeSettings() : System.openBatterySettings();
+      const open = command === "charge-options" ? Battery.openChargeSettings() : Battery.openBatterySettings();
       void open.catch(reason => {
         state.chargeError = String(reason);
         render();

@@ -1,5 +1,9 @@
 # RockshinOps status archive
 
+## 2026-12-27 architecture and first performance pass
+
+- 2026-12-27 — Post-refactor deep performance pass on top of the 2026-12-26 architecture deepening (frontend `PreferencesStore` + `PageController`, `internal/tray`, `internal/battery`, 9 `mygo.Bind` packages, Go `internal/menubar` engine; `CONTEXT.md` + `docs/adr/0001–0003`, 0 P0/P1/P2 across 20 Codex review rounds): file-index search scoring/sharding + bounded score cache, 8-slot LRU tray-image cache + lazy companion battery PNG rendering, pooled single-pass `nettop` connection parser/attacher (638 → 12 allocs/op), IORegistry `AdapterDetails.Watts` battery read + cached HID sensor names, battery flyout avoiding full active-collector wakeups, `MBPNG` bitmap fast path + weak-key own-item PNG cache, and memoized virtualized table rows / single-pass `lineChart` / typed-array `dots` (details in `docs/performance.md`). Full `bun run verify` (233 web tests, typecheck, all Go packages, `-race`, [native lifecycle](.logs/native-OuDxLy/verification.log), [42/42 bilingual browser checks](.logs/browser-DTcSl5/report.json)), Windows/Linux `CGO_ENABLED=0` builds, and macOS arm64 `.app`/`.dmg` packaging passed. Physical desktop acceptance (live tray text, close/reopen, real helper/lid authorization, multi-display drag, Windows/Linux UI) remains open.
+
 ## Completed work from 2026-10-30 to 2026-11-14
 
 - 2026-11-14: Launcher uses one shorter, softer shadow. Go/frontend tests, typecheck and macOS arm64 packaging passed. An isolated macOS instance verified the shadow with nine results, tray text and close/reopen. Installed-package and Windows/Linux interaction remain unverified. See `work/launcher-border-20261114/native.log`.

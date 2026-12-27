@@ -420,6 +420,16 @@ static int read_battery_props(io_service_t service, lo_battery *b) {
         any = 1;
     }
     if (read_service_int64(service, CFSTR("Temperature"), &value)) { b->temperature_valid = 1; b->temperature = (double)value / 100; any = 1; }
+    if (b->external) {
+        CFTypeRef adapter = IORegistryEntryCreateCFProperty(service, CFSTR("AdapterDetails"), kCFAllocatorDefault, 0);
+        if (adapter) {
+            if (number(adapter, CFSTR("Watts"), &value) && value > 0) {
+                b->adapter_watts = (double)value;
+                any = 1;
+            }
+            CFRelease(adapter);
+        }
+    }
     CFTypeRef telemetry = IORegistryEntryCreateCFProperty(service, CFSTR("PowerTelemetryData"), kCFAllocatorDefault, 0);
     if (telemetry) {
         if (number(telemetry, CFSTR("SystemLoad"), &value) && value >= 0) { b->system_watts_valid = 1; b->system_watts = (double)value / 1000; any = 1; }
@@ -451,14 +461,6 @@ lo_battery lo_read_battery(void) {
         CFTypeRef power = CFDictionaryGetValue(info, CFSTR(kIOPSPowerSourceStateKey));
         b.external = power && CFEqual(power, CFSTR(kIOPSACPowerValue));
         b.charging = b.external && boolean(info, CFSTR(kIOPSIsChargingKey));
-        if (b.external) {
-            CFDictionaryRef adapter = IOPSCopyExternalPowerAdapterDetails();
-            if (adapter) {
-                int64_t watts;
-                if (number(adapter, CFSTR(kIOPSPowerAdapterWattsKey), &watts) && watts > 0) b.adapter_watts = watts;
-                CFRelease(adapter);
-            }
-        }
         number(info, b.charging ? CFSTR(kIOPSTimeToFullChargeKey) : CFSTR(kIOPSTimeToEmptyKey), &minutes);
         b.minutes = minutes;
         break;
@@ -468,22 +470,31 @@ lo_battery lo_read_battery(void) {
     os_unfair_lock_lock(&battery_lock);
     if (cached_battery_service && read_battery_props(cached_battery_service, &b)) {
         os_unfair_lock_unlock(&battery_lock);
-        return b;
+    } else {
+        if (cached_battery_service) {
+            IOObjectRelease(cached_battery_service);
+            cached_battery_service = 0;
+            cached_design_capacity = 0;
+        }
+        io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"));
+        if (service) {
+            if (read_battery_props(service, &b)) {
+                cached_battery_service = service;
+            } else {
+                IOObjectRelease(service);
+            }
+        }
+        os_unfair_lock_unlock(&battery_lock);
     }
-    if (cached_battery_service) {
-        IOObjectRelease(cached_battery_service);
-        cached_battery_service = 0;
-        cached_design_capacity = 0;
-    }
-    io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"));
-    if (service) {
-        if (read_battery_props(service, &b)) {
-            cached_battery_service = service;
-        } else {
-            IOObjectRelease(service);
+    // Fall back to powerd XPC only when AppleSmartBattery did not expose AdapterDetails.Watts.
+    if (b.external && b.adapter_watts <= 0) {
+        CFDictionaryRef adapter = IOPSCopyExternalPowerAdapterDetails();
+        if (adapter) {
+            int64_t watts;
+            if (number(adapter, CFSTR(kIOPSPowerAdapterWattsKey), &watts) && watts > 0) b.adapter_watts = watts;
+            CFRelease(adapter);
         }
     }
-    os_unfair_lock_unlock(&battery_lock);
     return b;
 }
 

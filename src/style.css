@@ -1,4 +1,4 @@
-@import "tailwindcss" source(none);
+@import "tailwindcss" source(none) theme(inline);
 @import "./ui-tokens.css";
 @source "./";
 @source "../index.html";
@@ -42,12 +42,16 @@
   --radius-md: 8px;
   --radius-lg: 12px;
   --radius-hw: 16px;
-  --shadow-card: 0 0 0 .5px rgb(0 0 0 / .06), 0 1px 3px rgb(0 0 0 / .06);
+  --shadow-card: var(--shadow-panel);
+  --shadow-panel: 0 0 0 .5px rgb(0 0 0 / .06), 0 1px 3px rgb(0 0 0 / .06);
   --shadow-hw: 0 0 0 .5px rgb(0 0 0 / .055), 0 2px 8px rgb(0 0 0 / .032), 0 10px 24px -12px rgb(0 0 0 / .055);
   --shadow-card-hover: 0 0 0 .5px rgb(0 0 0 / .08), 0 4px 14px rgb(0 0 0 / .09);
   --shadow-pop: 0 0 0 .5px rgb(0 0 0 / .12), 0 10px 30px rgb(0 0 0 / .16);
   --shadow-thumb: 0 0 0 .5px rgb(0 0 0 / .12), 0 1px 1.5px rgb(0 0 0 / .12);
 }
+
+@utility metric-nums { font-variant-numeric: tabular-nums; }
+@utility elevation-* { box-shadow: --value(--shadow-*); }
 
 @layer base {
   :root { font-family: var(--font-sans); color-scheme: light; color: var(--color-text); background: transparent; font-synthesis: none; -webkit-font-smoothing: antialiased; }
@@ -76,7 +80,7 @@ button { @apply border-0 bg-transparent;  }
 .brand-row { @apply flex shrink-0 items-center gap-2 px-2 pb-3; }
 .brand-wordmark { @apply whitespace-nowrap text-[17px] font-bold leading-none; font-family: ui-rounded, "SF Pro Rounded", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: -.035em; }
 .brand-wordmark-ops { @apply ml-0.5 text-wordmark-product; font-weight: 650; letter-spacing: -.025em; }
-.storage-summary { @apply rounded-lg bg-surface p-5 shadow-card; }
+.storage-summary { @apply rounded-lg bg-surface p-5 elevation-panel; }
 .storage-values { @apply my-5 grid grid-cols-3 items-end gap-4; }
 .storage-values dt { @apply text-caption; }
 .storage-values dd { @apply mt-2 text-body font-semibold leading-tight tracking-tight; }
@@ -95,7 +99,7 @@ nav { @apply shrink-0;  }
 .nav-item { @apply flex items-center gap-2 w-full h-7 py-0 px-2 rounded-sm text-left whitespace-nowrap text-body font-medium; }
 .nav-item:hover:not([aria-current="page"]) { @apply bg-fill;  }
 .nav-item[aria-current="page"] { @apply bg-selected font-semibold text-action; }
-.nav-item small { @apply ml-auto text-sidebar-secondary text-caption font-medium tabular-nums;  }
+.nav-item small { @apply ml-auto text-sidebar-secondary text-caption font-medium metric-nums;  }
 .nav-item[aria-current="page"] small { @apply text-action; }
 .nav-icon {
   @apply inline-flex size-5 shrink-0 items-center justify-center rounded-[5px] text-white;
@@ -155,7 +159,7 @@ nav { @apply shrink-0;  }
 .page-actions { @apply flex items-center gap-1.5 shrink-0; --app-region: no-drag; }
 .segmented { @apply inline-flex items-center p-0.5 rounded-md bg-fill-strong;  }
 .segmented button { @apply py-[3px] px-2.5 text-caption font-medium rounded-sm text-muted whitespace-nowrap; transition: color 150ms ease; }
-.segmented button.selected { @apply bg-surface text-text shadow-thumb;  }
+.segmented button.selected { @apply bg-surface text-text elevation-thumb;  }
 .segmented button:hover:not(.selected) { @apply text-text;  }
 .icon-button { @apply inline-flex justify-center items-center w-7.5 h-7.5 rounded-sm shrink-0 text-muted; transition: background-color 150ms ease, color 150ms ease; }
 .icon-button:hover { @apply bg-fill text-text;  }
@@ -165,14 +169,14 @@ nav { @apply shrink-0;  }
 .network { --tone: var(--color-network); }.energy { --tone: var(--color-energy); }.neutral { --tone: var(--color-muted); }
 
 .overview-grid { @apply grid grid-cols-3 gap-4;  }
-.metric-card { @apply flex flex-col min-w-0 p-5 rounded-lg bg-surface shadow-card text-left; transition: box-shadow 150ms ease; }
-.metric-card:hover { @apply shadow-card-hover;  }
+.metric-card { @apply flex flex-col min-w-0 p-5 rounded-lg bg-surface elevation-panel text-left; transition: box-shadow 150ms ease; }
+.metric-card:hover { @apply elevation-card-hover;  }
 .metric-card > * { @apply w-full;  }
 .card-heading { @apply flex items-center gap-1.5; }
 .card-icon { @apply inline-flex;  }
 .card-chevron { @apply ml-auto inline-flex text-faint;  }.card-chevron svg { @apply w-3.5 h-3.5;  }
 .metric-label { @apply text-muted text-caption mt-2.5 min-h-4.5 wrap-anywhere;  }
-.metric-value, .detail-value, .storage-available, .sensor-reading { @apply flex flex-wrap items-baseline content-center gap-x-[3px] tabular-nums; min-height: calc(var(--text-display) * 1.15); }
+.metric-value, .detail-value, .storage-available, .sensor-reading { @apply flex flex-wrap items-baseline content-center gap-x-[3px] metric-nums; min-height: calc(var(--text-display) * 1.15); }
 :is(.metric-value, .detail-value, .storage-available) > span:first-child:not(.waiting-value), .sensor-reading strong { @apply text-display leading-[1.15] font-semibold tracking-[-.025em]; }
 .sensor-unit { @apply text-muted text-caption font-medium; }
 :is(.metric-value, .detail-value, .storage-available) small, .sensor-reading .sensor-unit { @apply text-muted text-unit font-medium leading-[1.15] tracking-normal; }
@@ -184,12 +188,12 @@ nav { @apply shrink-0;  }
 .stats-row { @apply grid grid-cols-3 gap-3; margin: 8px 0 16px; }
 .stats-row > div { @apply min-w-0;  }
 dt { @apply text-muted text-caption;  }
-dd { @apply text-body font-medium tabular-nums wrap-anywhere; margin: 2px 0 0; }
+dd { @apply text-body font-medium metric-nums wrap-anywhere; margin: 2px 0 0; }
 .dot-chart { @apply mt-auto;  }
 .dot-chart svg { @apply w-full h-auto block; max-width: 440px; }
 .dot-active { stroke: var(--tone); }.dot-secondary { stroke: color-mix(in oklab, var(--tone) 45%, var(--color-surface)); }.dot-idle { @apply opacity-20; stroke: var(--tone); }.dot-empty { @apply opacity-6; stroke: var(--color-text); }
 
-.summary-card { @apply p-5 bg-surface rounded-lg shadow-card min-w-0;  }
+.summary-card { @apply p-5 bg-surface rounded-lg elevation-panel min-w-0;  }
 .summary-card h2 { @apply flex items-center gap-1.5 mb-4;  }
 .memory-composition { @apply flex items-center justify-between gap-3;  }
 .memory-ring { @apply relative w-27.5 shrink-0;  }
@@ -197,7 +201,7 @@ dd { @apply text-body font-medium tabular-nums wrap-anywhere; margin: 2px 0 0; }
 .memory-ring circle { fill: none; stroke-width: 10; stroke: var(--shade); }
 .ring-1 { --shade: var(--tone); }.ring-2 { --shade: color-mix(in oklab, var(--tone) 45%, var(--color-surface)); }.ring-3 { --shade: color-mix(in oklab, var(--tone) 25%, var(--color-surface)); }.ring-0 { --shade: var(--color-fill); }
 .memory-ring > div { @apply absolute inset-0 flex items-center justify-center flex-col;  }
-.memory-ring strong { @apply text-body font-bold tabular-nums;  }.memory-ring span { @apply text-muted text-caption;  }
+.memory-ring strong { @apply text-body font-bold metric-nums;  }.memory-ring span { @apply text-muted text-caption;  }
 .ring-legend { @apply grid gap-2 m-0 flex-1 min-w-0;  }
 .ring-legend > div { @apply flex items-baseline gap-2 justify-between flex-wrap;  }
 .ring-legend dt { @apply flex items-center gap-1.5 whitespace-nowrap text-text;  }
@@ -210,29 +214,29 @@ dd { @apply text-body font-medium tabular-nums wrap-anywhere; margin: 2px 0 0; }
 .rank-copy { @apply flex-1 min-w-0;  }
 .rank-heading { @apply flex items-baseline gap-3 justify-between;  }
 .rank-heading strong { @apply text-body font-medium overflow-hidden text-ellipsis whitespace-nowrap; transition: color 150ms ease; }
-.rank-heading > span { @apply text-muted text-caption shrink-0 tabular-nums;  }
+.rank-heading > span { @apply text-muted text-caption shrink-0 metric-nums;  }
 .rank-track { @apply block h-1 mt-1 bg-fill overflow-hidden; border-radius: 2px; }
 .rank-track i { @apply block h-full w-full origin-left; background: var(--tone); border-radius: inherit; }
 .source-note { @apply text-muted text-caption leading-[1.6] mt-4 wrap-anywhere;  }
-.muted { @apply text-muted;  }.unavailable { @apply text-muted text-body;  }.number, .mono { @apply tabular-nums;  }
+.muted { @apply text-muted;  }.unavailable { @apply text-muted text-body;  }.number, .mono { @apply metric-nums;  }
 .path, .endpoint { @apply font-mono wrap-anywhere text-caption;  }
-.notice { @apply py-2.5 px-3 rounded-md bg-surface shadow-card text-muted text-body leading-[1.6] mb-4 wrap-anywhere;  }
+.notice { @apply py-2.5 px-3 rounded-md bg-surface elevation-panel text-muted text-body leading-[1.6] mb-4 wrap-anywhere;  }
 .notice.error { @apply text-error shadow-none; background: color-mix(in oklab, var(--color-error) 8%, var(--color-surface)); }
 .notice[hidden], [hidden] { display: none !important; }
 .notice.warning { @apply shadow-none; color: var(--color-warning); background: color-mix(in oklab, var(--color-warning) 8%, var(--color-surface)); }
 .empty-state { @apply min-h-65 flex flex-col items-center justify-center text-center p-10 gap-3;  }
 .empty-state p { @apply max-w-130 text-muted leading-[1.6];  }
-.empty-state button, .secondary-button, .primary-button { @apply py-1 px-3 bg-surface rounded-sm shadow-thumb font-medium inline-flex items-center justify-center gap-1.5; transition: background-color 150ms ease; }
+.empty-state button, .secondary-button, .primary-button { @apply py-1 px-3 bg-surface rounded-sm elevation-thumb font-medium inline-flex items-center justify-center gap-1.5; transition: background-color 150ms ease; }
 .primary-button { @apply bg-action text-white shadow-none;  }
 .primary-button:hover:not([aria-disabled="true"]) { @apply bg-action-hover;  }
-.scan-card { @apply flex flex-col items-center gap-3 rounded-lg px-8 py-10 text-center shadow-card; --scan-tone: var(--color-gpu); --scan-track: color-mix(in oklab, var(--scan-tone) 14%, var(--color-surface)); background: radial-gradient(120% 75% at 50% 0%, color-mix(in oklab, var(--scan-tone) 11%, var(--color-surface)), var(--color-surface) 72%); }
+.scan-card { @apply flex flex-col items-center gap-3 rounded-lg px-8 py-10 text-center elevation-panel; --scan-tone: var(--color-gpu); --scan-track: color-mix(in oklab, var(--scan-tone) 14%, var(--color-surface)); background: radial-gradient(120% 75% at 50% 0%, color-mix(in oklab, var(--scan-tone) 11%, var(--color-surface)), var(--color-surface) 72%); }
 .scan-ring { @apply relative mb-2 grid size-28 place-items-center rounded-full; background: conic-gradient(var(--scan-tone) calc(var(--scan-progress) * 1%), var(--scan-track) 0); box-shadow: 0 0 0 10px color-mix(in oklab, var(--scan-tone) 7%, transparent); }
 .scan-ring[data-indeterminate="true"] { background: conic-gradient(from var(--scan-angle), var(--scan-track) 0 35%, var(--scan-tone)); animation: scan-sweep 1.2s linear infinite; }
 .scan-ring::before { @apply absolute inset-2.5 rounded-full bg-surface; content: ""; box-shadow: inset 0 1px 2px rgb(0 0 0 / .06); }
-.scan-ring-value { @apply relative text-heading font-semibold tabular-nums tracking-tight; }
+.scan-ring-value { @apply relative text-heading font-semibold metric-nums tracking-tight; }
 .scan-ring-value .content-icon { @apply size-11 rounded-[11px]; --tone: var(--scan-tone); }
 .scan-ring-value .content-icon svg { @apply size-6; }
-.scan-progress { @apply font-semibold tabular-nums; }
+.scan-progress { @apply font-semibold metric-nums; }
 .scan-folder { @apply flex w-full max-w-130 items-center gap-1.5 rounded-full bg-fill px-3 py-1 text-muted; }
 .scan-folder .path { @apply truncate; }
 .scan-hint { @apply max-w-130 text-body leading-[1.6] text-muted; }
@@ -260,14 +264,14 @@ dd { @apply text-body font-medium tabular-nums wrap-anywhere; margin: 2px 0 0; }
 .cleanup-scope li { @apply flex min-w-0 items-center gap-2 py-1 text-body; }
 .cleanup-scope li svg { @apply text-muted; }
 .cleanup-capacity { @apply mt-3 flex flex-wrap items-baseline justify-between gap-2 border-t border-line pt-3 text-caption text-muted; }
-.cleanup-capacity strong { @apply text-body font-semibold text-text tabular-nums; }
+.cleanup-capacity strong { @apply text-body font-semibold text-text metric-nums; }
 .cleanup-result-head { @apply flex flex-wrap items-center justify-between gap-2; }
 .space-card.cleanup-review { @apply p-0; }
 .cleanup-categories { @apply grid grid-cols-3 gap-1 border-b border-line p-2.5; }
 .cleanup-categories button { @apply flex min-w-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-body; }
 .cleanup-categories button > span:nth-child(2) { @apply min-w-0 flex-1 wrap-anywhere; }
 .cleanup-categories button svg { @apply text-muted; }
-.cleanup-categories button strong { @apply shrink-0 text-caption font-semibold tabular-nums; }
+.cleanup-categories button strong { @apply shrink-0 text-caption font-semibold metric-nums; }
 .cleanup-categories button:hover { @apply bg-fill; }
 .cleanup-categories button[aria-pressed="true"] { background: color-mix(in oklab, var(--color-accent) 14%, var(--color-surface)); color: var(--color-text); }
 .cleanup-filters, .cleanup-list-head, .cleanup-more { @apply flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2; }
@@ -281,14 +285,14 @@ dd { @apply text-body font-medium tabular-nums wrap-anywhere; margin: 2px 0 0; }
 .cleanup-list li:last-child, .cleanup-more { @apply border-b-0; }
 .cleanup-file { @apply flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 py-2 pl-4; }
 .cleanup-file input { @apply shrink-0 accent-accent; }
-.cleanup-file-size { @apply shrink-0 text-right text-body font-semibold tabular-nums; }
+.cleanup-file-size { @apply shrink-0 text-right text-body font-semibold metric-nums; }
 .cleanup-more { @apply border-t border-line text-caption text-muted; }
 .cleanup-issues { @apply mt-2 grid gap-2; }
 .cleanup-issues li { @apply flex flex-col gap-0.5 wrap-anywhere; }
 .cleanup-footer { @apply flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line py-3; }
-.cleanup-footer strong { @apply text-body font-semibold tabular-nums; }
+.cleanup-footer strong { @apply text-body font-semibold metric-nums; }
 .cleanup-footer p { @apply text-caption text-muted; }
-.cleanup-dialog { @apply m-auto w-[min(440px,calc(100%-40px))] max-h-[calc(100%-40px)] overflow-auto rounded-lg bg-surface p-5 text-text shadow-pop; }
+.cleanup-dialog { @apply m-auto w-[min(440px,calc(100%-40px))] max-h-[calc(100%-40px)] overflow-auto rounded-lg bg-surface p-5 text-text elevation-pop; }
 .cleanup-dialog::backdrop { background: rgb(0 0 0 / .25); }
 .cleanup-dialog p { @apply mt-2 wrap-anywhere text-body leading-relaxed text-muted; }
 .cleanup-dialog > div, .cleanup-dialog > form { @apply mt-5 flex flex-wrap justify-end gap-2; }
@@ -297,12 +301,12 @@ dd { @apply text-body font-medium tabular-nums wrap-anywhere; margin: 2px 0 0; }
 .trash-manifest h3 { @apply mb-1 text-body font-semibold; }
 .trash-manifest li { @apply flex items-start justify-between gap-3 border-b border-line py-1.5; }
 .trash-manifest li:last-child { @apply border-b-0; }
-.trash-manifest li > span:last-child { @apply shrink-0 text-caption text-muted tabular-nums; }
+.trash-manifest li > span:last-child { @apply shrink-0 text-caption text-muted metric-nums; }
 .trash-manifest-controls, .trash-manifest-controls > div { @apply flex flex-wrap items-center gap-2; }
 .trash-manifest-controls { @apply mt-2 justify-between text-caption text-muted; }
 .cleanup-dialog .primary-button[data-permanent="true"] { background: var(--color-error); }
 @media (max-width: 950px) { .cleanup-categories { @apply grid-cols-2; } }
-.space-card { @apply rounded-lg bg-surface p-5 shadow-card; }
+.space-card { @apply rounded-lg bg-surface p-5 elevation-panel; }
 .space-card-title { @apply flex items-center gap-2; }
 .space-intro > p { @apply mt-3 max-w-150 text-body leading-relaxed text-muted; }
 .space-facts { @apply my-4 flex list-none flex-wrap gap-2 p-0; }
@@ -314,7 +318,7 @@ dd { @apply text-body font-medium tabular-nums wrap-anywhere; margin: 2px 0 0; }
 .space-legend li { @apply flex min-w-0 items-center gap-1.5; }
 .space-legend i { @apply size-2.5 shrink-0 rounded-[3px]; }
 .space-legend span { @apply truncate text-muted; }
-.space-legend strong { @apply font-semibold tabular-nums; }
+.space-legend strong { @apply font-semibold metric-nums; }
 :is(.space-bar, .space-legend) i[data-tone="s0"] { background: var(--space-tone); }
 :is(.space-bar, .space-legend) i[data-tone="s1"] { background: var(--color-network); }
 :is(.space-bar, .space-legend) i[data-tone="s2"] { background: var(--color-memory); }
@@ -336,7 +340,7 @@ dd { @apply text-body font-medium tabular-nums wrap-anywhere; margin: 2px 0 0; }
 .space-crumbs strong { @apply truncate px-1 text-body font-semibold; }
 .space-crumbs svg { @apply size-3.5 shrink-0 text-faint; }
 .space-head-size { @apply ml-auto flex shrink-0 flex-col items-end leading-tight; }
-.space-head-size strong { @apply text-body font-semibold tabular-nums; }
+.space-head-size strong { @apply text-body font-semibold metric-nums; }
 .space-head-size small { @apply text-caption text-muted; }
 .space-row { @apply flex items-center border-b border-line pr-3; }
 .space-row:last-child { @apply border-b-0; }
@@ -352,8 +356,8 @@ button.space-row-main:hover { @apply bg-fill; }
 .space-share { @apply h-1.5 w-28 shrink-0 overflow-hidden rounded-full bg-fill; }
 .space-share i { @apply block h-full rounded-full; background: var(--space-tone); }
 .space-row[data-other] .space-share i { background: var(--color-faint); }
-.space-percent { @apply w-12 shrink-0 text-right text-caption text-muted tabular-nums; }
-.space-size { @apply w-20 shrink-0 text-right font-semibold tabular-nums; }
+.space-percent { @apply w-12 shrink-0 text-right text-caption text-muted metric-nums; }
+.space-size { @apply w-20 shrink-0 text-right font-semibold metric-nums; }
 .space-chevron { @apply flex w-4 shrink-0 text-faint; }
 .space-trash, .space-reveal { @apply grid size-7 shrink-0 place-items-center rounded-sm text-muted; transition: background-color 150ms ease, color 150ms ease, opacity 150ms ease; }
 .space-trash { @apply opacity-0; }
@@ -371,7 +375,7 @@ button.space-row-main:hover { @apply bg-fill; }
 @keyframes breathe { to { opacity: .25; } }
 
 .detail-grid { @apply grid grid-cols-3 gap-4;  }
-.detail-card { @apply min-w-0 rounded-lg bg-surface shadow-card p-5;  }
+.detail-card { @apply min-w-0 rounded-lg bg-surface elevation-panel p-5;  }
 .detail-card h2 { @apply mb-3.5;  }.span-two { @apply col-span-2;  }
 .detail-value { @apply mb-3; }
 .detail-value .value-total { @apply text-muted ml-2;  }
@@ -412,9 +416,9 @@ button.space-row-main:hover { @apply bg-fill; }
 .search-field input:focus { outline: none; box-shadow: none; }
 .search-field svg { @apply w-3.5 h-3.5;  }.search-field input { @apply border-0 bg-transparent text-text w-full min-w-0;  }.search-field input::placeholder { @apply text-muted;  }
 .sort-control { @apply relative shrink-0;  }
-#sort-trigger, #battery-style-trigger { @apply flex items-center justify-between gap-4 min-w-33 py-1 px-2.5 rounded-sm bg-surface shadow-thumb font-medium;  }
+#sort-trigger, #battery-style-trigger { @apply flex items-center justify-between gap-4 min-w-33 py-1 px-2.5 rounded-sm bg-surface elevation-thumb font-medium;  }
 #sort-trigger svg, #battery-style-trigger svg { @apply w-3.5 h-3.5 text-muted;  }
-.sort-menu { @apply absolute right-0 min-w-42 p-[5px] rounded-md bg-surface shadow-pop; top: calc(100% + 4px); z-index: 10; }
+.sort-menu { @apply absolute right-0 min-w-42 p-[5px] rounded-md bg-surface elevation-pop; top: calc(100% + 4px); z-index: 10; }
 .sort-menu button { @apply flex items-center justify-between w-full py-1 px-2 rounded-sm text-left;  }
 .sort-menu button:hover, .sort-menu button:focus-visible { @apply bg-selected text-action; outline: 0; }
 .sort-menu svg { @apply w-3.5 h-3.5;  }
@@ -855,7 +859,7 @@ button.space-row-main:hover { @apply bg-fill; }
 .settings-column { @apply flex flex-col gap-6 min-w-0;  }
 .settings-group { @apply flex flex-col gap-1.5;  }
 .settings-group > h2, .settings-note { @apply pl-3.5;  }
-.settings-card { @apply bg-surface rounded-lg shadow-card overflow-hidden;  }
+.settings-card { @apply bg-surface rounded-lg elevation-panel overflow-hidden;  }
 .settings-note { @apply text-muted text-caption leading-[1.6];  }
 .settings-row { @apply relative flex items-center gap-3 min-h-11 py-2 px-3.5; --inset: 14px; }
 .settings-row.with-lead { --inset: 50px; }
@@ -865,12 +869,12 @@ button.space-row-main:hover { @apply bg-fill; }
 .setting-label { @apply font-medium; }
 .setting-copy p { @apply text-muted text-caption leading-[1.45] mt-[1px];  }
 .setting-control { @apply flex items-center gap-2.5 shrink-0;  }
-.setting-value { @apply text-muted tabular-nums;  }
+.setting-value { @apply text-muted metric-nums;  }
 .settings-link { @apply w-full justify-between text-left; outline-offset: -3px; }
 .settings-link:hover { @apply bg-fill; }
 .settings-link .setting-value { @apply gap-1; }
 .settings-link svg { @apply size-3.5; }
-.shortcut-recorder { @apply py-1 px-3 min-w-24 rounded-sm bg-fill font-medium tabular-nums text-center; border: 1px solid transparent; }
+.shortcut-recorder { @apply py-1 px-3 min-w-24 rounded-sm bg-fill font-medium metric-nums text-center; border: 1px solid transparent; }
 .shortcut-recorder.recording { @apply text-action; border-color: var(--color-accent); background: color-mix(in oklab, var(--color-accent) 8%, var(--color-surface)); }
 .tray-preview { @apply flex items-center justify-end gap-3 h-8 m-2 py-0 px-3 rounded-md bg-bg font-medium whitespace-nowrap overflow-hidden;  }
 .tray-preview img { @apply block h-4.5 max-w-full object-contain object-right;  }
@@ -888,20 +892,20 @@ button.space-row-main:hover { @apply bg-fill; }
 .segmented label { @apply relative block cursor-pointer;  }
 .segmented input { @apply absolute inset-0 m-0 opacity-0 cursor-[inherit];  }
 .segmented label span { @apply block py-[3px] px-2.5 text-caption font-medium rounded-sm text-muted whitespace-nowrap; transition: color 150ms ease; }
-.segmented input:checked + span { @apply bg-surface text-text shadow-thumb;  }
+.segmented input:checked + span { @apply bg-surface text-text elevation-thumb;  }
 .segmented input:not(:checked):hover + span { @apply text-text;  }
 .segmented input:focus-visible + span { outline: 3px solid var(--color-accent); }
 .settings-shortcut { @apply py-0.5 px-2 rounded-sm text-muted bg-fill text-body;  }
 .switch { @apply w-9.5 h-5.5 p-0.5 bg-fill-strong shrink-0; border-radius: 11px; transition: background-color 200ms ease; }
-.switch > span { @apply block w-4.5 h-4.5 rounded-full bg-white shadow-thumb; transition: transform 200ms cubic-bezier(.2,.8,.2,1); }
+.switch > span { @apply block w-4.5 h-4.5 rounded-full bg-white elevation-thumb; transition: transform 200ms cubic-bezier(.2,.8,.2,1); }
 .switch[aria-checked="true"] { @apply bg-accent;  }.switch[aria-checked="true"] > span { transform: translateX(16px); }
 .checkbox-label { @apply flex items-center gap-1.5 text-muted text-body whitespace-nowrap;  }.checkbox-label input { @apply accent-accent;  }
 .result-summary { @apply flex justify-between flex-wrap gap-2 text-muted text-caption my-3 mx-0;  }
 
 .table-section { @apply mt-5;  }.table-section h2 { @apply mb-3;  }
-table { @apply w-full border-separate border-spacing-0 table-fixed text-body bg-surface rounded-lg shadow-card overflow-hidden;  }
+table { @apply w-full border-separate border-spacing-0 table-fixed text-body bg-surface rounded-lg elevation-panel overflow-hidden;  }
 th { @apply py-2 px-2.5 text-muted text-left font-medium text-caption border-b border-line;  }
-td { @apply py-[7px] px-2.5 tabular-nums wrap-anywhere;  }
+td { @apply py-[7px] px-2.5 metric-nums wrap-anywhere;  }
 tbody tr:nth-child(even) td { background: rgb(0 0 0 / .025); }
 tbody tr:hover td { @apply bg-fill;  }
 td strong { @apply font-medium;  }.process-table td { @apply whitespace-nowrap overflow-hidden text-ellipsis;  }
@@ -1015,8 +1019,8 @@ td strong { @apply font-medium;  }.process-table td { @apply whitespace-nowrap o
 
 
 .app-icon { @apply w-5.5 h-5.5 shrink-0;  }
-.app-list { @apply bg-surface rounded-lg shadow-card overflow-hidden;  }
-.app-row { @apply relative grid items-center gap-x-3 w-full min-h-12 py-1.5 px-3.5 text-left tabular-nums; grid-template-columns: 28px minmax(0, 1fr) 88px 64px 44px 14px; transition: background-color 150ms ease; }
+.app-list { @apply bg-surface rounded-lg elevation-panel overflow-hidden;  }
+.app-row { @apply relative grid items-center gap-x-3 w-full min-h-12 py-1.5 px-3.5 text-left metric-nums; grid-template-columns: 28px minmax(0, 1fr) 88px 64px 44px 14px; transition: background-color 150ms ease; }
 .app-row + .app-row::before { @apply absolute top-0 left-13.5 right-0 border-t border-line; content: ""; }
 .app-head { @apply min-h-7.5 text-muted text-caption font-medium border-b border-line;  }
 .app-head > :first-child { grid-column: 1 / 3; }.app-head > :not(:first-child), button.app-row > :nth-child(n+3):nth-child(-n+5) { @apply text-right;  }
@@ -1093,26 +1097,26 @@ button.app-row:hover { @apply bg-fill;  }
 .clipboard-destination strong { @apply truncate font-medium; }
 .clipboard-destination span { @apply shrink-0; }
 .clipboard-history-list { @apply m-0 flex list-none flex-col gap-2 p-0; }
-.clipboard-history-list > li { @apply flex items-center gap-3 rounded-lg bg-surface px-4 py-2.5 shadow-card; }
+.clipboard-history-list > li { @apply flex items-center gap-3 rounded-lg bg-surface px-4 py-2.5 elevation-panel; }
 .clipboard-history-icon, .clipboard-history-thumbnail { @apply size-9 shrink-0 text-muted; }
 .clipboard-history-icon { @apply grid place-items-center; }
 .clipboard-history-icon svg { @apply size-5; }
 .clipboard-history-thumbnail { @apply block overflow-hidden rounded-sm bg-fill; }
 .clipboard-history-thumbnail img { @apply size-full object-contain; }
-.clipboard-preview-dialog { @apply m-auto max-w-[min(90vw,900px)] rounded-md bg-surface p-3 text-text shadow-pop; }
+.clipboard-preview-dialog { @apply m-auto max-w-[min(90vw,900px)] rounded-md bg-surface p-3 text-text elevation-pop; }
 .clipboard-preview-dialog::backdrop { background: rgb(0 0 0 / .45); }
 .clipboard-preview-content > .icon-button { @apply flex mb-2 ml-auto; }
 .clipboard-preview-content:focus { outline: none; }
 .clipboard-preview-dialog img { @apply block max-w-full max-h-[75dvh] rounded-sm object-contain; }
 .clipboard-history-preview { @apply flex-1 min-w-0; }
 .clipboard-history-preview p { @apply truncate font-medium; }
-.clipboard-history-preview small { @apply block text-caption text-muted tabular-nums; }
+.clipboard-history-preview small { @apply block text-caption text-muted metric-nums; }
 .clipboard-snippets-list small { @apply line-clamp-2 wrap-anywhere; }
 .clipboard-row-actions { @apply flex shrink-0 items-center gap-1; }
 .clipboard-action svg { @apply size-4; }
 .clipboard-action[aria-disabled="true"] { @apply opacity-100 cursor-pointer; }
 .clipboard-action.is-copied, .clipboard-action.is-pinned { @apply text-action; }
-.clipboard-snippet-dialog { @apply m-auto w-[min(380px,90vw)] rounded-lg bg-surface p-5 text-text shadow-pop; }
+.clipboard-snippet-dialog { @apply m-auto w-[min(380px,90vw)] rounded-lg bg-surface p-5 text-text elevation-pop; }
 .clipboard-snippet-dialog::backdrop { background: rgb(0 0 0 / .45); }
 .clipboard-snippet-dialog form, .clipboard-snippet-dialog label { @apply grid gap-2; }
 .clipboard-snippet-dialog form { @apply gap-4; }
@@ -1127,7 +1131,7 @@ button.app-row:hover { @apply bg-fill;  }
 .installed-list > button > span { @apply grid gap-[3px] flex-1 min-w-0;  }
 .installed-list small, .uninstall-list small { @apply text-muted wrap-anywhere;  }
 .uninstall-back { margin: 4px 0 10px; }
-.uninstall-review { @apply bg-surface rounded-lg shadow-card p-5;  }
+.uninstall-review { @apply bg-surface rounded-lg elevation-panel p-5;  }
 .uninstall-heading { @apply flex items-center gap-3;  }
 .uninstall-heading .app-icon { @apply w-10 h-10;  }
 .uninstall-heading h2 { @apply text-body;  }

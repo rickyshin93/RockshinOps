@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,8 +16,28 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	"rockshinops/internal/battery"
+	"rockshinops/internal/localjson"
 )
+
+const chargeHandoffArgPrefix = "--charge-handoff="
+
+func newChargeHandoffToken() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("handoff-%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b[:])
+}
+
+func parseChargeHandoffToken(args []string) string {
+	for _, arg := range args {
+		if tok, ok := strings.CutPrefix(arg, chargeHandoffArgPrefix); ok && tok != "" {
+			return tok
+		}
+	}
+	return ""
+}
 
 const (
 	updateFirstCheckDelay = 10 * time.Second
@@ -30,18 +52,11 @@ const (
 )
 
 type updateState struct {
-	AutomaticChecks    *bool          `json:"automaticChecks,omitempty"`
-	AutomaticDownloads bool           `json:"automaticDownloads,omitzero"`
-	SkippedVersion     string         `json:"skippedVersion,omitzero"`
-	LastCheck          time.Time      `json:"lastCheck,omitzero"`
-	Charge             *chargeHandoff `json:"charge,omitempty"`
-}
-
-type chargeHandoff struct {
-	Version   string `json:"version"`
-	Original  int    `json:"original"`
-	Applied   int    `json:"applied"`
-	TopUpFrom int    `json:"topUpFrom,omitempty"`
+	AutomaticChecks    *bool            `json:"automaticChecks,omitempty"`
+	AutomaticDownloads bool             `json:"automaticDownloads,omitzero"`
+	SkippedVersion     string           `json:"skippedVersion,omitzero"`
+	LastCheck          time.Time        `json:"lastCheck,omitzero"`
+	Charge             *battery.Handoff `json:"charge,omitempty"`
 }
 
 type availableUpdate struct {
@@ -68,13 +83,15 @@ type updateManager struct {
 	relaunch func()
 	file     string
 
-	loadOnce  sync.Once
-	mu        sync.Mutex
-	state     updateState
-	checking  bool
-	asked     bool
-	installed *availableUpdate
-	timer     *time.Timer
+	loadOnce      sync.Once
+	mu            sync.Mutex
+	state         updateState
+	checking      bool
+	asked         bool
+	installed     *availableUpdate
+	relaunchToken string
+	launchToken   string
+	timer         *time.Timer
 
 	enabled     func() bool
 	check       func(context.Context) (*availableUpdate, error)
@@ -92,6 +109,7 @@ func newUpdateManager(file string, parent func() *mygo.Window, relaunch func()) 
 		parent:      parent,
 		relaunch:    relaunch,
 		file:        file,
+		launchToken: parseChargeHandoffToken(os.Args[1:]),
 		enabled:     mygo.Updater.Enabled,
 		check:       checkAvailableUpdate,
 		version:     mygo.App.Version,
@@ -183,7 +201,7 @@ func (u *updateManager) updateState(fn func(*updateState)) error {
 	defer u.mu.Unlock()
 	state := u.state
 	fn(&state)
-	if err := writeLocalJSON(u.file, state); err != nil {
+	if err := localjson.Write(u.file, state); err != nil {
 		log.Printf("Save updater state: %v", err)
 		return err
 	}
@@ -193,7 +211,7 @@ func (u *updateManager) updateState(fn func(*updateState)) error {
 
 // Consume once, before sampling starts. The controller checks the live policy
 // on its next read and relinquishes ownership if anything changed externally.
-func (u *updateManager) resumeCharge(c *chargeController, activate func() error) {
+func (u *updateManager) resumeCharge(c *battery.Controller, activate func() error) {
 	u.load()
 	u.mu.Lock()
 	h := u.state.Charge
@@ -205,15 +223,21 @@ func (u *updateManager) resumeCharge(c *chargeController, activate func() error)
 		_ = u.updateState(func(s *updateState) { s.Charge = nil })
 		return
 	}
+	// N-P1-07 & R11-P1-5: Tokenized handoffs are cryptographically bound to the exact relaunched
+	// process via --charge-handoff=<token>. If consumption failed on launch #1, any later manual
+	// restart lacks the token and immediately discards the stale handoff. Legacy pre-token handoffs
+	// (h.Token == "", e.g. upgrading from <=v0.5.20) remain accepted once after on-disk consumption.
+	if h.Token != "" && h.Token != u.launchToken {
+		_ = u.updateState(func(s *updateState) { s.Charge = nil })
+		return
+	}
 	if h.Original < 1 || h.Original > 100 || h.Applied < 1 || h.Applied > 100 ||
 		h.TopUpFrom < 0 || h.TopUpFrom >= 100 || (h.TopUpFrom != 0 && h.Applied != 100) {
 		log.Print("Ignoring invalid charge limit in updater state")
 		_ = u.updateState(func(s *updateState) { s.Charge = nil })
 		return
 	}
-	// Older releases can hand off an active limit without the new preference.
-	// Persist ownership before consuming the handoff so restoration remains possible.
-	if !c.enabled {
+	if !c.Enabled() {
 		if activate == nil {
 			return
 		}
@@ -221,11 +245,95 @@ func (u *updateManager) resumeCharge(c *chargeController, activate func() error)
 			log.Printf("Preserve charge session after update: %v", err)
 			return
 		}
-		c.enabled = true
 	}
-	c.original = h.Original
-	c.record(h.Applied, h.TopUpFrom)
-	_ = u.updateState(func(s *updateState) { s.Charge = nil })
+	// N-P1-07: Consume the one-shot handoff on disk BEFORE claiming cross-process ownership.
+	// If clearing updater state fails, refuse to claim ownership so the stale handoff cannot
+	// be re-claimed on a subsequent launch of the same version after quit + external override.
+	if err := u.updateState(func(s *updateState) { s.Charge = nil }); err != nil {
+		log.Printf("Consume charge limit handoff: %v", err)
+		return
+	}
+	c.ResumeHandoff(*h, func() error { return nil })
+}
+
+func (u *updateManager) relaunchArgs() []string {
+	if u == nil {
+		return nil
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.relaunchToken == "" {
+		return nil
+	}
+	return []string{chargeHandoffArgPrefix + u.relaunchToken}
+}
+
+func (u *updateManager) clearRelaunchToken() {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	u.relaunchToken = ""
+	u.mu.Unlock()
+}
+
+// cancelRelaunch clears the pending relaunch token and deletes any one-shot charge handoff
+// written for the canceled relaunch so a subsequent manual Quit restores hardware cleanly.
+func (u *updateManager) cancelRelaunch() {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	hadToken := u.relaunchToken != ""
+	u.relaunchToken = ""
+	u.mu.Unlock()
+	if hadToken {
+		if err := u.updateState(func(s *updateState) { s.Charge = nil }); err != nil {
+			log.Printf("Clear canceled relaunch charge handoff: %v", err)
+		}
+	}
+}
+
+func (u *updateManager) isRelaunching() bool {
+	if u == nil {
+		return false
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.installed != nil && u.relaunchToken != ""
+}
+
+func (u *updateManager) ensureRelaunchToken() string {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.relaunchToken == "" {
+		u.relaunchToken = newChargeHandoffToken()
+	}
+	return u.relaunchToken
+}
+
+func (u *updateManager) chargeHandoff() func(battery.Handoff) error {
+	if u == nil {
+		return nil
+	}
+	u.mu.Lock()
+	up := u.installed
+	token := u.relaunchToken
+	u.mu.Unlock()
+	// R11-P1-6: Only hand off hardware ownership during an actual update Relaunch (where
+	// mygo.App.Relaunch passes --charge-handoff=<token>). If the user clicked "Later" and later
+	// manually quits, return nil so Finish restores the original baseline cleanly instead of
+	// writing a tokenized handoff that a later manual launch without CLI args would discard!
+	if up == nil || token == "" {
+		return nil
+	}
+	return func(h battery.Handoff) error {
+		h.Version = up.Version
+		h.Token = token
+		return u.updateState(func(state *updateState) {
+			state.Charge = &h
+		})
+	}
 }
 
 func (u *updateManager) begin(user bool) {
@@ -364,11 +472,12 @@ func (u *updateManager) parentWindow() *mygo.Window {
 }
 
 func (u *updateManager) requestRelaunch() {
+	u.ensureRelaunchToken()
 	if u.relaunch != nil {
 		u.relaunch()
 		return
 	}
-	mygo.App.Relaunch()
+	mygo.App.Relaunch(u.relaunchArgs()...)
 }
 
 func (u *updateManager) installedUpdate() *availableUpdate {
@@ -587,76 +696,4 @@ func updateNotesSummary(notes string) string {
 		notes += "\n…"
 	}
 	return notes
-}
-
-type updateProgressWindow struct {
-	mu       sync.Mutex
-	title    string
-	message  string
-	progress float64
-	cancel   context.CancelFunc
-	win      *mygo.Window
-	finished bool
-}
-
-func newUpdateProgressWindow(title string, cancel context.CancelFunc) updateProgressUI {
-	p := &updateProgressWindow{title: title, progress: -1, cancel: cancel}
-	p.win = mygo.NewWindow(mygo.WindowOptions{
-		Title:             title,
-		Width:             420,
-		Height:            148,
-		UseContentSize:    true,
-		DisableResize:     true,
-		DisableMaximize:   true,
-		DisableFullScreen: true,
-		Content:           ui.View(p.view),
-	})
-	p.win.OnClosed(func() {
-		p.mu.Lock()
-		finished := p.finished
-		p.mu.Unlock()
-		if !finished {
-			cancel()
-		}
-	})
-	p.win.Focus()
-	return p
-}
-
-func (p *updateProgressWindow) Set(title, message string, progress float64) {
-	p.mu.Lock()
-	p.title, p.message, p.progress = title, message, progress
-	p.mu.Unlock()
-	if p.win != nil {
-		p.win.Invalidate()
-	}
-}
-
-func (p *updateProgressWindow) Close() {
-	p.mu.Lock()
-	p.finished = true
-	p.mu.Unlock()
-	if p.win != nil {
-		p.win.Close()
-	}
-}
-
-func (p *updateProgressWindow) view(c *ui.Context) {
-	p.mu.Lock()
-	title, message, progress := p.title, p.message, p.progress
-	p.mu.Unlock()
-	theme := c.Theme()
-	ui.Column(c).Fill().Background(theme.Background).Padding(18, 20, 20).Gap(12).Children(func() {
-		ui.Text(c, title).Bold()
-		if message != "" {
-			ui.Text(c, message).FontSize(12).TextColor(theme.TextMuted)
-		}
-		ui.Progress(c, progress).FillWidth()
-		ui.Row(c).FillWidth().Children(func() {
-			ui.Spacer(c)
-			if ui.Button(c, updateText().Cancel).Clicked() {
-				p.win.Close()
-			}
-		})
-	})
 }

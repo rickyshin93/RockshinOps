@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"bytes"
 	"encoding/csv"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unsafe"
 )
@@ -262,13 +264,102 @@ func keyForConnection(c Connection) connectionKey {
 	return connectionKey{c.PID, c.Protocol, connectionEndpoint(c.Local), connectionEndpoint(c.Remote)}
 }
 
-func parseConnectionMetrics(reader io.Reader, timeout time.Duration) (map[connectionKey]ConnectionMetrics, error) {
-	data, err := io.ReadAll(reader)
-	if err != nil {
+type nettopParseScratch struct {
+	buf        bytes.Buffer
+	frame0     map[connectionKey]connectionSample
+	frame1     map[connectionKey]ConnectionMetrics
+	firstCount int
+	duplicates map[connectionKey]bool
+	arena      []byte
+}
+
+var nettopParsePool = sync.Pool{
+	New: func() any {
+		return &nettopParseScratch{
+			frame0: make(map[connectionKey]connectionSample, 128),
+		}
+	},
+}
+
+type attachScratch struct {
+	matched map[connectionKey]int
+	arena   []byte
+	hitItem []int
+}
+
+var attachScratchPool = sync.Pool{
+	New: func() any {
+		return &attachScratch{
+			matched: make(map[connectionKey]int, 128),
+		}
+	},
+}
+
+// allocArenaString appends s into an immutable chunked arena without ever
+// invalidating strings sliced from earlier chunks.
+func allocArenaString(arena *[]byte, s string, chunkCap int) string {
+	if len(s) == 0 {
+		return ""
+	}
+	b := *arena
+	if len(b)+len(s) > cap(b) {
+		nextCap := max(chunkCap, len(s))
+		b = make([]byte, 0, nextCap)
+	}
+	start := len(b)
+	b = append(b, s...)
+	*arena = b
+	return unsafe.String(&b[start], len(s))
+}
+
+func allocMetricBacking(chunk *[]connectionMetricBacking, chunkCap int) *connectionMetricBacking {
+	c := *chunk
+	if len(c) == cap(c) {
+		c = make([]connectionMetricBacking, 0, max(chunkCap, 64))
+	}
+	c = c[:len(c)+1]
+	*chunk = c
+	return &c[len(c)-1]
+}
+
+const maxPooledSockets = 16384
+
+func (s *nettopParseScratch) reusable() bool {
+	// Duplicate sockets are removed from their frame but still occupy map capacity.
+	return s.buf.Cap() <= 4<<20 && s.firstCount <= maxPooledSockets && len(s.frame1)+len(s.duplicates) <= maxPooledSockets
+}
+
+func (s *nettopParseScratch) attachAndRelease(items []Connection) {
+	attachConnectionMetrics(items, s.frame1)
+	if !s.reusable() {
+		return
+	}
+	// Attached rows own their metrics. Reuse only the two lookup tables and parser buffers.
+	clear(s.frame0)
+	clear(s.frame1)
+	clear(s.duplicates)
+	s.buf.Reset()
+	s.arena = s.arena[:0]
+	if cap(s.arena) > 1<<20 {
+		s.arena = nil
+	}
+	nettopParsePool.Put(s)
+}
+
+func parseConnectionMetrics(reader io.Reader, timeout time.Duration) (*nettopParseScratch, error) {
+	scratch := nettopParsePool.Get().(*nettopParseScratch)
+	if _, err := scratch.buf.ReadFrom(reader); err != nil {
 		return nil, err
 	}
+	data := scratch.buf.Bytes()
 	text := unsafe.String(unsafe.SliceData(data), len(data))
-	frames := make([]map[connectionKey]connectionSample, 0, 2)
+
+	frameCount := 0
+	var result map[connectionKey]ConnectionMetrics
+	var resultArena []byte
+	var backingChunk []connectionMetricBacking
+	resultChunkCap := 64
+	frame0 := scratch.frame0
 	var duplicates map[connectionKey]bool
 	timeCol, inCol, outCol, rttCol := -1, -1, -1, -1
 	maxCol := -1
@@ -326,18 +417,23 @@ func parseConnectionMetrics(reader io.Reader, timeout time.Duration) (map[connec
 				return nil, fmt.Errorf("nettop: missing socket column")
 			}
 			maxCol = max(timeCol, max(inCol, max(outCol, rttCol)))
-			capHint := 64
-			if len(frames) > 0 {
-				capHint = len(frames[len(frames)-1])
-			} else if est := len(data) / 140; est > capHint {
-				capHint = est
+			frameCount++
+			if frameCount == 2 {
+				scratch.firstCount = len(frame0) + len(duplicates)
+				clear(duplicates)
+				capHint := max(len(frame0), 64)
+				if scratch.frame1 == nil {
+					scratch.frame1 = make(map[connectionKey]ConnectionMetrics, capHint)
+				}
+				result = scratch.frame1
+				resultChunkCap = capHint + 16
+				resultArena = make([]byte, 0, capHint*40)
+				backingChunk = make([]connectionMetricBacking, 0, resultChunkCap)
 			}
-			frames = append(frames, make(map[connectionKey]connectionSample, capHint))
-			duplicates = nil
 			pid = 0
 			continue
 		}
-		if len(frames) == 0 || len(row) < 2 {
+		if frameCount == 0 || len(row) < 2 {
 			return nil, fmt.Errorf("nettop: missing header or socket")
 		}
 		label := row[1]
@@ -364,11 +460,15 @@ func parseConnectionMetrics(reader io.Reader, timeout time.Duration) (map[connec
 		if pid <= 0 {
 			return nil, fmt.Errorf("nettop: socket without process")
 		}
+		if frameCount > 2 {
+			continue
+		}
 		local, remote, ok := strings.Cut(endpoints, "<->")
 		if !ok {
 			return nil, fmt.Errorf("nettop: invalid endpoints %q", endpoints)
 		}
 		var normLocal, normRemote string
+		var localFromBuf, remoteFromBuf bool
 		if kind[len(kind)-1] == '6' {
 			li := strings.LastIndexByte(local, '.')
 			if li < 0 {
@@ -382,42 +482,76 @@ func parseConnectionMetrics(reader io.Reader, timeout time.Duration) (map[connec
 			if okL {
 				normLocal = exactL
 			} else {
-				normLocal = string(lb)
+				normLocal = unsafe.String(unsafe.SliceData(lb), len(lb))
+				localFromBuf = true
 			}
 			rb, exactR, okR := appendEndpointHostPort(remoteBuf[:0], remote[:ri], remote[ri+1:])
 			if okR {
 				normRemote = exactR
 			} else {
-				normRemote = string(rb)
+				normRemote = unsafe.String(unsafe.SliceData(rb), len(rb))
+				remoteFromBuf = true
 			}
 		} else {
 			if exactL, lb, okL := connectionEndpointWithBuf(local, localBuf[:0]); okL {
 				normLocal = exactL
 			} else {
-				normLocal = string(lb)
+				normLocal = unsafe.String(unsafe.SliceData(lb), len(lb))
+				localFromBuf = true
 			}
 			if exactR, rb, okR := connectionEndpointWithBuf(remote, remoteBuf[:0]); okR {
 				normRemote = exactR
 			} else {
-				normRemote = string(rb)
+				normRemote = unsafe.String(unsafe.SliceData(rb), len(rb))
+				remoteFromBuf = true
 			}
 		}
 		proto := "TCP"
 		if kind[0] == 'u' {
 			proto = "UDP"
 		}
-		key := connectionKey{pid, proto, normLocal, normRemote}
-		frame := frames[len(frames)-1]
-		if duplicates != nil && duplicates[key] {
+		probeKey := connectionKey{pid, proto, normLocal, normRemote}
+		if duplicates != nil && duplicates[probeKey] {
 			continue
 		}
-		if _, exists := frame[key]; exists {
-			delete(frame, key)
-			if duplicates == nil {
-				duplicates = map[connectionKey]bool{}
+		if frameCount == 1 {
+			if _, exists := frame0[probeKey]; exists {
+				delete(frame0, probeKey)
+				if duplicates == nil {
+					if scratch.duplicates == nil {
+						scratch.duplicates = make(map[connectionKey]bool, 8)
+					}
+					duplicates = scratch.duplicates
+				}
+				dupKey := probeKey
+				if localFromBuf {
+					dupKey.local = allocArenaString(&scratch.arena, normLocal, 4096)
+				}
+				if remoteFromBuf {
+					dupKey.remote = allocArenaString(&scratch.arena, normRemote, 4096)
+				}
+				duplicates[dupKey] = true
+				continue
 			}
-			duplicates[key] = true
-			continue
+		} else {
+			if _, exists := result[probeKey]; exists {
+				delete(result, probeKey)
+				if duplicates == nil {
+					if scratch.duplicates == nil {
+						scratch.duplicates = make(map[connectionKey]bool, 8)
+					}
+					duplicates = scratch.duplicates
+				}
+				dupKey := probeKey
+				if localFromBuf {
+					dupKey.local = allocArenaString(&scratch.arena, normLocal, 4096)
+				}
+				if remoteFromBuf {
+					dupKey.remote = allocArenaString(&scratch.arena, normRemote, 4096)
+				}
+				duplicates[dupKey] = true
+				continue
+			}
 		}
 		if maxCol >= len(row) {
 			return nil, fmt.Errorf("nettop: truncated row")
@@ -458,36 +592,37 @@ func parseConnectionMetrics(reader io.Reader, timeout time.Duration) (map[connec
 				return nil, fmt.Errorf("nettop: invalid RTT %q", field)
 			}
 			// A zero RTT can mean no RTT sample in this interval.
-			if ms > 0 && key.protocol == "TCP" && key.remote != "" {
+			if ms > 0 && proto == "TCP" && normRemote != "" {
 				sample.rtt, sample.hasRTT = ms, true
 			}
 		}
-		frame[key] = sample
-	}
-	if len(frames) != 2 {
-		return nil, fmt.Errorf("nettop: expected two snapshots, got %d", len(frames))
-	}
-	result := make(map[connectionKey]ConnectionMetrics, len(frames[1]))
-	backing := make([]connectionMetricBacking, len(frames[1]))
-	idx := 0
-	for key, current := range frames[1] {
-		b := &backing[idx]
-		idx++
+		if frameCount == 1 {
+			key := probeKey
+			if localFromBuf {
+				key.local = allocArenaString(&scratch.arena, normLocal, 4096)
+			}
+			if remoteFromBuf {
+				key.remote = allocArenaString(&scratch.arena, normRemote, 4096)
+			}
+			frame0[key] = sample
+			continue
+		}
+		b := allocMetricBacking(&backingChunk, resultChunkCap)
 		var metrics ConnectionMetrics
-		if current.hasReceived {
-			b.received = current.received
+		if sample.hasReceived {
+			b.received = sample.received
 			metrics.Received = &b.received
 		}
-		if current.hasSent {
-			b.sent = current.sent
+		if sample.hasSent {
+			b.sent = sample.sent
 			metrics.Sent = &b.sent
 		}
-		if current.hasRTT {
-			b.rtt = current.rtt
+		if sample.hasRTT {
+			b.rtt = sample.rtt
 			metrics.RTT = &b.rtt
 		}
-		if previous, ok := frames[0][key]; ok {
-			elapsed := current.at - previous.at
+		if previous, ok := frame0[probeKey]; ok {
+			elapsed := sample.at - previous.at
 			if elapsed < 0 {
 				elapsed += 24 * time.Hour
 			}
@@ -495,26 +630,50 @@ func parseConnectionMetrics(reader io.Reader, timeout time.Duration) (map[connec
 			// snapshots cannot be farther apart than the command timeout.
 			if elapsed > 0 && elapsed <= timeout {
 				secs := elapsed.Seconds()
-				if previous.hasReceived && current.hasReceived && current.received >= previous.received {
-					b.download = float64(current.received-previous.received) / secs
+				if previous.hasReceived && sample.hasReceived && sample.received >= previous.received {
+					b.download = float64(sample.received-previous.received) / secs
 					metrics.Download = &b.download
 				}
-				if previous.hasSent && current.hasSent && current.sent >= previous.sent {
-					b.upload = float64(current.sent-previous.sent) / secs
+				if previous.hasSent && sample.hasSent && sample.sent >= previous.sent {
+					b.upload = float64(sample.sent-previous.sent) / secs
 					metrics.Upload = &b.upload
 				}
 			}
 		}
-		result[key] = metrics
+		ownedKey := connectionKey{
+			pid:      pid,
+			protocol: proto,
+			local:    allocArenaString(&resultArena, normLocal, resultChunkCap*40),
+			remote:   allocArenaString(&resultArena, normRemote, resultChunkCap*40),
+		}
+		result[ownedKey] = metrics
 	}
-	return result, nil
+	if frameCount != 2 {
+		return nil, fmt.Errorf("nettop: expected two snapshots, got %d", frameCount)
+	}
+	return scratch, nil
 }
 
 func attachConnectionMetrics(items []Connection, samples map[connectionKey]ConnectionMetrics) {
 	if len(samples) == 0 || len(items) == 0 {
 		return
 	}
-	matched := make(map[connectionKey]int, min(len(items), len(samples)))
+	scratch := attachScratchPool.Get().(*attachScratch)
+	clear(scratch.matched)
+	scratch.arena = scratch.arena[:0]
+	scratch.hitItem = scratch.hitItem[:0]
+	defer func() {
+		clear(scratch.matched)
+		scratch.arena = scratch.arena[:0]
+		scratch.hitItem = scratch.hitItem[:0]
+		if cap(scratch.arena) <= 1<<20 && cap(scratch.hitItem) <= maxPooledSockets {
+			attachScratchPool.Put(scratch)
+		}
+	}()
+
+	matched := scratch.matched
+	attached := make([]ConnectionMetrics, 0, min(len(items), len(samples)))
+	hitItem := scratch.hitItem
 	var localBuf [96]byte
 	var remoteBuf [96]byte
 	for i := range items {
@@ -528,31 +687,33 @@ func attachConnectionMetrics(items []Connection, samples map[connectionKey]Conne
 			remote = unsafe.String(unsafe.SliceData(rb), len(rb))
 		}
 		probeKey := connectionKey{c.PID, c.Protocol, local, remote}
-		if _, ok := samples[probeKey]; !ok {
+		m, ok := samples[probeKey]
+		if !ok {
 			continue
 		}
-		if _, dup := matched[probeKey]; dup {
-			matched[probeKey] = -1
-		} else {
-			if !okL {
-				local = string(lb)
-			}
-			if !okR {
-				remote = string(rb)
-			}
-			matched[connectionKey{c.PID, c.Protocol, local, remote}] = i
-		}
-	}
-	attached := make([]ConnectionMetrics, 0, len(matched))
-	for key, idx := range matched {
-		if idx < 0 {
+		if prevHit, dup := matched[probeKey]; dup {
+			// Keep the owned key. Assigning probeKey would retain mutable IPv6 buffers.
+			hitItem[prevHit] = -1
 			continue
 		}
-		m := samples[key]
-		if items[idx].State != "ESTABLISHED" {
+		key := probeKey
+		if !okL {
+			key.local = allocArenaString(&scratch.arena, local, 4096)
+		}
+		if !okR {
+			key.remote = allocArenaString(&scratch.arena, remote, 4096)
+		}
+		if c.State != "ESTABLISHED" {
 			m.RTT = nil
 		}
+		matched[key] = len(attached)
 		attached = append(attached, m)
-		items[idx].Metrics = &attached[len(attached)-1]
+		hitItem = append(hitItem, i)
+	}
+	scratch.hitItem = hitItem
+	for k, idx := range hitItem {
+		if idx >= 0 {
+			items[idx].Metrics = &attached[k]
+		}
 	}
 }

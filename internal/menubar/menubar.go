@@ -6,24 +6,110 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"strings"
+	"sync"
+
+	"rockshinops/internal/localjson"
 )
 
-var actionHandler func(string)
+var (
+	hooksMu          sync.RWMutex
+	actionHandler    func(string)
+	imageBroadcastMu sync.Mutex
+	imageHandler     func(ImageUpdate)
+)
 
 // SetActionHandler installs the app actions before native menu-bar management starts.
-func SetActionHandler(handler func(string)) { actionHandler = handler }
+func SetActionHandler(handler func(string)) {
+	hooksMu.Lock()
+	actionHandler = handler
+	hooksMu.Unlock()
+}
 
-// ImageHandler only enqueues a frontend event; it must not call native UI work.
-var imageHandler func(ImageUpdate)
+// SetImageHandler installs the frontend image broadcast callback.
+// The callback only enqueues a frontend event; it must not call native UI work.
+// Serializing installation/removal with emitImage via imageBroadcastMu guarantees that
+// once SetImageHandler(nil) returns during Stop(), zero broadcasts remain in flight.
+func SetImageHandler(handler func(ImageUpdate)) {
+	imageBroadcastMu.Lock()
+	imageHandler = handler
+	imageBroadcastMu.Unlock()
+}
 
-func SetImageHandler(handler func(ImageUpdate)) { imageHandler = handler }
+func emitAction(command string) {
+	hooksMu.RLock()
+	fn := actionHandler
+	hooksMu.RUnlock()
+	if fn != nil {
+		fn(command)
+	}
+}
+
+func emitImage(update ImageUpdate) {
+	imageBroadcastMu.Lock()
+	fn := imageHandler
+	if fn != nil {
+		fn(update)
+	}
+	imageBroadcastMu.Unlock()
+}
+
+type Rect struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+
+func (r Rect) Empty() bool   { return r.Width <= 0 || r.Height <= 0 }
+func (r Rect) MinX() float64 { return r.X }
+func (r Rect) MaxX() float64 { return r.X + r.Width }
+func (r Rect) MidX() float64 { return r.X + r.Width/2 }
+func (r Rect) MinY() float64 { return r.Y }
+func (r Rect) MaxY() float64 { return r.Y + r.Height }
+func (r Rect) MidY() float64 { return r.Y + r.Height/2 }
+
+func (r Rect) ContainsPoint(p Point) bool {
+	return !r.Empty() && p.X >= r.X && p.X <= r.X+r.Width && p.Y >= r.Y && p.Y <= r.Y+r.Height
+}
+
+func (r Rect) Intersects(other Rect) bool {
+	if r.Empty() || other.Empty() {
+		return false
+	}
+	return r.X < other.X+other.Width && other.X < r.X+r.Width &&
+		r.Y < other.Y+other.Height && other.Y < r.Y+r.Height
+}
+
+func (r Rect) Equal(other Rect) bool {
+	return r.X == other.X && r.Y == other.Y && r.Width == other.Width && r.Height == other.Height
+}
+
+type Point struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+type ItemIdentity struct {
+	ID  uint32
+	PID int
+}
+
+type MoveRequest struct {
+	ID        uint32 `json:"id"`
+	PID       int    `json:"pid"`
+	Section   string `json:"section"`
+	Before    uint32 `json:"before"`
+	BeforePID int    `json:"beforePID"`
+	AtEnd     bool   `json:"atEnd"`
+	Temporary bool   `json:"temporary,omitempty"`
+}
 
 type ImageUpdate struct {
-	ID    uint32 `json:"id"`
-	PID   int    `json:"pid"`
-	Image string `json:"image"`
+	ID      uint32 `json:"id"`
+	PID     int    `json:"pid"`
+	Image   string `json:"image"`
+	Version uint64 `json:"version,omitempty"`
 }
 
 type Appearance struct {
@@ -33,6 +119,7 @@ type Appearance struct {
 	Border bool   `json:"border"`
 	Shape  string `json:"shape"`
 }
+
 type Settings struct {
 	Enabled                bool       `json:"enabled"`
 	AlwaysHidden           bool       `json:"alwaysHidden"`
@@ -55,6 +142,7 @@ type Settings struct {
 	PanelHotkey            string     `json:"panelHotkey"`
 	MenusHotkey            string     `json:"menusHotkey"`
 }
+
 type Item struct {
 	ID      uint32  `json:"id"`
 	PID     int     `json:"pid"`
@@ -67,7 +155,9 @@ type Item struct {
 	Movable bool    `json:"movable"`
 	Own     bool    `json:"own,omitempty"`
 	Toggle  bool    `json:"toggle,omitempty"`
+	Live    bool    `json:"live,omitempty"`
 }
+
 type State struct {
 	Capturing       bool   `json:"capturing"`
 	Supported       bool   `json:"supported"`
@@ -78,6 +168,7 @@ type State struct {
 	IceRunning      bool   `json:"iceRunning"`
 	BarDark         bool   `json:"barDark"`
 	AgentLayout     bool   `json:"agentLayout"`
+	ImageVersion    uint64 `json:"imageVersion,omitempty"`
 	Items           []Item `json:"items"`
 	Error           string `json:"error"`
 }
@@ -120,6 +211,7 @@ func (s Settings) Validate() error {
 	}
 	return nil
 }
+
 func Load(path string, defaults Settings) (Settings, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -133,19 +225,22 @@ func Load(path string, defaults Settings) (Settings, error) {
 	}
 	return defaults, defaults.Validate()
 }
-func Save(path string, s Settings) error {
+
+func stageSave(path string, s Settings) (string, error) {
 	if err := s.Validate(); err != nil {
-		return err
+		return "", err
 	}
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
+		return "", err
+	}
+	return localjson.Stage(path, append(data, '\n'))
+}
+
+func Save(path string, s Settings) error {
+	tmpPath, err := stageSave(path, s)
+	if err != nil {
 		return err
 	}
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	if err = os.WriteFile(path+".tmp", append(data, '\n'), 0600); err != nil {
-		return err
-	}
-	return os.Rename(path+".tmp", path)
+	return localjson.Commit(tmpPath, path)
 }

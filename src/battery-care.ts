@@ -2,8 +2,8 @@ import { appEnergy } from "../rockshinops.json";
 import { escapeHTML as e } from "./format";
 import { t } from "./i18n";
 import { appIcon, icon } from "./icons";
-import type { Battery, BatteryCare, ChargePanelSnapshot } from "./mygo";
-import { chargeManagementSwitch } from "./settings";
+import type { Battery, Care as BatteryCare, ChargePanelSnapshot } from "./mygo";
+import { chargeManagementSwitch, initialPreferencesState } from "./preferences-store";
 import type { ViewState } from "./views";
 
 export interface BatteryCareState {
@@ -229,13 +229,14 @@ function chargeOptions(state: BatteryCareState): string {
 }
 
 export function chargeManagement(state: ViewState): string {
-  const { managed, switching, disabled, hint } = chargeManagementSwitch(state);
+  const prefs = state.prefs ?? initialPreferencesState();
+  const { managed, switching, disabled, hint } = chargeManagementSwitch(prefs, state.chargeBusy);
   const panel = { ...state, snapshot: state.snapshot!, chargeBusy: state.chargeBusy || switching };
   return `<div id="charge-management" tabindex="-1">
     <div class="charge-master" aria-busy="${switching}">
       <div><span id="charge-master-label">${t("充电管理")}</span>
         <p id="charge-master-hint" class="charge-hint">${hint}</p>
-        ${state.preferencesError ? `<p class="charge-error" role="alert">${e(state.preferencesError)}</p>` : ""}
+        ${prefs.preferencesError ? `<p class="charge-error" role="alert">${e(prefs.preferencesError)}</p>` : ""}
       </div>
       <button type="button" class="switch" role="switch" data-action="toggle-charge-management" aria-checked="${managed}" aria-labelledby="charge-master-label" aria-describedby="charge-master-hint" ${disabled ? "disabled" : ""}><span></span></button>
     </div>
@@ -245,8 +246,8 @@ export function chargeManagement(state: ViewState): string {
       <div class="charge-row"><span id="energy-threshold">${t("高功耗阈值")}</span>
         <div class="charge-levels energy-threshold" role="group" aria-labelledby="energy-threshold">
           ${[t("低"), t("中"), t("高")].map((label, level) => {
-            const selected = state.energyThresholdDraft === level;
-            return `<button type="button" data-energy-threshold="${level}" data-focus-key="energy-${level}" class="${selected ? "selected" : ""}" aria-pressed="${selected}" ${state.preferences ? "" : "disabled"}>${label}</button>`;
+            const selected = prefs.draft.energyThreshold === level;
+            return `<button type="button" data-energy-threshold="${level}" data-focus-key="energy-${level}" class="${selected ? "selected" : ""}" aria-pressed="${selected}" ${prefs.preferences ? "" : "disabled"}>${label}</button>`;
           }).join("")}
         </div>
       </div>

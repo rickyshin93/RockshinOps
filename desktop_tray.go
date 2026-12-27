@@ -1,20 +1,42 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"log"
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/egoist/mygo"
 	"rockshinops/internal/localization"
+	"rockshinops/internal/metrics"
+	"rockshinops/internal/prefs"
 	"rockshinops/internal/storage"
+	"rockshinops/internal/tray"
 	"rockshinops/internal/trayimage"
 )
+
+type mygoMainTray struct {
+	tray         *mygo.Tray
+	capacityItem *mygo.MenuItem
+	activityItem *mygo.MenuItem
+	updatedItem  *mygo.MenuItem
+	chargeItem   *mygo.MenuItem
+}
+
+func (m *mygoMainTray) SetIcon(png []byte, template bool) error { return m.tray.SetIcon(png, template) }
+func (m *mygoMainTray) RestoreDefaultIcon() error               { return m.tray.SetIcon(diskIcon(), true) }
+func (m *mygoMainTray) SetTitle(title string)                   { m.tray.SetTitle(title) }
+func (m *mygoMainTray) SetToolTip(tip string)                   { m.tray.SetToolTip(tip) }
+func (m *mygoMainTray) SetCapacityLabel(label string)           { m.capacityItem.SetLabel(label) }
+func (m *mygoMainTray) SetActivityLabel(label string)           { m.activityItem.SetLabel(label) }
+func (m *mygoMainTray) SetUpdatedLabel(label string)            { m.updatedItem.SetLabel(label) }
+func (m *mygoMainTray) SetChargeVisible(visible bool) {
+	if m.chargeItem != nil && m.chargeItem.IsVisible() != visible {
+		m.chargeItem.SetVisible(visible)
+	}
+}
+func (m *mygoMainTray) Dark() bool { return m.tray.Dark() }
 
 func (d *desktop) installTray(updateItem *mygo.MenuItem) {
 	service := d.service
@@ -23,12 +45,12 @@ func (d *desktop) installTray(updateItem *mygo.MenuItem) {
 	activityItem := &mygo.MenuItem{Label: "正在采样…", Disabled: true}
 	trayItems := []*mygo.MenuItem{capacityItem, activityItem, updatedItem, mygo.Separator()}
 	awake := service.awake
-	batteryTray := chargeTray{service: service}
-	chargeItem := &mygo.MenuItem{Label: "充电管理…", Hidden: !service.Preferences().ChargeManagement, Click: func(*mygo.MenuItem, *mygo.Window) { batteryTray.toggle() }}
+	batteryTray := &chargeTray{service: service}
+	chargeItem := &mygo.MenuItem{Label: "充电管理…", Hidden: !service.currentPrefs().ChargeManagement, Click: func(*mygo.MenuItem, *mygo.Window) { batteryTray.toggle() }}
 	if awake != nil {
 		trayItems = append(trayItems, chargeItem)
 		trayItems = append(trayItems, awake.menu, awake.stopItem, &mygo.MenuItem{Label: "剪贴板历史", Click: func(*mygo.MenuItem, *mygo.Window) {
-			service.launcher.show(true)
+			service.launcher.Show(true)
 		}}, mygo.Separator())
 	}
 	trayItems = append(trayItems,
@@ -38,7 +60,7 @@ func (d *desktop) installTray(updateItem *mygo.MenuItem) {
 		&mygo.MenuItem{Label: "立即刷新", Click: func(*mygo.MenuItem, *mygo.Window) { go service.refresh(true) }},
 		mygo.Separator(), &mygo.MenuItem{Role: mygo.RoleQuit, Label: "退出 RockshinOps"},
 	)
-	tray, err := mygo.NewTray(mygo.TrayOptions{
+	statusItem, err := mygo.NewTray(mygo.TrayOptions{
 		ID: "rockshinops.storage", Icon: diskIcon(), IconIsTemplate: true,
 		Title: "—", ToolTip: localization.T("RockshinOps · 剩余可写空间"),
 		Menu: localizedMenu(trayItems),
@@ -49,194 +71,147 @@ func (d *desktop) installTray(updateItem *mygo.MenuItem) {
 	if awake != nil {
 		awake.localize()
 	}
-	batteryTray.fallback = tray
-	lastTitle := "—"
-	var lastImage []byte
-	var lastCapacityLabel, lastActivityLabel, lastUpdatedLabel, lastToolTip string
-	language := service.Preferences().Language
-	var latest trayFrame
-	paintIcon := func(frame trayFrame) {
-		if runtime.GOOS == "darwin" {
-			frame.preferences.MenuBarItems = batteryTray.paint(frame)
-		}
-		selectedTitle := menuBarTitle(frame.preferences, frame.snapshot)
-		active := awake != nil && awake.assertion != 0
-		if active {
-			selectedTitle = strings.TrimPrefix(selectedTitle+" · "+awake.menu.Label, " · ")
-		}
-		// macOS shows icons with values as one template image; elsewhere, or if drawing fails, the labeled text title.
-		image := menuBarImage(frame.preferences.MenuBarItems, frame.snapshot, active, trayimage.Battery{})
-		if image != nil && !bytes.Equal(image, lastImage) {
-			if err := tray.SetIcon(image, true); err != nil {
-				log.Printf("set menu bar image: %v", err)
-				image = nil
-			} else {
-				if lastTitle != "" {
-					tray.SetTitle("")
-				}
-				lastImage, lastTitle = image, ""
-			}
-		}
-		if image == nil && (selectedTitle != lastTitle || lastImage != nil) {
-			if lastImage != nil {
-				if err := tray.SetIcon(diskIcon(), true); err != nil {
-					log.Printf("restore menu bar icon: %v", err)
-				}
-			}
-			tray.SetTitle(selectedTitle)
-			lastImage, lastTitle = nil, selectedTitle
-		}
-		toolTip := "RockshinOps" + localization.T(" · 本机监控")
-		if selectedTitle != "" {
-			toolTip = "RockshinOps · " + selectedTitle
-		}
-		if toolTip != lastToolTip {
-			tray.SetToolTip(toolTip)
-			lastToolTip = toolTip
-		}
+	batteryTray.fallback = statusItem
+
+	var companion tray.BatteryTray
+	if runtime.GOOS == "darwin" {
+		companion = batteryTray
 	}
-	// Keep the status button and its menu stable throughout nested tracking.
-	paintLatest := func() {
-		if d.quitting || latest.sequence == 0 || menuTracking() {
-			return
-		}
-		if awake != nil && chargeItem.IsVisible() != latest.preferences.ChargeManagement {
-			chargeItem.SetVisible(latest.preferences.ChargeManagement)
-		}
-		paintIcon(latest)
-		s := latest.snapshot
-		var capacityLabel string
-		if s.Disk.CapacityError == "" {
-			title := storage.FormatCapacity(s.Disk.Volume.Available)
-			capacityLabel = localization.T("剩余 ") + title + localization.T(" / 共 ") + storage.FormatCapacity(s.Disk.Volume.Total)
-		} else {
-			capacityLabel = localization.T("容量读取失败")
-		}
-		if capacityLabel != lastCapacityLabel {
-			capacityItem.SetLabel(capacityLabel)
-			lastCapacityLabel = capacityLabel
-		}
-		var activityLabel string
-		if s.CPU.Ready && s.Memory.Error == "" {
-			activityLabel = fmt.Sprintf(localization.T("CPU %.0f%% · 内存 %s"), s.CPU.Usage, storage.FormatCapacity(s.Memory.Used))
-		} else {
-			activityLabel = localization.T("CPU / 内存采样中或不可用")
-		}
-		if activityLabel != lastActivityLabel {
-			activityItem.SetLabel(activityLabel)
-			lastActivityLabel = activityLabel
-		}
-		updatedLabel := localization.T("更新于 ") + s.UpdatedAt.Local().Format("15:04:05")
-		if updatedLabel != lastUpdatedLabel {
-			updatedItem.SetLabel(updatedLabel)
-			lastUpdatedLabel = updatedLabel
-		}
-	}
+	presenter := tray.NewPresenter(
+		service.currentPrefs().Language,
+		&mygoMainTray{
+			tray:         statusItem,
+			capacityItem: capacityItem,
+			activityItem: activityItem,
+			updatedItem:  updatedItem,
+			chargeItem:   chargeItem,
+		},
+		companion,
+		tray.Hooks{
+			DispatchMain:       mygo.RunOnMain,
+			MenuTrackingActive: menuTrackingActive,
+			MenuTrackingMain:   menuTracking,
+			LowPowerMode:       trayimage.LowPowerMode,
+			MainVisible:        service.mainVisible.Load,
+			AwakeWatching: func() bool {
+				return awake != nil && awake.watching.Load()
+			},
+			AwakeActive: func() (bool, string) {
+				if awake == nil || awake.assertion == 0 {
+					return false, ""
+				}
+				return true, awake.menu.Label
+			},
+			EvaluateAwake: func(b metrics.Battery) {
+				if awake != nil {
+					awake.evaluate(b)
+				}
+			},
+			RefreshAwake: func() {
+				if awake != nil {
+					awake.refresh()
+				}
+			},
+			ApplyLanguage: prefs.ApplyLanguage,
+			Title: func(frame tray.Frame) string {
+				return prefs.MenuBarReadings(frame.MenuBarItems, frame.Snapshot).Title()
+			},
+			ProjectBattery: func(frame tray.Frame, dark bool) tray.BatteryPlan {
+				return projectBatteryPlan(frame, dark)
+			},
+			ProjectMain: func(frame tray.Frame, items []string, awakeActive bool, awakeLabel string) tray.MainView {
+				return projectMainTray(frame, items, awake != nil, awakeActive, awakeLabel)
+			},
+			LogError: func(op string, err error) {
+				log.Printf("%s: %v", op, err)
+			},
+		},
+	)
+	d.tray = presenter
+
 	if awake != nil {
-		awake.onChange = paintLatest
+		awake.onChange = presenter.Repaint
 	}
 	if runtime.GOOS == "darwin" {
-		tray.OnAppearanceChange(paintLatest)
+		statusItem.OnAppearanceChange(presenter.Repaint)
 	}
-	var dispatchMu sync.Mutex
-	var newestSequence uint64
-	var lastDispatchedTitle, lastDispatchedLang, lastDispatchedCapErr, lastDispatchedBatErr string
-	var lastDispatchedMenuBar []string
-	var lastDispatchedExternal, lastDispatchedPresent, lastDispatchedCharging bool
-	var lastDispatchedIcon BatteryIconPreferences
-	var lastChargeManagement bool
-	var lastDispatchedAt time.Time
-	var pendingFrame trayFrame
-	var hasPendingFrame bool
-	applyFrame := func(frame trayFrame) {
-		if d.quitting || frame.sequence <= latest.sequence {
-			return
-		}
-		if language != frame.preferences.Language {
-			language = frame.preferences.Language
-			applyLanguage(language)
-		}
-		s := frame.snapshot
-		latest = frame
-		if awake != nil {
-			awake.evaluate(s.Battery)
-		}
-		paintLatest()
-	}
-	observeMenuTracking(func() {
-		if d.quitting {
-			return
-		}
-		var pending trayFrame
-		var hasPending bool
-		dispatchMu.Lock()
-		if hasPendingFrame {
-			pending, hasPending, hasPendingFrame = pendingFrame, true, false
-		}
-		dispatchMu.Unlock()
-		if hasPending {
-			applyFrame(pending)
-		}
-		if awake != nil {
-			awake.refresh()
-		}
-		paintLatest()
-	})
-	publishMain := newTrayPublisher(mygo.RunOnMain, applyFrame)
-	publish := func(frame trayFrame) {
-		title := menuBarTitle(frame.preferences, frame.snapshot)
-		now := time.Now()
-		awakeWatching := awake != nil && awake.watching.Load()
-		dispatchMu.Lock()
-		// A delayed producer must not replace a newer pending frame or its skip criteria.
-		if frame.sequence <= newestSequence {
-			dispatchMu.Unlock()
-			return
-		}
-		newestSequence = frame.sequence
-		skip := !service.mainVisible.Load() &&
-			!awakeWatching &&
-			!lastDispatchedAt.IsZero() &&
-			now.Sub(lastDispatchedAt) < 10*time.Second &&
-			!frame.snapshot.Disk.CapacityFresh &&
-			title == lastDispatchedTitle &&
-			slices.Equal(frame.preferences.MenuBarItems, lastDispatchedMenuBar) &&
-			frame.preferences.Language == lastDispatchedLang &&
-			frame.snapshot.Disk.CapacityError == lastDispatchedCapErr &&
-			frame.preferences.BatteryIcon == lastDispatchedIcon &&
-			frame.preferences.ChargeManagement == lastChargeManagement &&
-			frame.snapshot.Battery.Charging == lastDispatchedCharging &&
-			frame.snapshot.Battery.ExternalPower == lastDispatchedExternal &&
-			frame.snapshot.Battery.Present == lastDispatchedPresent &&
-			frame.snapshot.Battery.Error == lastDispatchedBatErr
-		deferred := false
-		if !skip {
-			lastDispatchedTitle = title
-			lastDispatchedMenuBar = slices.Clone(frame.preferences.MenuBarItems)
-			lastDispatchedLang = frame.preferences.Language
-			lastDispatchedCapErr = frame.snapshot.Disk.CapacityError
-			lastDispatchedIcon = frame.preferences.BatteryIcon
-			lastChargeManagement = frame.preferences.ChargeManagement
-			lastDispatchedCharging = frame.snapshot.Battery.Charging
-			lastDispatchedExternal = frame.snapshot.Battery.ExternalPower
-			lastDispatchedPresent = frame.snapshot.Battery.Present
-			lastDispatchedBatErr = frame.snapshot.Battery.Error
-			lastDispatchedAt = now
-			if menuTrackingActive() {
-				pendingFrame = frame
-				hasPendingFrame = true
-				deferred = true
-			} else {
-				hasPendingFrame = false
-			}
-		}
-		dispatchMu.Unlock()
-		if skip || deferred {
-			return
-		}
-		publishMain(frame)
-	}
+	observeMenuTracking(presenter.MenuTrackingEnded)
+
 	service.mu.Lock()
-	service.publishTray = publish
+	service.publishTray = presenter.Publish
 	service.mu.Unlock()
+}
+
+func projectBatteryPlan(frame tray.Frame, dark bool) tray.BatteryPlan {
+	items := frame.MenuBarItems
+	iconPrefs := prefs.BatteryIconPreferences{
+		Style:         frame.BatteryIcon.Style,
+		ShowPercent:   frame.BatteryIcon.ShowPercent,
+		LowPowerColor: frame.BatteryIcon.LowPowerColor,
+	}
+	index := slices.Index(items, "battery")
+	if index >= 0 && iconPrefs.Hidden() {
+		items = slices.Delete(slices.Clone(items), index, index+1)
+		index = -1
+	}
+	if index < 0 || !frame.Snapshot.Battery.Present {
+		return tray.BatteryPlan{WantItem: false, FallbackItems: items}
+	}
+	battery := prefs.MenuBarReadings([]string{"battery"}, frame.Snapshot)
+	reading := battery[0]
+	rest := slices.Delete(slices.Clone(items), index, index+1)
+	appearance := prefs.BatteryAppearance(iconPrefs, frame.Snapshot.Battery)
+	if !appearance.Template() {
+		appearance.Dark = dark
+	}
+	tip := reading.Label + reading.Value
+	if frame.ChargeManagement {
+		tip = localization.T("充电管理") + " · " + tip
+	}
+	return tray.BatteryPlan{
+		WantItem:   true,
+		BatteryKey: tray.BatteryKey{ToolTip: tip, Symbol: reading.Symbol, Appearance: appearance},
+		RenderImage: func() []byte {
+			return battery.Image(false, appearance)
+		},
+		SplitItems:    rest,
+		FallbackItems: items,
+	}
+}
+
+func projectMainTray(frame tray.Frame, items []string, hasAwake, awakeActive bool, awakeLabel string) tray.MainView {
+	readings := prefs.MenuBarReadings(items, frame.Snapshot)
+	selectedTitle := readings.Title()
+	if awakeActive {
+		selectedTitle = strings.TrimPrefix(selectedTitle+" · "+awakeLabel, " · ")
+	}
+	toolTip := "RockshinOps" + localization.T(" · 本机监控")
+	if selectedTitle != "" {
+		toolTip = "RockshinOps · " + selectedTitle
+	}
+	s := frame.Snapshot
+	var capacityLabel string
+	if s.Disk.CapacityError == "" {
+		title := storage.FormatCapacity(s.Disk.Volume.Available)
+		capacityLabel = localization.T("剩余 ") + title + localization.T(" / 共 ") + storage.FormatCapacity(s.Disk.Volume.Total)
+	} else {
+		capacityLabel = localization.T("容量读取失败")
+	}
+	var activityLabel string
+	if s.CPU.Ready && s.Memory.Error == "" {
+		activityLabel = fmt.Sprintf(localization.T("CPU %.0f%% · 内存 %s"), s.CPU.Usage, storage.FormatCapacity(s.Memory.Used))
+	} else {
+		activityLabel = localization.T("CPU / 内存采样中或不可用")
+	}
+	updatedLabel := localization.T("更新于 ") + s.UpdatedAt.Local().Format("15:04:05")
+	return tray.MainView{
+		Title:           selectedTitle,
+		Image:           readings.Image(awakeActive, trayimage.Battery{}),
+		ToolTip:         toolTip,
+		CapacityLabel:   capacityLabel,
+		ActivityLabel:   activityLabel,
+		UpdatedLabel:    updatedLabel,
+		ShowChargeItem:  frame.ChargeManagement,
+		HasAwakeFeature: hasAwake,
+	}
 }

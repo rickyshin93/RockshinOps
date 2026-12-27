@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,12 +17,19 @@ import (
 	"github.com/egoist/mygo"
 	_ "github.com/egoist/mygo/locales/zh-Hans"
 	"rockshinops/internal/appicon"
+	"rockshinops/internal/battery"
+	"rockshinops/internal/calculator"
+	"rockshinops/internal/clipboard"
 	"rockshinops/internal/devices"
+	"rockshinops/internal/diskops"
 	"rockshinops/internal/displays"
 	"rockshinops/internal/inputsource"
+	"rockshinops/internal/launcher"
 	"rockshinops/internal/localization"
 	"rockshinops/internal/menubar"
 	"rockshinops/internal/metrics"
+	"rockshinops/internal/prefs"
+	"rockshinops/internal/tray"
 )
 
 var MetricsChanged = mygo.NewEvent[metrics.Snapshot]("metricsChanged")
@@ -110,16 +118,15 @@ type Bootstrap struct {
 type System struct {
 	devices           *devices.Monitor
 	displays          *displays.Controller
-	startup           *startupSettings
-	preferences       Preferences
-	preferencesPath   string
+	configDir         string
+	prefs             *prefs.Store
+	startup           *prefs.Startup
 	mu                sync.Mutex
 	refreshMu         sync.Mutex
 	monitor           *metrics.Monitor
 	alerts            alertMonitor
-	charge            chargeController
-	capacity          capacityCache
-	appEnergy         appEnergyCache
+	charge            *battery.Controller
+	menuBar           *menubar.Manager
 	alertContext      context.Context
 	alertError        string
 	config            Config
@@ -130,38 +137,97 @@ type System struct {
 	activePage        string
 	mainInitialized   bool // Main-thread state, together with the pending navigation below.
 	pendingPage       string
-	pendingCalculator string
+	pendingCalculator []string
 	checkingUpdates   atomic.Bool
 	updates           *updateManager
-	publishTray       func(trayFrame)
+	publishTray       func(tray.Frame)
 	traySequence      uint64
-	files             fileOperations
-	launcher          *launcher
+	launcher          *launcher.Service
 	awake             *keepAwake
-	clipboard         *clipboardHistory
-	calculatorMu      sync.Mutex
-	calculatorInput   calculatorInput
+	clipboard         *clipboard.Service
+	calculator        *calculator.Engine
 	openMainWindow    func()
 }
 
+func (s *System) initPrefsStore(path string, initial prefs.Preferences, startup *prefs.Startup) {
+	s.startup = startup
+	var charge prefs.ChargeRestorer
+	if s.charge != nil {
+		charge = s.charge
+	}
+	s.prefs = prefs.NewStore(path, initial, startup, charge, prefs.Hooks{
+		CurrentSnapshot: func() metrics.Snapshot {
+			if s.monitor == nil {
+				return metrics.Snapshot{}
+			}
+			return s.monitor.Current()
+		},
+		OnChanged: func(prev, next prefs.Preferences) {
+			if next.DisplayKeys != prev.DisplayKeys && s.displays != nil {
+				s.displays.Enable(next.DisplayKeys)
+			}
+			if next.Alerts != prev.Alerts {
+				if s.monitor != nil {
+					s.monitor.SetBackgroundProcesses(next.Alerts.CPU)
+				}
+				s.mu.Lock()
+				s.alerts.resetDisabled(next.Alerts)
+				s.mu.Unlock()
+			}
+			s.mu.Lock()
+			var snap metrics.Snapshot
+			if s.monitor != nil {
+				snap = s.monitor.Current()
+			}
+			frame, publish := s.trayFrameLocked(snap, next)
+			s.mu.Unlock()
+			if publish != nil {
+				publish(frame)
+			}
+		},
+	})
+}
+
+func (s *System) currentPrefs() prefs.Preferences {
+	if s.prefs == nil {
+		return prefs.Preferences{}
+	}
+	return s.prefs.Current()
+}
+
+func (s *System) trayFrameLocked(snapshot metrics.Snapshot, p prefs.Preferences) (tray.Frame, func(tray.Frame)) {
+	s.traySequence++
+	return tray.Frame{
+		Sequence:         s.traySequence,
+		Language:         p.Language,
+		MenuBarItems:     slices.Clone(p.MenuBarItems),
+		ChargeManagement: p.ChargeManagement,
+		BatteryIcon: tray.BatteryIconConfig{
+			Style:         p.BatteryIcon.Style,
+			ShowPercent:   p.BatteryIcon.ShowPercent,
+			LowPowerColor: p.BatteryIcon.LowPowerColor,
+		},
+		Snapshot: snapshot,
+	}, s.publishTray
+}
+
 func (s *System) setMainVisible(visible bool) {
-	s.mainVisible.Store(visible)
 	s.mu.Lock()
-	page := s.activePage
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	s.mainVisible.Store(visible)
 	if s.monitor != nil {
-		s.monitor.SetActive(visible || s.chargeVisible.Load())
+		s.monitor.SetActive(visible)
 	}
 	if s.devices != nil {
-		s.devices.SetActive(visible && page == "devices")
+		s.devices.SetActive(visible && s.activePage == "devices")
 	}
 }
 
 func (s *System) SetActivePage(page string) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	prev := s.activePage
 	s.activePage = page
-	s.mu.Unlock()
 	visible := s.mainVisible.Load()
 	if s.monitor != nil {
 		s.monitor.SetSensorsDetailed(page == "sensors")
@@ -201,27 +267,31 @@ func (s *System) broadcastPage(page string) {
 
 func (s *System) sendCalculatorOpened(expression string) error {
 	if s.mainInitialized {
-		return CalculatorOpened.Broadcast(expression)
+		return calculator.Opened.Broadcast(expression)
 	}
-	s.pendingCalculator = expression
+	s.pendingPage = ""
+	s.pendingCalculator = append(s.pendingCalculator, expression)
 	return nil
 }
 
-func (s *System) flushPendingOpen() {
-	s.mainInitialized = true
-	page, calc := s.pendingPage, s.pendingCalculator
-	s.pendingPage, s.pendingCalculator = "", ""
-	if page != "" {
-		s.broadcastPage(page)
+func (s *System) flushPendingOpen(window *mygo.Window) {
+	if window == nil || window.IsDestroyed() {
+		return
 	}
-	if calc != "" {
-		if err := CalculatorOpened.Broadcast(calc); err != nil {
+	s.mainInitialized = true
+	page, expressions := s.pendingPage, s.pendingCalculator
+	s.pendingPage, s.pendingCalculator = "", nil
+	for _, expression := range expressions {
+		if err := calculator.Opened.Broadcast(expression); err != nil {
 			log.Printf("open calculator: %v", err)
 		}
 	}
+	if page != "" {
+		s.broadcastPage(page)
+	}
 }
 
-func (s *System) Initialize() Bootstrap {
+func (s *System) Initialize(ctx context.Context) Bootstrap {
 	if s.machineReady != nil {
 		<-s.machineReady
 	}
@@ -237,7 +307,11 @@ func (s *System) Initialize() Bootstrap {
 	for _, display := range mygo.Screen.Displays() {
 		info.Displays = append(info.Displays, DisplayInfo{Name: display.Label, Width: display.Bounds.Width, Height: display.Bounds.Height, Scale: display.ScaleFactor, Primary: display.Primary})
 	}
-	mygo.RunOnMain(s.flushPendingOpen)
+	mygo.RunOnMain(func() {
+		if ctx.Err() == nil {
+			s.flushPendingOpen(mygo.CallerWindow(ctx))
+		}
+	})
 	return Bootstrap{Info: info, Snapshot: snapshot, History: s.monitor.History()}
 }
 func (s *System) Refresh() metrics.Snapshot { return s.refresh(true) }
@@ -267,13 +341,15 @@ func (s *System) HideWindow(ctx context.Context) { mygo.CallerWindow(ctx).Hide()
 func (s *System) refresh(force bool) metrics.Snapshot {
 	s.refreshMu.Lock()
 	snapshot := s.monitor.Refresh(force)
+	p := s.currentPrefs()
+	goal := 0
+	if s.charge != nil {
+		goal = s.charge.Sample(snapshot.Battery, p.Alerts.Charged)
+	}
 	s.mu.Lock()
-	notifyCharge := s.preferences.Alerts.Charged
-	s.mu.Unlock()
-	goal := s.charge.sample(snapshot.Battery, notifyCharge)
-	s.mu.Lock()
-	frame, publish := s.trayFrameLocked(snapshot)
-	if enabled := s.preferences.Alerts; enabled != (AlertPreferences{}) {
+	p = s.currentPrefs()
+	frame, publish := s.trayFrameLocked(snapshot, p)
+	if enabled := p.Alerts; enabled != (prefs.AlertPreferences{}) {
 		s.alerts.goal = goal
 		for _, notice := range s.alerts.check(enabled, &s.config, snapshot, s.monitor.Processes()) {
 			ctx := s.alerts.begin(s.alertContext, notice.ID)
@@ -282,7 +358,7 @@ func (s *System) refresh(force bool) metrics.Snapshot {
 	}
 	s.mu.Unlock()
 	if s.chargeVisible.Load() {
-		if err := ChargePanelChanged.Broadcast(true); err != nil {
+		if err := battery.ChargePanelChanged.Broadcast(true); err != nil {
 			log.Printf("update charge panel: %v", err)
 		}
 	}
@@ -299,7 +375,7 @@ func (s *System) refresh(force bool) metrics.Snapshot {
 }
 
 func (s *System) sampleUntil(ctx context.Context, interval time.Duration, initialForce bool) {
-	powerChanges, stop := watchPowerSource()
+	powerChanges, stop := battery.WatchPowerSource()
 	defer stop()
 	s.refresh(initialForce)
 	ticker := time.NewTicker(interval)
@@ -329,12 +405,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	configDir, err = migrateConfigDirectory(configDir)
+	configDir, err = prefs.MigrateConfigDirectory(configDir)
 	if err != nil {
 		log.Fatal(err)
 	}
 	preferencesPath := filepath.Join(configDir, "preferences.json")
-	preferences, err := readPreferences(preferencesPath, cfg.defaultPreferences())
+	preferences, err := prefs.Read(preferencesPath, cfg.defaultPreferences())
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -347,7 +423,7 @@ func main() {
 		targets[i] = target
 	}
 	machineReady := make(chan struct{})
-	service := &System{devices: devices.NewMonitor(time.Duration(cfg.DeviceRefreshSeconds) * time.Second), config: cfg, preferences: preferences, preferencesPath: preferencesPath, machineReady: machineReady, monitor: metrics.NewMonitor(metrics.Options{
+	service := &System{devices: devices.NewMonitor(time.Duration(cfg.DeviceRefreshSeconds) * time.Second), configDir: configDir, config: cfg, machineReady: machineReady, monitor: metrics.NewMonitor(metrics.Options{
 		Interval:               time.Duration(cfg.MetricsIntervalSeconds) * time.Second,
 		DiskInterval:           time.Duration(cfg.SampleIntervalSeconds) * time.Second,
 		ProcessInterval:        time.Duration(cfg.ProcessIntervalSeconds) * time.Second,
@@ -356,12 +432,18 @@ func main() {
 	}), info: AppInfo{Version: mygo.App.Version(), LocalUpdates: usesLocalUpdates(), RefreshSeconds: cfg.MetricsIntervalSeconds,
 		DiskRefreshSeconds: cfg.SampleIntervalSeconds, ProcessRefreshSeconds: cfg.ProcessIntervalSeconds,
 		HistorySeconds: cfg.HistorySeconds, ScanTargets: targets, PowerAssertionRefreshSeconds: cfg.PowerAssertionIntervalSeconds}}
+	quitCoord := &quitCoordinator{}
 	if !service.info.LocalUpdates {
-		service.updates = newUpdateManager(filepath.Join(configDir, "updater.json"), nil, func() { mygo.App.Relaunch() })
+		service.updates = newUpdateManager(filepath.Join(configDir, "updater.json"), nil, func() {
+			quitCoord.requestRelaunch(func() { mygo.App.Relaunch(service.updates.relaunchArgs()...) })
+		})
 		service.updates.setCheckInterval(time.Duration(cfg.UpdateIntervalSeconds) * time.Second)
 	}
-	service.charge.device = nativeChargeDevice{min: cfg.CustomChargeMinimum, helperCheckSeconds: cfg.PowerAssertionIntervalSeconds}
-	service.charge.enabled = preferences.ChargeManagement
+	batteryCfg := cfg.batteryConfig()
+	service.charge = battery.NewController(battery.NewNativeAdapter(batteryCfg, awakeAppRunning), batteryCfg, preferences.ChargeManagement)
+	service.displays = displays.New(cfg.DisplayStepPercent, time.Duration(cfg.DeviceRefreshSeconds)*time.Second)
+	service.calculator = calculator.NewEngine(configDir, cfg.CalculatorFormat)
+	service.initPrefsStore(preferencesPath, preferences, prefs.NewStartup(configDir))
 	service.monitor.SetBackgroundProcesses(preferences.Alerts.CPU)
 	service.monitor.SetSensorsDetailed(false)
 	service.devices.SetActive(false)
@@ -373,36 +455,96 @@ func main() {
 		close(machineReady)
 	}()
 	configureUpdateClient(service)
-	service.displays = displays.New(cfg.DisplayStepPercent, time.Duration(cfg.DeviceRefreshSeconds)*time.Second)
-	service.startup = newStartupSettings(configDir)
-	service.launcher, err = newLauncher(filepath.Join(configDir, "launcher.json"),
-		launcherPrefs{Enabled: cfg.Launcher.DefaultEnabled, Files: cfg.Launcher.DefaultFiles, Shortcut: cfg.Launcher.DefaultShortcut[runtime.GOOS], Appearance: cfg.Launcher.DefaultAppearance},
-		home, cfg.Launcher)
+	service.clipboard = clipboard.NewService(filepath.Join(configDir, "clipboard"), cfg.ClipboardHistory, clipboard.Hooks{
+		MenuTrackingActive: menuTrackingActive,
+		PanelVersion:       func() uint64 { return service.launcher.PanelVersion() },
+		IsLauncherPanel:    func(w *mygo.Window) bool { return w == service.launcher.Panel() },
+	})
+	service.launcher, err = launcher.New(filepath.Join(configDir, "launcher.json"),
+		launcher.Prefs{Enabled: cfg.Launcher.DefaultEnabled, Files: cfg.Launcher.DefaultFiles, Shortcut: cfg.Launcher.DefaultShortcut[runtime.GOOS], Appearance: cfg.Launcher.DefaultAppearance},
+		home, cfg.Launcher, launcher.Deps{
+			ConnectionTimeoutSeconds: cfg.ConnectionTimeoutSeconds,
+			Present:                  presentWindow,
+			Clipboard:                service.clipboard,
+			Calculator:               service.calculator,
+			Devices:                  service.devices,
+			AwakeRunning: func() (bool, bool) {
+				if service.awake == nil {
+					return false, false
+				}
+				var running bool
+				mygo.RunOnMain(func() { running = service.awake.assertion != 0 })
+				return true, running
+			},
+			AwakeToggle: func(expectRunning bool) error {
+				if service.awake == nil {
+					return errors.New(localization.T("无法保持唤醒"))
+				}
+				var err error
+				mygo.RunOnMain(func() {
+					switch {
+					case expectRunning != (service.awake.assertion != 0):
+						err = errors.New(localization.T("操作已变化，请重新搜索。"))
+					case expectRunning:
+						err = service.awake.endSession()
+					default:
+						err = service.awake.start(0)
+					}
+				})
+				return err
+			},
+			TerminateProcess:     service.TerminateProcess,
+			TerminatePortProcess: service.TerminatePortProcess,
+			OpenCalculator: func(expression string) error {
+				if service.openMainWindow != nil {
+					service.openMainWindow()
+				}
+				return service.sendCalculatorOpened(expression)
+			},
+		})
 	if err != nil {
 		log.Fatal(err)
 	}
-	service.launcher.usage = loadLauncherUsage(configDir, cfg.Launcher)
-	var btWarming atomic.Bool
-	service.launcher.prewarmBluetooth = func() {
-		if service.devices == nil || !btWarming.CompareAndSwap(false, true) {
-			return
-		}
-		defer btWarming.Store(false)
-		bt, err := service.devices.PairedBluetooth()
-		if err != nil {
-			return
-		}
-		service.launcher.bluetooth.Store(&bt)
-	}
+	service.launcher.LoadUsage(configDir)
 	if runtime.GOOS == "darwin" {
-		service.charge.power.load(filepath.Join(configDir, "battery-power-mode.json"))
-		store := clipboardStore{dir: filepath.Join(configDir, "clipboard"), config: cfg.ClipboardHistory}
-		service.clipboard = &clipboardHistory{store: store}
-		if err := mygo.Protocol.Handle(clipboardPreviewScheme, store); err != nil {
-			log.Fatal(err)
+		service.charge.LoadPowerMode(filepath.Join(configDir, "battery-power-mode.json"))
+		if h := service.clipboard.Handler(); h != nil {
+			if err := mygo.Protocol.Handle(clipboard.PreviewScheme, h); err != nil {
+				log.Fatal(err)
+			}
 		}
 	}
+	service.menuBar = menubar.NewManager(cfg.MenuBarManager, configDir)
+	menuBarIPC := service.menuBar.IPC()
+	batteryIPC := battery.NewService(service.charge, battery.ServiceDeps{
+		CurrentBattery:  func() metrics.Battery { return service.monitor.Current().Battery },
+		EnergyThreshold: func() int { return service.prefs.Current().EnergyThreshold },
+		TriggerRefresh:  func() { service.refresh(false) },
+		OpenChargeSettings: func() {
+			if service.openMainWindow != nil {
+				service.openMainWindow()
+			}
+			service.queueOrBroadcastPage("energy")
+		},
+	})
+	devicesIPC := devices.NewService(service.devices, service.displays, func() error {
+		_, err := menuBarIPC.MenuBarPermission("accessibility")
+		return err
+	})
+	storageIPC := diskops.NewService(diskops.Config{
+		ScanTargets:             targets,
+		CleanupIdleDays:         cfg.CleanupIdleDays,
+		CleanupDownloadMinBytes: cfg.CleanupDownloadMinBytes,
+	})
 	mygo.Bind(service)
+	mygo.BindAs("Preferences", service.prefs.IPC())
+	mygo.BindAs("Battery", batteryIPC)
+	mygo.BindAs("Devices", devicesIPC)
+	mygo.BindAs("MenuBar", menuBarIPC)
+	mygo.BindAs("Calculator", service.calculator.IPC())
+	mygo.BindAs("Storage", storageIPC)
+	mygo.BindAs("Clipboard", service.clipboard.IPC())
+	mygo.BindAs("Launcher", service.launcher.IPC())
 	if err := mygo.Protocol.Handle(appicon.Scheme, appicon.Handler()); err != nil {
 		log.Fatal(err)
 	}
@@ -414,30 +556,28 @@ func main() {
 	mygo.App.WhenReady(func() {
 		if service.updates != nil {
 			if !mygo.IsDev() {
-				service.updates.resumeCharge(&service.charge, func() error {
-					prefs := service.Preferences()
-					prefs.ChargeManagement = true
-					_, err := service.SavePreferences(prefs)
+				service.updates.resumeCharge(service.charge, func() error {
+					p := service.prefs.Current()
+					p.ChargeManagement = true
+					_, err := service.prefs.Save(p)
 					return err
 				})
 			}
 			service.updates.start()
 		}
-		service.charge.loadLimit(filepath.Join(configDir, "charge-limit.json"))
+		service.charge.LoadLimit(filepath.Join(configDir, "charge-limit.json"))
 		ctx, cancel := context.WithCancel(context.Background())
 		service.alertContext = ctx
-		observePasteTargets()
+		service.clipboard.ObservePasteTargets()
 		if preferences.DisplayKeys {
 			service.displays.Enable(true)
 		}
-		openedAtLogin := mygo.App.WasOpenedAtLogin() || hasLoginLaunchEvent()
-		applyLanguage(preferences.Language)
+		openedAtLogin := mygo.App.WasOpenedAtLogin() || prefs.HasLoginLaunchEvent()
+		prefs.ApplyLanguage(preferences.Language)
 		localization.SetLanguage(mygo.App.Locale())
-		service.startup.initialize(cfg.DefaultOpenAtLogin)
-		if service.clipboard != nil {
-			service.clipboard.setRecording(true)
-		}
-		service.calculatorInput.selectKeyboard = inputsource.UseSystemKeyboard
+		service.startup.Initialize(cfg.DefaultOpenAtLogin)
+		service.clipboard.SetRecording(true)
+		service.calculator.SetKeyboardSelector(inputsource.UseSystemKeyboard)
 		desk := &desktop{service: service, dock: setDockVisible, present: presentWindow}
 		observeAppHide(func() {
 			if desk.quitting || desk.mainWin == nil || !desk.mainWin.IsVisible() {
@@ -471,8 +611,8 @@ func main() {
 				}
 			})
 		})
-		startMenuBar(cfg.MenuBarManager, filepath.Dir(preferencesPath))
-		service.launcher.start()
+		service.menuBar.Start(cfg.MenuBarManager)
+		service.launcher.Start()
 		mygo.App.SetMenu(localizedMenu([]*mygo.MenuItem{
 			{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
 				{Role: mygo.RoleAbout},
@@ -498,45 +638,60 @@ func main() {
 			awake.syncWatching()
 		}
 		desk.installTray(updateItem())
-		refreshOwnMenuBarItems()
+		service.menuBar.RefreshOwnItems()
 		mygo.App.OnLocaleChanged(func(language string) {
 			localization.SetLanguage(language)
-			if runtime.GOOS == "darwin" {
-				if _, err := menubar.Native("localize", menuBarStrings()); err != nil {
-					log.Printf("localize menu bar: %v", err)
-				}
-			}
+			service.menuBar.Localize()
 			if awake != nil {
 				awake.localize()
 			}
 			go service.refresh(true)
 		})
-		mygo.App.OnBeforeQuit(func(event *mygo.QuitEvent) {
+		notifyAwakeQuitCanceled := func() {
 			if awake != nil {
-				if err := awake.endSession(); err != nil {
-					if !event.SessionEnding {
-						event.PreventDefault()
-						awakeMenuError("无法结束保持唤醒", err)
-						return
-					}
-					log.Printf("stop keeping awake on quit: %v", err)
-				}
+				awakeMenuError("合盖保持唤醒已停止", awake.consumeCanceledQuitNotice())
 			}
-			if err := service.charge.finish(service.updates); err != nil {
-				log.Printf("finish battery charge session: %v", err)
-				if !event.SessionEnding && !service.confirmChargeQuit(err) {
-					event.PreventDefault()
-					return
+		}
+		registerQuitLifecycle(mygo.App, quitCoord, beforeQuitHooks{
+			endAwake: func() error {
+				if awake == nil {
+					return nil
+				}
+				return awake.releaseLidForQuit()
+			},
+			onAwakeError: func(err error) { awakeMenuError("无法结束保持唤醒", err) },
+			finishCharge: func() error {
+				return service.charge.Finish(service.updates.chargeHandoff())
+			},
+			persistPendingCharge: service.charge.PersistPendingOnForcedExit,
+			confirmChargeQuit:    service.confirmChargeQuit,
+			onQuitCanceled: func() {
+				service.updates.cancelRelaunch()
+				notifyAwakeQuitCanceled()
+			},
+			stopMenuBar:       service.menuBar.StopForQuit,
+			retriggerQuit:     mygo.App.Quit,
+			retriggerRelaunch: func() { mygo.App.Relaunch(service.updates.relaunchArgs()...) },
+			finishShutdown:    desk.markQuitting,
+		}, func() {
+			desk.cancelQuit()
+			service.updates.cancelRelaunch()
+			service.charge.Reopen()
+			if service.menuBar.Stopped() {
+				service.menuBar.Start(cfg.MenuBarManager)
+			}
+			notifyAwakeQuitCanceled()
+		}, func() {
+			if awake != nil {
+				if err := awake.endSessionOnFinalQuit(); err != nil {
+					log.Printf("stop keeping awake on quit: %v", err)
 				}
 			}
 			desk.beginQuit()
 			service.displays.Stop()
 			service.devices.Stop()
-			if service.clipboard != nil {
-				service.clipboard.setRecording(false)
-			}
+			service.clipboard.SetRecording(false)
 			cancel()
-			_, _ = menubar.Native("stop", nil)
 		})
 		mygo.App.OnActivate(desk.activate)
 		verifyAwake := func() {
@@ -547,12 +702,12 @@ func main() {
 		mygo.Power.OnLockScreen(verifyAwake)
 		mygo.Power.OnUnlockScreen(verifyAwake)
 		mygo.Power.OnResume(func() {
-			service.launcher.resumeIndexing()
+			service.launcher.ResumeIndexing()
 			service.displays.Invalidate()
 			verifyAwake()
 			go service.refresh(true)
 		})
-		service.launcher.prewarmPanel()
+		service.launcher.PrewarmPanel()
 		go service.sampleUntil(ctx, time.Duration(cfg.MetricsIntervalSeconds)*time.Second, !openedAtLogin)
 	})
 	if err := mygo.App.Run(); err != nil {
@@ -588,4 +743,231 @@ func localizedMenu(items []*mygo.MenuItem) *mygo.Menu {
 	}
 	bind(items)
 	return mygo.NewMenu(items)
+}
+
+type quitCoordinator struct {
+	mu          sync.Mutex
+	attempt     uint64
+	relaunch    bool
+	confirmed   bool
+	deferring   bool
+	retriggered bool
+}
+
+func (q *quitCoordinator) requestRelaunch(relaunchFn func()) {
+	q.mu.Lock()
+	q.relaunch = true
+	q.mu.Unlock()
+	if relaunchFn != nil {
+		relaunchFn()
+	}
+}
+
+func (q *quitCoordinator) isConfirmed() bool {
+	if q == nil {
+		return false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.confirmed
+}
+
+func (q *quitCoordinator) markConfirmed() {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	q.confirmed = true
+	q.mu.Unlock()
+}
+
+func (q *quitCoordinator) setDeferring(deferring bool) {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	q.deferring = deferring
+	q.mu.Unlock()
+}
+
+func (q *quitCoordinator) consumeDeferral() bool {
+	if q == nil {
+		return false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	deferred := q.deferring
+	q.deferring = false
+	return deferred
+}
+
+func (q *quitCoordinator) cancel() {
+	if q == nil {
+		return
+	}
+	q.mu.Lock()
+	q.attempt++
+	q.relaunch = false
+	q.confirmed = false
+	q.deferring = false
+	q.retriggered = false
+	q.mu.Unlock()
+}
+
+func (q *quitCoordinator) onMenuBarStopped(quitFn, relaunchFn func()) func(string) {
+	var attempt uint64
+	if q != nil {
+		q.mu.Lock()
+		attempt = q.attempt
+		q.mu.Unlock()
+	}
+	return func(restoreErr string) {
+		if restoreErr != "" {
+			log.Printf("restore menu bar temporary item on quit: %s", restoreErr)
+		}
+		retry := quitFn
+		if q != nil {
+			q.mu.Lock()
+			if q.attempt != attempt || q.retriggered {
+				q.mu.Unlock()
+				return
+			}
+			// Only MyGo's matching OnQuitCanceled consumes our PreventDefault.
+			q.retriggered = true
+			if q.relaunch && relaunchFn != nil {
+				retry = relaunchFn
+			}
+			q.mu.Unlock()
+		}
+		if retry != nil {
+			retry()
+		}
+	}
+}
+
+// runQuitCanceled rolls back quit/relaunch transaction state when MyGo aborts Quit (for example
+// because another listener or window OnClose prevented exit), while ignoring the self-initiated
+// PreventDefault used to wait for asynchronous menu-bar restoration.
+func runQuitCanceled(coord *quitCoordinator, onCanceled func()) {
+	if coord.consumeDeferral() {
+		return
+	}
+	coord.cancel()
+	if onCanceled != nil {
+		onCanceled()
+	}
+}
+
+type beforeQuitHooks struct {
+	endAwake             func() error
+	onAwakeError         func(error)
+	finishCharge         func() error
+	persistPendingCharge func() error
+	confirmChargeQuit    func(error) bool
+	onQuitCanceled       func()
+	stopMenuBar          func(sessionEnding bool, onDone func(restoreErr string)) (pending bool, restoreErr string)
+	retriggerQuit        func()
+	retriggerRelaunch    func()
+	finishShutdown       func()
+}
+
+// runBeforeQuit executes the app's pre-quit transaction.
+//   - All cancelable checks (Keep Awake, Battery Charge restoration & confirmation) run once
+//     BEFORE irreversible MenuBar teardown begins (N-P1-02).
+//   - On ordinary quit (!sessionEnding), if menu-bar temporary-icon restoration or in-flight
+//     synthetic-input compensation is still running off the main thread, it calls preventDefault()
+//     so the AppKit run loop stays alive and re-triggers Quit (or Relaunch if an update relaunch
+//     initiated the quit, N-P1-01) once teardown finishes.
+type quitLifecycleRegistrar interface {
+	OnBeforeQuit(func(*mygo.QuitEvent)) func()
+	OnQuitCanceled(func()) func()
+	OnQuit(func()) func()
+}
+
+// registerQuitLifecycle binds cancelable quit preparation to OnBeforeQuit, rollback of external
+// cancellations to OnQuitCanceled, and irreversible service/tray/context shutdown exclusively to
+// OnQuit (which runs once after all cancelable OnBeforeQuit/OnClose/OnWillQuit hooks succeed, or
+// after SessionEnding).
+func registerQuitLifecycle(app quitLifecycleRegistrar, coord *quitCoordinator, before beforeQuitHooks, onExternalCancel, onFinalQuit func()) {
+	app.OnBeforeQuit(func(event *mygo.QuitEvent) {
+		runBeforeQuit(coord, before, event.SessionEnding, event.PreventDefault)
+	})
+	app.OnQuitCanceled(func() {
+		runQuitCanceled(coord, onExternalCancel)
+	})
+	app.OnQuit(func() {
+		if onFinalQuit != nil {
+			onFinalQuit()
+		}
+	})
+}
+
+func runBeforeQuit(coord *quitCoordinator, h beforeQuitHooks, sessionEnding bool, preventDefault func()) {
+	// R16-P1-2: Always guard elevated lid override release on EVERY OnBeforeQuit pass (including
+	// re-triggered Quit after async stopMenuBar wait), so if a new lid session was authorized during
+	// the async wait and fails to restore system sleep, Quit is still safely prevented and alerted!
+	if h.endAwake != nil {
+		if err := h.endAwake(); err != nil {
+			if !sessionEnding {
+				coord.cancel()
+				if h.onQuitCanceled != nil {
+					h.onQuitCanceled()
+				}
+				preventDefault()
+				if h.onAwakeError != nil {
+					h.onAwakeError(err)
+				}
+				return
+			}
+			log.Printf("stop keeping awake on quit: %v", err)
+		}
+	}
+	if !coord.isConfirmed() {
+		if h.finishCharge != nil {
+			if err := h.finishCharge(); err != nil {
+				log.Printf("finish battery charge session: %v", err)
+				if !sessionEnding && (h.confirmChargeQuit == nil || !h.confirmChargeQuit(err)) {
+					coord.cancel()
+					if h.onQuitCanceled != nil {
+						h.onQuitCanceled()
+					}
+					preventDefault()
+					return
+				}
+				// Persist any unresolved in-flight helper write on BOTH OS session end AND user-confirmed
+				// "Quit Anyway" so the next launch probes the helper queue and preserves Original recovery.
+				if h.persistPendingCharge != nil {
+					if persistErr := h.persistPendingCharge(); persistErr != nil {
+						log.Printf("persist pending battery charge on forced exit: %v", persistErr)
+						// R11-P1-1: On user-confirmed Quit Anyway, never silently proceed past a disk
+						// persistence failure — surface the error explicitly and allow cancelling Quit!
+						if !sessionEnding && (h.confirmChargeQuit == nil || !h.confirmChargeQuit(persistErr)) {
+							coord.cancel()
+							if h.onQuitCanceled != nil {
+								h.onQuitCanceled()
+							}
+							preventDefault()
+							return
+						}
+					}
+				}
+			}
+		}
+		coord.markConfirmed()
+	}
+	if h.stopMenuBar != nil {
+		pending, restoreErr := h.stopMenuBar(sessionEnding, coord.onMenuBarStopped(h.retriggerQuit, h.retriggerRelaunch))
+		if restoreErr != "" {
+			log.Printf("restore menu bar temporary item on quit: %s", restoreErr)
+		}
+		if pending && !sessionEnding {
+			coord.setDeferring(true)
+			preventDefault()
+			return
+		}
+		coord.setDeferring(false)
+	}
+	if h.finishShutdown != nil {
+		h.finishShutdown()
+	}
 }

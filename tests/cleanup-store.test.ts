@@ -15,12 +15,12 @@ let cancels = 0;
 beforeAll(() => {
   (globalThis as any).mygo = { callWith: async (method: string) => {
     switch (method) {
-      case "System.ScanCleanup": return pending.promise;
-      case "System.CleanupProgress":
+      case "Storage.ScanCleanup": return pending.promise;
+      case "Storage.CleanupProgress":
         if (failed) throw Error("poll failed");
         return { category: "Cache", completed, total: 3 };
-      case "System.CancelCleanupScan": cancels++; return cancel.promise;
-      case "System.RevealCleanupItem": return reveal.promise;
+      case "Storage.CancelCleanupScan": cancels++; return cancel.promise;
+      case "Storage.RevealCleanupItem": return reveal.promise;
       default: throw Error(method);
     }
   } };

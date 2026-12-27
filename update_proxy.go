@@ -71,10 +71,7 @@ func (t macUpdateTransport) RoundTrip(req *http.Request) (*http.Response, error)
 func updateTransport(s *System, resolve func(*url.URL) (*url.URL, error)) *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = func(req *http.Request) (*url.URL, error) {
-		s.mu.Lock()
-		enabled := s.preferences.UpdateUseSystemProxy
-		s.mu.Unlock()
-		if enabled {
+		if s.currentPrefs().UpdateUseSystemProxy {
 			return resolve(req.URL)
 		}
 		return http.ProxyFromEnvironment(req)

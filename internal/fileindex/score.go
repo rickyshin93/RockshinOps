@@ -10,11 +10,11 @@ import (
 // initials, substring, then letters in order. Shorter names win within a tier;
 // 0 is no match. It does not allocate, as it runs for every indexed name.
 func Score(q, lower, name []byte) int {
-	return scoreASCII(q, lower, name, 0, true)
+	return scoreASCII(q, lower, name, 0, true, bytes.IndexByte(q, ' ') < 0)
 }
 
-// scoreLower is the SIMD fast path when lower is already guaranteed lower-case.
-func scoreLower(q, lower, name []byte, minRaw int) int {
+// scoreLower is the fast path when lower is already guaranteed lower-case.
+func scoreLower(q, lower, name []byte, minRaw int, noSpace bool) int {
 	if len(q) == 0 {
 		return 0
 	}
@@ -33,7 +33,11 @@ func scoreLower(q, lower, name []byte, minRaw int) int {
 		}
 		return 900 - min(utf8.RuneCount(lower), 99)
 	}
-	if !inOrderLower(q, lower) {
+	if noSpace {
+		if !inOrderLowerNoSpace(q, lower) {
+			return 0
+		}
+	} else if !inOrderLower(q, lower) {
 		return 0
 	}
 	length := min(utf8.RuneCount(lower), 99)
@@ -78,9 +82,9 @@ func scoreLower(q, lower, name []byte, minRaw int) int {
 
 // scoreASCII handles names that contain ASCII upper-case bytes stored without a
 // folded copy.
-func scoreASCII(q, lower, name []byte, minRaw int, fold bool) int {
+func scoreASCII(q, lower, name []byte, minRaw int, fold, noSpace bool) int {
 	if !fold {
-		return scoreLower(q, lower, name, minRaw)
+		return scoreLower(q, lower, name, minRaw, noSpace)
 	}
 	if len(q) == 0 {
 		return 0
@@ -100,7 +104,11 @@ func scoreASCII(q, lower, name []byte, minRaw int, fold bool) int {
 		}
 		return 900 - min(utf8.RuneCount(lower), 99)
 	}
-	if !inOrderFold(q, lower) {
+	if noSpace {
+		if !inOrderFoldNoSpace(q, lower) {
+			return 0
+		}
+	} else if !inOrderFold(q, lower) {
 		return 0
 	}
 	length := min(utf8.RuneCount(lower), 99)
@@ -221,7 +229,54 @@ func isLower(c byte) bool { return 'a' <= c && c <= 'z' }
 func isUpper(c byte) bool { return 'A' <= c && c <= 'Z' }
 func isAlnum(c byte) bool { return isLower(c) || isUpper(c) || '0' <= c && c <= '9' }
 
-// inOrderLower uses SIMD bytes.IndexByte for guaranteed lower-case names.
+// inOrderLowerNoSpace scans backwards from the end of s and q with a
+// remaining-length bound (si >= qi), rejecting prefix-sharing mismatches in a
+// few register comparisons without per-character IndexByte call overhead.
+func inOrderLowerNoSpace(q, s []byte) bool {
+	si := len(s) - 1
+	qi := len(q) - 1
+	if si < qi {
+		return false
+	}
+	for ; qi >= 0; qi-- {
+		c := q[qi]
+		for si >= qi && s[si] != c {
+			si--
+		}
+		if si < qi {
+			return false
+		}
+		si--
+	}
+	return true
+}
+
+func inOrderFoldNoSpace(q, s []byte) bool {
+	si := len(s) - 1
+	qi := len(q) - 1
+	if si < qi {
+		return false
+	}
+	for ; qi >= 0; qi-- {
+		c := q[qi]
+		if 'a' <= c && c <= 'z' {
+			for si >= qi && s[si]|0x20 != c {
+				si--
+			}
+		} else {
+			for si >= qi && s[si] != c {
+				si--
+			}
+		}
+		if si < qi {
+			return false
+		}
+		si--
+	}
+	return true
+}
+
+// inOrderLower handles queries that contain spaces (skipped during subsequence checks).
 func inOrderLower(q, s []byte) bool {
 	j := 0
 	for _, c := range q {

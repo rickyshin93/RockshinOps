@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"rockshinops/internal/localization"
+	"rockshinops/internal/localjson"
 	"rockshinops/internal/metrics"
 )
 
@@ -117,7 +118,7 @@ func (a *keepAwake) configure() error {
 	if err := rules.validate(); err != nil {
 		return err
 	}
-	if err := writeLocalJSON(a.path, rules); err != nil {
+	if err := localjson.Write(a.path, rules); err != nil {
 		return err
 	}
 	a.rules = rules

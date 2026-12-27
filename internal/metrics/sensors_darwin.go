@@ -62,7 +62,7 @@ func hidTemperatures() ([]hidReading, bool) {
 	defer C.lo_free(unsafe.Pointer(items))
 	result := make([]hidReading, 0, int(count))
 	for _, item := range unsafe.Slice(items, int(count)) {
-		result = append(result, hidReading{C.GoString(&item.name[0]), float64(item.celsius), item.valid != 0})
+		result = append(result, hidReading{internCString(&item.name[0], len(item.name)), float64(item.celsius), item.valid != 0})
 	}
 	return result, true
 }

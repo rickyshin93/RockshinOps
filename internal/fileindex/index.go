@@ -729,7 +729,7 @@ func (ix *Index) refresh(ctx context.Context, idx int32, abs, rel string, seen m
 	ix.mu.Lock()
 	// A hidden ancestor can be browsed to reach an included folder, but its
 	// own files are still outside the index's configured scope.
-	excludedAncestor := ix.entries[idx].flags&flagHidden != 0 && ix.skip(rel, pathBase(rel))
+	excludedAncestor := idx != 0 && ix.entries[idx].flags&flagHidden != 0 && !slices.Contains(ix.included, rel)
 	ix.forEachChild(idx, func(c int32) bool {
 		name := ix.nameOf(c)
 		for next < len(items) && items[next].name != string(name) {
@@ -771,9 +771,9 @@ func (ix *Index) refresh(ctx context.Context, idx int32, abs, rel string, seen m
 				removed = append(removed, c)
 				return true
 			}
-			if it.mod != sp.mod || stamp.nsec != sp.nsec {
+			if it.mod != sp.mod || stamp != sp.dirStamp {
 				changed = append(changed, folder{idx: c, abs: filepath.Join(abs, it.name), rel: join(rel, it.name)})
-				sp.mod, sp.nsec = it.mod, stamp.nsec
+				sp.mod, sp.dirStamp = it.mod, stamp
 			}
 		} else {
 			e.mod = it.mod
@@ -799,15 +799,30 @@ func (ix *Index) refresh(ctx context.Context, idx int32, abs, rel string, seen m
 		if it.name == "" {
 			continue
 		}
-		if (it.dir != 0 || excludedAncestor) && ix.skip(join(rel, it.name), it.name) {
+		if it.dir == 0 {
+			if !excludedAncestor {
+				ix.add(idx, it.name, it.mod, 0)
+			}
 			continue
 		}
-		if it.dir != 0 {
-			c := ix.add(idx, it.name, it.mod, flagDir)
-			ix.dirSpans[ix.entries[c].mod].dirStamp = out.dirs[it.dir-1]
-			fresh = append(fresh, folder{idx: c, abs: filepath.Join(abs, it.name), rel: join(rel, it.name)})
+		childRel := join(rel, it.name)
+		flags := uint8(flagDir)
+		if excludedAncestor || ix.skip(childRel, it.name) {
+			// Rebuild only the hidden route to an included directory that reappeared.
+			if !slices.ContainsFunc(ix.included, func(inc string) bool {
+				return childRel == inc || strings.HasPrefix(inc, childRel+"/")
+			}) {
+				continue
+			}
+			flags |= flagHidden
+		}
+		c := ix.add(idx, it.name, it.mod, flags)
+		ix.dirSpans[ix.entries[c].mod].dirStamp = out.dirs[it.dir-1]
+		child := folder{idx: c, abs: filepath.Join(abs, it.name), rel: childRel}
+		if flags&flagHidden != 0 {
+			changed = append(changed, child)
 		} else {
-			ix.add(idx, it.name, it.mod, 0)
+			fresh = append(fresh, child)
 		}
 	}
 	ix.mu.Unlock()
@@ -822,6 +837,19 @@ func (ix *Index) refresh(ctx context.Context, idx int32, abs, rel string, seen m
 type candidate struct {
 	idx   int32
 	score int
+}
+
+type searchScoreCache struct {
+	gen   uint16
+	slots [512]struct {
+		offset uint32
+		gen    uint16
+		score  uint16 // one above the actual score
+	}
+}
+
+var searchScoreCachePool = sync.Pool{
+	New: func() any { return new(searchScoreCache) },
 }
 
 // Search returns the best matches for query, best first. The last word of
@@ -842,104 +870,134 @@ func (ix *Index) Search(query string, limit int) []Match {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
 	n := len(ix.entries)
-	parts := min(runtime.GOMAXPROCS(0), max(1, n/4096))
+	parts := min(runtime.GOMAXPROCS(0), max(1, n/32768))
 	best := make([][]candidate, parts)
 	var globalFloor atomic.Int32
 	var wg sync.WaitGroup
 	qLen := len(q)
-	for p := range parts {
-		wg.Go(func() {
-			top := make([]candidate, 0, min(limit, 32))
-			// Compacted entries can share a name. Its score depends only on
-			// that name and the query. Path and recency still rank each entry.
-			var scores [2048]struct {
-				offset uint32
-				score  uint16 // one above the actual score, with zero marking an empty slot
+	scanPart := func(p int) {
+		top := make([]candidate, 0, min(limit, 32))
+		// Compacted entries can share a name. Its score depends only on
+		// that name and the query. Path and recency still rank each entry.
+		cache := searchScoreCachePool.Get().(*searchScoreCache)
+		cache.gen++
+		if cache.gen == 0 {
+			clear(cache.slots[:])
+			cache.gen = 1
+		}
+		gen := cache.gen
+		defer searchScoreCachePool.Put(cache)
+
+		q0 := q[0]
+		entries := ix.entries
+		names := ix.names
+		start := int32(p * n / parts)
+		end := int32((p + 1) * n / parts)
+		localFloor := 0
+		for i := start; i < end; i++ {
+			e := &entries[i]
+			if e.flags&(flagDeleted|flagHidden) != 0 {
+				continue
 			}
-			q0 := q[0]
-			entries := ix.entries
-			start := int32(p * n / parts)
-			end := int32((p + 1) * n / parts)
-			localFloor := 0
-			for i := start; i < end; i++ {
-				e := &entries[i]
-				if e.flags&(flagDeleted|flagHidden) != 0 {
-					continue
+			if int(e.nameLen) < qLen && e.flags&(flagFolded|flagSpelled) == 0 {
+				continue
+			}
+			floor := localFloor
+			if (i & 63) == 0 {
+				if gf := int(globalFloor.Load()); gf > floor {
+					floor = gf
+					localFloor = gf
 				}
-				if int(e.nameLen) < qLen && e.flags&(flagFolded|flagSpelled) == 0 {
-					continue
-				}
-				floor := localFloor
-				if (i & 63) == 0 {
-					if gf := int(globalFloor.Load()); gf > floor {
-						floor = gf
-						localFloor = gf
-					}
-				}
-				minRaw := 0
-				if floor > 30 {
-					minRaw = floor - 30
-				}
-				if minRaw >= 700 && e.flags&flagSpelled == 0 {
-					lower := ix.lowerOf(i)
-					if len(lower) < qLen {
-						continue
-					}
-					if e.flags&flagUpper == 0 {
-						if lower[0] != q0 {
-							continue
-						}
-					} else if asciiLower(lower[0]) != q0 {
-						continue
-					}
-				}
-				var s int
-				if e.flags&flagSharedName == 0 || minRaw >= 700 {
-					s = ix.scoreMin(i, q, minRaw)
+			}
+			minRaw := 0
+			if floor > 30 {
+				minRaw = floor - 30
+			}
+			if minRaw >= 700 && e.flags&flagSpelled == 0 {
+				var lower []byte
+				if e.flags&flagFolded == 0 {
+					lower = names[e.name : e.name+uint32(e.nameLen)]
 				} else {
-					cached := &scores[e.name%uint32(len(scores))]
-					if cached.score == 0 || cached.offset != e.name {
-						cached.offset, cached.score = e.name, uint16(ix.scoreMin(i, q, 0)+1)
+					lower = ix.lowerOf(i)
+				}
+				if len(lower) < qLen {
+					continue
+				}
+				if e.flags&flagUpper == 0 {
+					if lower[0] != q0 {
+						continue
 					}
-					s = int(cached.score) - 1
-				}
-				if s == 0 {
+				} else if asciiLower(lower[0]) != q0 {
 					continue
 				}
-				// Maximum possible final score is s + 30 (recency <= 30, depth penalty <= 0, hidden <= 0).
-				// Strict inequality preserves tie-breaking by entry index.
-				if floor > 0 && s+30 < floor {
-					continue
+			}
+			var s int
+			if e.flags&flagSharedName == 0 || minRaw >= 700 {
+				if e.flags&(flagFolded|flagSpelled|flagUpper) == 0 {
+					name := names[e.name : e.name+uint32(e.nameLen)]
+					s = scoreLower(q, name, name, minRaw, true)
+				} else {
+					s = ix.scoreMin(i, q, minRaw)
 				}
-				depth, hidden, ok := ix.above(i, folders)
-				if !ok {
-					continue
+			} else {
+				cached := &cache.slots[e.name&uint32(len(cache.slots)-1)]
+				if cached.gen != gen || cached.offset != e.name {
+					var sc int
+					if e.flags&(flagFolded|flagSpelled|flagUpper) == 0 {
+						name := names[e.name : e.name+uint32(e.nameLen)]
+						sc = scoreLower(q, name, name, 0, true)
+					} else {
+						sc = ix.scoreMin(i, q, 0)
+					}
+					cached.offset, cached.gen, cached.score = e.name, gen, uint16(sc+1)
 				}
-				s += recency(now-int64(ix.modified(e))) - min(depth, 10)
-				if hidden {
-					s -= hiddenPenalty
-				}
-				if floor > 0 && s < floor {
-					continue
-				}
-				top = insert(top, candidate{i, s}, limit)
-				if len(top) == limit && top[limit-1].score > localFloor {
-					localFloor = top[limit-1].score
-					for {
-						cur := globalFloor.Load()
-						if int32(localFloor) <= cur {
-							break
-						}
-						if globalFloor.CompareAndSwap(cur, int32(localFloor)) {
-							break
-						}
+				s = int(cached.score) - 1
+			}
+			if s == 0 {
+				continue
+			}
+			// Maximum possible final score is s + 30 (recency <= 30, depth penalty <= 0, hidden <= 0).
+			// Strict inequality preserves tie-breaking by entry index.
+			if floor > 0 && s+30 < floor {
+				continue
+			}
+			depth, hidden, ok := ix.above(i, folders)
+			if !ok {
+				continue
+			}
+			s += recency(now-int64(ix.modified(e))) - min(depth, 10)
+			if hidden {
+				s -= hiddenPenalty
+			}
+			if floor > 0 && s < floor {
+				continue
+			}
+			top = insert(top, candidate{i, s}, limit)
+			if len(top) == limit && top[limit-1].score > localFloor {
+				localFloor = top[limit-1].score
+				for {
+					cur := globalFloor.Load()
+					if int32(localFloor) <= cur {
+						break
+					}
+					if globalFloor.CompareAndSwap(cur, int32(localFloor)) {
+						break
 					}
 				}
 			}
-			best[p] = top
-		})
+		}
+		best[p] = top
 	}
-	wg.Wait()
+	if parts == 1 {
+		scanPart(0)
+	} else {
+		for p := 1; p < parts; p++ {
+			part := p
+			wg.Go(func() { scanPart(part) })
+		}
+		scanPart(0)
+		wg.Wait()
+	}
 	var all []candidate
 	for _, top := range best {
 		for _, c := range top {
@@ -982,10 +1040,17 @@ func (ix *Index) above(i int32, words [][]byte) (depth int, hidden, ok bool) {
 func (ix *Index) scoreMin(i int32, q []byte, minRaw int) int {
 	e := &ix.entries[i]
 	fold := e.flags&flagUpper != 0
-	if e.flags&flagSpelled == 0 {
-		return scoreASCII(q, ix.lowerOf(i), ix.nameOf(i), minRaw, fold)
+	name := ix.names[e.name : e.name+uint32(e.nameLen)]
+	lower := name
+	if e.flags&flagFolded != 0 {
+		start := e.name + uint32(e.nameLen)
+		length := uint32(binary.LittleEndian.Uint16(ix.names[start:]))
+		lower = ix.names[start+2 : start+2+length]
 	}
-	best := scoreASCII(q, ix.lowerOf(i), ix.nameOf(i), minRaw, fold)
+	if e.flags&flagSpelled == 0 {
+		return scoreASCII(q, lower, name, minRaw, fold, true)
+	}
+	best := scoreASCII(q, lower, name, minRaw, fold, true)
 	if minRaw <= 1000-pinyinPenalty {
 		sp := ix.spelledAt[i]
 		if py := scorePinyinEncoded(q, ix.spelledData[sp.off:sp.off+uint32(sp.size)], int(sp.count)); py > best {

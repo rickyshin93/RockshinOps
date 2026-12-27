@@ -2,7 +2,7 @@ import { toggleAllAppFiles, reconcileAppFiles } from "./app-selection";
 import { escapeHTML as e } from "./format";
 import { appIcon, icon } from "./icons";
 import { t } from "./i18n";
-import { System, type AppReview, type FileOutcome, type InstalledApp } from "./mygo";
+import { Storage, type AppReview, type FileOutcome, type InstalledApp } from "./mygo";
 import { invalidateSpace } from "./space-store";
 
 const state = {
@@ -18,7 +18,7 @@ async function showInstalled() {
   if (state.busy) return;
   Object.assign(state, { installed: true, review: null, selection: [], busy: true, message: "", outcome: null });
   notify(true);
-  try { state.apps = await System.installedApps(); }
+  try { state.apps = await Storage.installedApps(); }
   catch (error) { state.apps = null; state.message = String(error); }
   finally { state.busy = false; notify(); }
 }
@@ -30,11 +30,11 @@ async function reviewApp(path: string) {
   Object.assign(state, { review: null, selection: [], busy: true, searching: true, message: "", outcome: null });
   notify(true);
   try {
-    const quick = await System.reviewAppQuick(path);
-    if (epoch !== reviewEpoch) { await System.cancelAppReview(quick.reviewId); return; }
+    const quick = await Storage.reviewAppQuick(path);
+    if (epoch !== reviewEpoch) { await Storage.cancelAppReview(quick.reviewId); return; }
     state.review = quick;
     notify(true);
-    const review = await System.reviewApp(path, quick.reviewId);
+    const review = await Storage.reviewApp(path, quick.reviewId);
     if (epoch !== reviewEpoch) return;
     state.review = review;
     state.selection = reconcileAppFiles(review.files.map(file => file.path), state.selection, selectAll);
@@ -53,7 +53,7 @@ async function stopSearch() {
   if (!state.searching || !state.review) return;
   const epoch = ++reviewEpoch;
   try {
-    await System.cancelAppReview(state.review.reviewId);
+    await Storage.cancelAppReview(state.review.reviewId);
     if (epoch === reviewEpoch) state.message = t("已停止搜索，仅保留常见位置的首批项目。");
   } catch (error) {
     if (epoch === reviewEpoch) state.message = String(error);
@@ -80,7 +80,7 @@ async function removeFiles() {
   Object.assign(state, { busy: true, message: "", outcome: null });
   notify();
   try {
-    const outcome = await System.removeAppFiles(review.reviewId, selection);
+    const outcome = await Storage.removeAppFiles(review.reviewId, selection);
     state.outcome = outcome;
     if (outcome.succeeded.length > 0) {
       invalidateSpace();
@@ -90,7 +90,7 @@ async function removeFiles() {
     state.review = outcome.failed.length ? { ...review, files: review.files.filter(file => !removed.has(file.path)) } : null;
     if (!state.review) {
       state.apps = null;
-      state.apps = await System.installedApps();
+      state.apps = await Storage.installedApps();
     }
   } catch (error) { state.message = String(error); }
   finally { state.busy = false; notify(true); }

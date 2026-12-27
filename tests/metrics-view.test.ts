@@ -73,6 +73,19 @@ test("Windows does not report a time-to-full estimate from battery life remainin
   expect(view("energy", sample, "darwin")).toContain(t("估算中"));
 });
 
+test("Energy names a system power source only when it supplied a reading", () => {
+  const sample = (powerTelemetry: string, systemWatts: number | null) => ({
+    battery: { present: true, percent: 72, minutes: -1, systemWatts, powerTelemetry },
+    topCPU: [], powerAssertions: { items: [] },
+  });
+  for (const platform of ["windows", "linux", "darwin"]) {
+    expect(view("energy", sample("", null), platform)).not.toContain("AppleSmartBattery");
+  }
+  expect(view("energy", sample("AppleSmartBattery", null))).not.toContain("PowerTelemetryData.SystemLoad");
+  expect(view("energy", sample("AppleSmartBattery", 0))).toContain("PowerTelemetryData.SystemLoad");
+  expect(view("energy", sample("AppleSMC", 8))).toContain("PSTR");
+});
+
 test("the GPU page names only the collector that supplied the reading", () => {
   for (const [platform, source] of [["windows", "NVIDIA SMI"], ["linux", "AMD sysfs"], ["linux", "NVIDIA SMI"]] as const) {
     const html = view("gpu", { gpu: { available: true, name: "Test", usage: 20, memory: 1e9, source } }, platform);

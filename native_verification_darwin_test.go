@@ -11,9 +11,11 @@ import (
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 	"github.com/egoist/mygo"
+	"rockshinops/internal/launcher"
 	"rockshinops/internal/localization"
 	"rockshinops/internal/menubar"
 	"rockshinops/internal/metrics"
+	"rockshinops/internal/prefs"
 	"rockshinops/internal/storage"
 )
 
@@ -106,14 +108,13 @@ func runNativeVerification() {
 	mygo.App.OnWindowAllClosed(func() {})
 	var completed bool
 	mygo.App.WhenReady(func() {
-		applyLanguage("en")
+		prefs.ApplyLanguage("en")
 		localization.SetLanguage(mygo.App.Locale())
 		s := &System{
-			preferences:     Preferences{Language: "en", MenuBarItems: []string{"disk"}, BatteryIcon: testBatteryIcon},
-			preferencesPath: filepath.Join(os.Getenv("HOME"), "preferences.json"),
-			awake:           newKeepAwake([]int{15, 60}, 15),
+			awake: newKeepAwake([]int{15, 60}, 15),
 			monitor: metrics.NewMonitor(metrics.Options{Interval: time.Second, DiskInterval: time.Second,
 				ProcessInterval: time.Second, HistorySeconds: 60, PowerAssertionInterval: time.Second})}
+		s.initPrefsStore(filepath.Join(os.Getenv("HOME"), "preferences.json"), prefs.Preferences{Language: "en", MenuBarItems: []string{"disk"}, BatteryIcon: testBatteryIcon}, nil)
 		s.monitor.SetSensorsDetailed(false)
 		s.setMainVisible(false)
 		d := &desktop{service: s, dock: func(bool) {}, present: showInactive}
@@ -152,18 +153,18 @@ func verifyDesktop(ctx context.Context, d *desktop, item objc.ID) {
 			strings.Contains(capacity, storage.FormatCapacity(volume.Available)) &&
 			strings.Contains(capacity, storage.FormatCapacity(volume.Total)), "incorrect disk capacity: %s", snapshot.Disk.CapacityError)
 		image := button.Send(objc.RegisterName("image"))
-		requireNative(tip == "RockshinOps · "+menuBarTitle(s.Preferences(), snapshot) &&
+		requireNative(tip == "RockshinOps · "+prefs.MenuBarReadings(s.prefs.Current().MenuBarItems, snapshot).Title() &&
 			image != 0 && objc.Send[bool](image, objc.RegisterName("isTemplate")) &&
 			nativeText(button, "title") == "", "wrong status button image or tooltip")
 		postMenuNotificationObject("NSMenuDidBeginTrackingNotification", menu)
 		s.mu.Lock()
-		older, publish := s.trayFrameLocked(snapshot)
+		older, publish := s.trayFrameLocked(snapshot, s.prefs.Current())
 		s.mu.Unlock()
-		prefs := s.Preferences()
-		prefs.MenuBarItems = []string{"cpu"}
-		prefs.Language = "zh"
-		prefs.ChargeManagement = true
-		_, err := s.SavePreferences(prefs)
+		p := s.prefs.Current()
+		p.MenuBarItems = []string{"cpu"}
+		p.Language = "zh"
+		p.ChargeManagement = true
+		_, err := s.prefs.Save(p)
 		requireNative(err == nil, "save tray settings: %v", err)
 		publish(older) // A sample taken before SavePreferences can arrive after it.
 		requireNative(nativeText(button, "toolTip") == tip, "menu updated while tracking")
@@ -171,12 +172,12 @@ func verifyDesktop(ctx context.Context, d *desktop, item objc.ID) {
 	})
 	waitNative("deferred menu update", func() bool {
 		menu = item.Send(objc.RegisterName("menu"))
-		return chargeMenuVisible(menu) && nativeText(button, "toolTip") == "RockshinOps · "+menuBarTitle(s.Preferences(), snapshot) &&
+		return chargeMenuVisible(menu) && nativeText(button, "toolTip") == "RockshinOps · "+prefs.MenuBarReadings(s.prefs.Current().MenuBarItems, snapshot).Title() &&
 			strings.HasPrefix(menuLabel(menu, 0), "剩余 ") && strings.HasPrefix(menuLabel(menu, 2), "更新于 ")
 	})
-	prefs := s.Preferences()
-	prefs.ChargeManagement = false
-	_, err := s.SavePreferences(prefs)
+	p := s.prefs.Current()
+	p.ChargeManagement = false
+	_, err := s.prefs.Save(p)
 	requireNative(err == nil, "disable charging controls: %v", err)
 	waitNative("hide charging controls", func() bool {
 		menu = item.Send(objc.RegisterName("menu"))
@@ -187,7 +188,7 @@ func verifyDesktop(ctx context.Context, d *desktop, item objc.ID) {
 	waitNative("first open", func() bool { return d.mainWin != nil && d.mainWin.IsVisible() && s.mainVisible.Load() })
 	mygo.RunOnMain(func() {
 		first = d.mainWin
-		s.flushPendingOpen()
+		s.flushPendingOpen(first)
 		objc.ID(first.NativeHandle()).Send(objc.RegisterName("performClose:"), objc.ID(0))
 		timer = d.reclaimTimer
 		requireNative(!first.IsVisible() && !s.mainVisible.Load() && d.mainWin == first && timer != nil, "close did not hide and retain main window")
@@ -279,39 +280,68 @@ func sendLauncherEvent(registration uint32) {
 func verifyShortcuts() {
 	const key = "Ctrl+Alt+Shift+F18"
 	const other = "Ctrl+Alt+Shift+F19"
-	prefs := launcherPrefs{Enabled: true, Shortcut: key}
-	l, err := newLauncher(filepath.Join(os.Getenv("HOME"), "launcher.json"), prefs, "", LauncherConfig{})
+	prefs := launcher.Prefs{Enabled: true, Shortcut: key}
+	l, err := launcher.New(filepath.Join(os.Getenv("HOME"), "launcher.json"), prefs, "", launcher.Config{}, launcher.Deps{Present: showInactive})
 	requireNative(err == nil, "launcher: %v", err)
-	l.present = showInactive
-	l.start()
+	l.Start()
 	registered := mygo.GlobalShortcut.IsRegistered
-	requireNative(l.lastError == "" && registered(key) && l.panel.Load() == nil, "register %s: %s", key, l.lastError)
+	requireNative(l.LastError() == "" && registered(key) && l.Panel() == nil, "register %s: %s", key, l.LastError())
 	reordered := prefs
 	reordered.Shortcut = "Shift+Ctrl+Alt+F18"
-	_, err = l.set(reordered)
+	_, err = l.SetPrefs(reordered)
 	requireNative(err == nil && registered(key), "saving the same shortcut in another modifier order: %v", err)
 	sendLauncherEvent(1)
-	panel := l.panel.Load()
-	requireNative(panel != nil && panel.IsVisible() && l.panelVisible.Load(), "hotkey did not show Launcher")
+	panel := l.Panel()
+	requireNative(panel != nil && panel.IsVisible() && l.PanelVisible(), "hotkey did not show Launcher")
 	sendLauncherEvent(1)
-	requireNative(!panel.IsVisible() && !l.panelVisible.Load(), "second hotkey did not hide Launcher")
+	requireNative(!panel.IsVisible() && !l.PanelVisible(), "second hotkey did not hide Launcher")
 
 	prefs.Shortcut = other
-	_, err = l.set(prefs)
+	_, err = l.SetPrefs(prefs)
 	requireNative(err == nil && !registered(key) && registered(other), "switch shortcut: %v", err)
 	sendLauncherEvent(1)
 	requireNative(!panel.IsVisible(), "old binding opened Launcher after rebind")
 
-	owner := menubar.Settings{Enabled: true, ToggleHotkey: key}
-	err = registerMenuBarHotkeys(owner)
-	requireNative(err == nil, "claim menu shortcut: %v", err)
-	current, err := l.set(reordered)
+	// Exercise production menubar.Engine hotkey lifecycle (Start, SaveSettings, conflict rollback, Stop)
+	// directly against real Carbon mygo.GlobalShortcut without creating real NSStatusItem UI.
+	mbDir, err := os.MkdirTemp("", "rockshinops-mb-hotkeys-*")
+	requireNative(err == nil, "menubar temp dir: %v", err)
+	defer os.RemoveAll(mbDir)
+	baseMB := menubar.Settings{
+		Enabled:                false,
+		UsePanel:               true,
+		Divider:                "none",
+		RehideDelay:            5,
+		HoverDelay:             0.2,
+		TemporaryRevealSeconds: 5,
+		RevealCheckInterval:    0.5,
+		CaptureTimeoutSeconds:  2,
+		Light:                  menubar.Appearance{Tint: "none", Shape: "none", Color: "#000000"},
+		Dark:                   menubar.Appearance{Tint: "none", Shape: "none", Color: "#000000"},
+	}
+	mbEngine := menubar.NewEngine(baseMB, filepath.Join(mbDir, "menu-bar.json"), nativeHotkeyTestDriver{}, nativeHotkeyLayoutStore{}, menubar.MyGoHotkeyRegistrar())
+	mbEngine.Start(baseMB)
+
+	owner := baseMB
+	owner.Enabled = true
+	owner.ToggleHotkey = key
+	err = mbEngine.SaveSettings(owner)
+	requireNative(err == nil && registered(key), "claim menu shortcut via Engine: %v", err)
+	current, err := l.SetPrefs(reordered)
 	requireNative(err != nil && current.Shortcut == other && registered(key) && registered(other), "failed rebind lost the active shortcut")
-	unregisterMenuBarHotkeys(owner)
-	err = registerMenuBarHotkeys(menubar.Settings{Enabled: true, ToggleHotkey: key, SearchHotkey: key})
+
+	disabledMB := baseMB
+	err = mbEngine.SaveSettings(disabledMB)
+	requireNative(err == nil && !registered(key), "disable menu shortcuts via Engine: %v", err)
+
+	dupMB := owner
+	dupMB.SearchHotkey = key
+	err = mbEngine.SaveSettings(dupMB)
 	requireNative(err != nil && !registered(key), "duplicate menu keys left a partial registration")
-	conflict := menubar.Settings{Enabled: true, ToggleHotkey: key, SearchHotkey: other}
-	err = registerMenuBarHotkeys(conflict)
+
+	conflict := owner
+	conflict.SearchHotkey = other
+	err = mbEngine.SaveSettings(conflict)
 	requireNative(err != nil && !registered(key) && registered(other), "conflicting registration leaked or lost a shortcut: %v", err)
 	sendLauncherEvent(2)
 	requireNative(panel.IsVisible(), "rebound shortcut lost after conflict")
@@ -319,13 +349,113 @@ func verifyShortcuts() {
 	requireNative(!panel.IsVisible(), "Launcher close did not hide the panel")
 
 	prefs.Enabled = false
-	_, err = l.set(prefs)
+	_, err = l.SetPrefs(prefs)
 	requireNative(err == nil && !registered(other), "disable shortcut: %v", err)
 	sendLauncherEvent(2)
 	requireNative(!panel.IsVisible(), "stale shortcut opened Launcher")
-	err = registerMenuBarHotkeys(conflict)
-	requireNative(err == nil && registered(key) && registered(other), "menu hotkeys: %v", err)
-	unregisterMenuBarHotkeys(conflict)
-	requireNative(!registered(key) && !registered(other), "leaked menu hotkeys")
-	fmt.Println("native: Carbon F18 → F19, conflict rollback, launcher toggle, disable and menu rebind passed")
+
+	err = mbEngine.SaveSettings(conflict)
+	requireNative(err == nil && registered(key) && registered(other), "menu hotkeys via Engine: %v", err)
+	mbEngine.Stop()
+	requireNative(!registered(key) && !registered(other), "Engine.Stop leaked committed menu hotkeys")
+
+	// R7-P2-07 & R8-P2-10: Real Carbon registrar check for old shortcut enabled -> conflicting single-key
+	// SaveSettings (ONLY conflicting key F19, eliminating Go map iteration ambiguity) -> Stop during
+	// F18 rollback -> assert exact event sequence [conflict:F19 -> rollback-stop:F18 -> unreg:F18].
+	var stopEngine *menubar.Engine
+	rollbackReg := &stopOnRollbackCarbonRegistrar{
+		base:     menubar.MyGoHotkeyRegistrar(),
+		watchKey: key,
+		onWatch:  func() { stopEngine.Stop() },
+	}
+	stopEngine = menubar.NewEngine(baseMB, filepath.Join(mbDir, "menu-bar-rollback-stop.json"), nativeHotkeyTestDriver{}, nativeHotkeyLayoutStore{}, rollbackReg)
+	stopEngine.Start(baseMB)
+	err = stopEngine.SaveSettings(owner)
+	requireNative(err == nil && registered(key), "claim initial menu shortcut for rollback-Stop test: %v", err)
+	prefs.Enabled = true
+	prefs.Shortcut = other
+	_, err = l.SetPrefs(prefs)
+	requireNative(err == nil && registered(other), "re-claim launcher conflict shortcut: %v", err)
+	rollbackConflict := owner
+	rollbackConflict.ToggleHotkey = other
+	rollbackReg.arm()
+	err = stopEngine.SaveSettings(rollbackConflict)
+	requireNative(err != nil && !registered(key) && registered(other), "R7-P2-07: Stop during Carbon hotkey rollback leaked %s", key)
+	requireNative(rollbackReg.conflictKey == other && rollbackReg.rollbackStopHit && rollbackReg.unregAfterStop,
+		"R8-P2-10: Carbon rollback-Stop sequence did not exercise real rollback path (conflict=%q hit=%v unreg=%v)",
+		rollbackReg.conflictKey, rollbackReg.rollbackStopHit, rollbackReg.unregAfterStop)
+	prefs.Enabled = false
+	_, err = l.SetPrefs(prefs)
+	requireNative(err == nil && !registered(other), "cleanup launcher shortcut: %v", err)
+	fmt.Println("native: Carbon F18 → F19, conflict rollback, launcher toggle, disable and Engine menu rebind/Stop/rollback-Stop passed")
 }
+
+type stopOnRollbackCarbonRegistrar struct {
+	base            menubar.HotkeyRegistrar
+	watchKey        string
+	onWatch         func()
+	armed           bool
+	conflictKey     string
+	rollbackStopHit bool
+	unregAfterStop  bool
+}
+
+func (r *stopOnRollbackCarbonRegistrar) arm() { r.armed = true }
+
+func (r *stopOnRollbackCarbonRegistrar) Register(key string, fn func()) error {
+	if r.armed && key == r.watchKey && r.conflictKey != "" && !r.rollbackStopHit {
+		r.rollbackStopHit = true
+		r.onWatch()
+	}
+	err := r.base.Register(key, fn)
+	if r.armed && err != nil && r.conflictKey == "" {
+		r.conflictKey = key
+	}
+	return err
+}
+
+func (r *stopOnRollbackCarbonRegistrar) Unregister(key string) {
+	if r.rollbackStopHit && key == r.watchKey {
+		r.unregAfterStop = true
+	}
+	r.base.Unregister(key)
+}
+
+type nativeHotkeyLayoutStore struct{}
+
+func (nativeHotkeyLayoutStore) Load() menubar.LayoutData {
+	return menubar.LayoutData{Sections: map[string]string{}}
+}
+func (nativeHotkeyLayoutStore) Save(menubar.LayoutData) {}
+
+type nativeHotkeyTestDriver struct{}
+
+func (nativeHotkeyTestDriver) Capabilities() menubar.Capabilities {
+	return menubar.Capabilities{Supported: true, Accessibility: true, ControlActive: true}
+}
+func (nativeHotkeyTestDriver) ApplyUI(menubar.Settings, map[string]string, menubar.UIToken) error { return nil }
+func (nativeHotkeyTestDriver) RevokeInput(uint64, uint64, bool)                                   {}
+func (nativeHotkeyTestDriver) StopUI(uint64)                                                      {}
+func (nativeHotkeyTestDriver) LocalizeUI(map[string]string)                                       {}
+func (nativeHotkeyTestDriver) RequestPermission(string) error                                     { return nil }
+func (nativeHotkeyTestDriver) SetMenusHidden(bool, menubar.UIToken)                               {}
+func (nativeHotkeyTestDriver) CollapseUI(menubar.UIToken)                                         {}
+func (nativeHotkeyTestDriver) ShowPanel(bool, []menubar.Item, string, uint64, uint64, menubar.UIToken) {
+}
+func (nativeHotkeyTestDriver) ReconcilePanel([]menubar.Item, string, uint64, uint64, uint64) {}
+func (nativeHotkeyTestDriver) DismissPanel(menubar.UIToken)                                  {}
+func (nativeHotkeyTestDriver) ArmRehide(menubar.UIToken)                                     {}
+func (nativeHotkeyTestDriver) CancelRehide(menubar.UIToken)                                  {}
+func (nativeHotkeyTestDriver) ScheduleTemporaryCheck(time.Duration, uint64, uint64)          {}
+func (nativeHotkeyTestDriver) CancelTemporaryCheck(uint64)                                   {}
+func (nativeHotkeyTestDriver) SetToggleTooltip(string)                                       {}
+func (nativeHotkeyTestDriver) ShowAlert(string, uint64)                                      {}
+func (nativeHotkeyTestDriver) PressedMouseButtons() bool                                     { return false }
+func (nativeHotkeyTestDriver) VisibleWindowIDs(int) map[uint32]bool                          { return nil }
+func (nativeHotkeyTestDriver) TemporaryMenuVisible(int, menubar.Rect, map[uint32]bool, bool, bool) bool {
+	return false
+}
+func (nativeHotkeyTestDriver) UpdatePanelButtonImage(uint32, int, string, uint64, uint64) {}
+func (nativeHotkeyTestDriver) PruneCachedImages([]menubar.ItemIdentity, uint64)   {}
+func (nativeHotkeyTestDriver) WindowServer() menubar.WindowServerPort             { return nil }
+func (nativeHotkeyTestDriver) Agent() menubar.AgentPort                           { return nil }

@@ -47,9 +47,12 @@ func BenchmarkParseAndAttachConnectionMetrics(b *testing.B) {
 	b.ResetTimer()
 	for b.Loop() {
 		samples, err := parseConnectionMetrics(strings.NewReader(input), 10*time.Second)
-		if err != nil || len(samples) != 500 {
-			b.Fatalf("parse metrics: %v / %d", err, len(samples))
+		if err != nil {
+			b.Fatal(err)
 		}
-		attachConnectionMetrics(items, samples)
+		if len(samples.frame1) != 500 {
+			b.Fatalf("got %d sockets", len(samples.frame1))
+		}
+		samples.attachAndRelease(items)
 	}
 }

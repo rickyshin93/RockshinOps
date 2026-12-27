@@ -9,20 +9,21 @@ import (
 
 func TestFavoritePortsPersistWithoutChangingSettings(t *testing.T) {
 	dir := t.TempDir()
-	service := &System{preferencesPath: filepath.Join(dir, "preferences.json")}
+	prefsPath := filepath.Join(dir, "preferences.json")
+	service := &System{configDir: dir}
 	initial, err := service.FavoritePorts()
 	if err != nil || len(initial) != 0 || initial == nil {
 		t.Fatalf("first run: %v %v", initial, err)
 	}
 	settings := []byte(`{"language":"zh","menuBarItems":["disk"]}`)
-	if err := os.WriteFile(service.preferencesPath, settings, 0600); err != nil {
+	if err := os.WriteFile(prefsPath, settings, 0600); err != nil {
 		t.Fatal(err)
 	}
 	want := []int{3000, 5432}
 	if _, err := service.SaveFavoritePorts([]int{5432, 3000}); err != nil {
 		t.Fatal(err)
 	}
-	restarted := &System{preferencesPath: service.preferencesPath}
+	restarted := &System{configDir: dir}
 	got, err := restarted.FavoritePorts()
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("restart: %v %v", got, err)
@@ -43,7 +44,7 @@ func TestFavoritePortsPersistWithoutChangingSettings(t *testing.T) {
 	if err != nil || len(got) != 0 || got == nil {
 		t.Fatalf("empty favorites: %v %v", got, err)
 	}
-	after, err := os.ReadFile(service.preferencesPath)
+	after, err := os.ReadFile(prefsPath)
 	if err != nil || string(after) != string(settings) {
 		t.Fatalf("unrelated settings changed: %s %v", after, err)
 	}
@@ -51,7 +52,7 @@ func TestFavoritePortsPersistWithoutChangingSettings(t *testing.T) {
 
 func TestFavoritePortsReportsCorruptFileAndSaveFailure(t *testing.T) {
 	dir := t.TempDir()
-	service := &System{preferencesPath: filepath.Join(dir, "preferences.json")}
+	service := &System{configDir: dir}
 	for _, data := range []string{"null", "{}", "[1,1]", "[65536]", "invalid"} {
 		if err := os.WriteFile(filepath.Join(dir, "ports.json"), []byte(data), 0600); err != nil {
 			t.Fatal(err)
@@ -60,7 +61,7 @@ func TestFavoritePortsReportsCorruptFileAndSaveFailure(t *testing.T) {
 			t.Fatalf("corrupt file silently accepted: %s", data)
 		}
 	}
-	service.preferencesPath = filepath.Join(dir, "ports.json", "preferences.json")
+	service.configDir = filepath.Join(dir, "ports.json")
 	if _, err := service.SaveFavoritePorts([]int{3000}); err == nil {
 		t.Fatal("failed write reported success")
 	}

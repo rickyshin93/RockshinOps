@@ -197,6 +197,64 @@ func TestRefreshKeepsExcludedFilesOutsideIncludedFolders(t *testing.T) {
 	}
 }
 
+func TestRefreshRecreatedIncludedRoot(t *testing.T) {
+	for _, level := range []string{wechat, filepath.Dir(wechat), "Library"} {
+		t.Run(filepath.Base(level), func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, wechat)
+			write(t, filepath.Join(dir, "first.txt"), time.Now())
+			ix := built(t, root)
+			if err := os.Rename(filepath.Join(root, level), filepath.Join(root, ".git")); err != nil {
+				t.Fatal(err)
+			}
+			ix.Refresh(dir)
+			if got := ix.Len(); got != 0 {
+				t.Fatalf("removed entries remain: %d", got)
+			}
+			write(t, filepath.Join(dir, "second.txt"), time.Now())
+			write(t, filepath.Join(filepath.Dir(dir), "outside.txt"), time.Now())
+			ix.Refresh(dir)
+			if got := ix.Search("second", 5); len(got) != 1 {
+				t.Fatalf("missing files in recreated include: %+v", got)
+			}
+			if got := ix.Len(); got != 1 {
+				t.Fatalf("hidden ancestors or excluded files were exposed: %d", got)
+			}
+		})
+	}
+}
+
+func TestRefreshReplacedHiddenAncestorWithPreservedTime(t *testing.T) {
+	root := t.TempDir()
+	current := filepath.Join(root, "Library")
+	next := filepath.Join(root, ".git", "incoming")
+	mod := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for dir, name := range map[string]string{current: "former.txt", next: "replacement.txt"} {
+		write(t, filepath.Join(dir, "Mobile Documents", "Cloud", name), mod)
+		write(t, filepath.Join(dir, "Mobile Documents", "excluded.txt"), mod)
+		for _, path := range []string{dir, filepath.Join(dir, "Mobile Documents"), filepath.Join(dir, "Mobile Documents", "Cloud")} {
+			if err := os.Chtimes(path, mod, mod); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	ix := New(root, Rules{SkipNames: []string{".git"}, SkipPaths: []string{"Library"}, Include: []string{"Library/Mobile Documents/Cloud"}})
+	if err := ix.Build(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ix.Refresh(root)
+	if err := os.Rename(current, filepath.Join(root, ".git", "outgoing")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, current); err != nil {
+		t.Fatal(err)
+	}
+	ix.Refresh(root)
+	if got := ix.Search("replacement", 3); len(got) != 1 || ix.Len() != 1 {
+		t.Fatalf("stale or out of scope results after hidden ancestor replacement: %+v", ix.Search("txt", 3))
+	}
+}
+
 func TestOverlappingIncludesIndexOnlyOneCopy(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "Library", "Cloud", "Nested", "report.txt")

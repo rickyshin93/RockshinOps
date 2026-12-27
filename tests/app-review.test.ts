@@ -20,10 +20,10 @@ beforeAll(async () => {
   globalThis.document = { createElementNS: () => ({ setAttribute() {}, appendChild() {}, outerHTML: "<svg></svg>" }) } as unknown as Document;
   (globalThis as any).mygo = { callWith: async (method: string, args: unknown[]) => {
     switch (method) {
-      case "System.InstalledApps": if (failReload) throw Error("list offline"); return [app];
-      case "System.ReviewAppQuick": return quick;
-      case "System.ReviewApp": return review.promise;
-      case "System.RemoveAppFiles": return { succeeded: args[1], failed: [] };
+      case "Storage.InstalledApps": if (failReload) throw Error("list offline"); return [app];
+      case "Storage.ReviewAppQuick": return quick;
+      case "Storage.ReviewApp": return review.promise;
+      case "Storage.RemoveAppFiles": return { succeeded: args[1], failed: [] };
       default: throw Error(method);
     }
   } };

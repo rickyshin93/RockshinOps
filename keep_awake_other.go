@@ -22,5 +22,5 @@ func editAwakeRules(awakeRules, bool) (awakeRules, bool, error) {
 }
 func pickAwakeDuration(int) (time.Duration, error) { return 0, errors.ErrUnsupported }
 
-func macHasLid() bool                       { return false }
-func holdLid(context.Context, func()) error { return errors.ErrUnsupported }
+func macHasLid() bool                                    { return false }
+func holdLid(context.Context, func() bool, func()) error { return errors.ErrUnsupported }

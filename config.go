@@ -7,33 +7,22 @@ import (
 	"path/filepath"
 	"strings"
 
-	"rockshinops/internal/fileindex"
+	"rockshinops/internal/battery"
+	"rockshinops/internal/calculator"
+	"rockshinops/internal/clipboard"
+	"rockshinops/internal/launcher"
 	"rockshinops/internal/menubar"
 	"rockshinops/internal/metrics"
+	"rockshinops/internal/prefs"
 )
-
-// LauncherConfig holds the first-run launcher defaults; the user's choice is saved in launcher.json.
-type LauncherConfig struct {
-	DefaultEnabled        bool                       `json:"defaultEnabled"`
-	DefaultFiles          bool                       `json:"defaultFiles"`
-	DefaultShortcut       map[string]string          `json:"defaultShortcut"`
-	DefaultAppearance     LauncherAppearance         `json:"defaultAppearance"`
-	Files                 map[string]fileindex.Rules `json:"files"`
-	FileRebuildMinutes    int                        `json:"fileRebuildMinutes"`
-	FileWatchRetrySeconds []int                      `json:"fileWatchRetrySeconds"`
-	FileResumePaths       []string                   `json:"fileResumePaths"`
-	UsageLimit            int                        `json:"usageLimit"`
-	UsageHalfLifeDays     int                        `json:"usageHalfLifeDays"`
-	WeChatPaths           []string                   `json:"weChatPaths"`
-}
 
 //go:embed rockshinops.json
 var configJSON []byte
 
 type Config struct {
-	DefaultAlerts                   AlertPreferences                `json:"defaultAlerts"`
+	DefaultAlerts                   prefs.AlertPreferences          `json:"defaultAlerts"`
 	AlertRules                      AlertRules                      `json:"alertRules"`
-	AppEnergy                       appEnergyConfig                 `json:"appEnergy"`
+	AppEnergy                       battery.AppEnergyConfig         `json:"appEnergy"`
 	BatteryHealthIntervalSeconds    int                             `json:"batteryHealthIntervalSeconds"`
 	ChargeHelperIdleSeconds         int                             `json:"chargeHelperIdleSeconds"`
 	CustomChargeMinimum             int                             `json:"customChargeMinimum"`
@@ -47,9 +36,9 @@ type Config struct {
 	DefaultUpdateUseSystemProxy     bool                            `json:"defaultUpdateUseSystemProxy"`
 	DefaultLanguage                 string                          `json:"defaultLanguage"`
 	UpdateIntervalSeconds           int                             `json:"updateIntervalSeconds"`
-	DefaultBatteryIcon              BatteryIconPreferences          `json:"defaultBatteryIcon"`
+	DefaultBatteryIcon              prefs.BatteryIconPreferences    `json:"defaultBatteryIcon"`
 	DefaultMenuBarItems             []string                        `json:"defaultMenuBarItems"`
-	DefaultSidebarTools             SidebarTools                    `json:"defaultSidebarTools"`
+	DefaultSidebarTools             prefs.SidebarTools              `json:"defaultSidebarTools"`
 	SampleIntervalSeconds           int                             `json:"sampleIntervalSeconds"`
 	MetricsIntervalSeconds          int                             `json:"metricsIntervalSeconds"`
 	ProcessIntervalSeconds          int                             `json:"processIntervalSeconds"`
@@ -60,16 +49,16 @@ type Config struct {
 	DefaultAwakeRules               awakeRules                      `json:"defaultAwakeRules"`
 	KeepAwakeMinutes                []int                           `json:"keepAwakeMinutes"`
 	KeepAwakeExtendMinutes          int                             `json:"keepAwakeExtendMinutes"`
-	ClipboardHistory                clipboardHistoryConfig          `json:"clipboardHistory"`
+	ClipboardHistory                clipboard.Config                `json:"clipboardHistory"`
 	CleanupIdleDays                 int                             `json:"cleanupIdleDays"`
 	CleanupDownloadMinBytes         int64                           `json:"cleanupDownloadMinBytes"`
 	ScanTargets                     map[string][]metrics.ScanTarget `json:"scanTargets"`
-	Launcher                        LauncherConfig                  `json:"launcher"`
-	CalculatorFormat                CalculatorFormat                `json:"calculatorFormat"`
+	Launcher                        launcher.Config                 `json:"launcher"`
+	CalculatorFormat                calculator.CalculatorFormat     `json:"calculatorFormat"`
 }
 
-func (c Config) defaultPreferences() Preferences {
-	return Preferences{
+func (c Config) defaultPreferences() prefs.Preferences {
+	return prefs.Preferences{
 		Alerts:               c.DefaultAlerts,
 		ChargeManagement:     c.DefaultChargeManagement,
 		EnergyThreshold:      c.AppEnergy.DefaultLevel,
@@ -82,6 +71,17 @@ func (c Config) defaultPreferences() Preferences {
 	}
 }
 
+func (c Config) batteryConfig() battery.Config {
+	return battery.Config{
+		CustomMin:                 c.CustomChargeMinimum,
+		HelperCheckSeconds:        c.PowerAssertionIntervalSeconds,
+		MetricsIntervalSeconds:    c.MetricsIntervalSeconds,
+		MachineInfoTimeoutSeconds: c.MachineInfoTimeoutSeconds,
+		HealthIntervalSeconds:     c.BatteryHealthIntervalSeconds,
+		AppEnergy:                 c.AppEnergy,
+	}
+}
+
 func parseConfig(data []byte) (Config, error) {
 	var c Config
 	if err := json.Unmarshal(data, &c); err != nil {
@@ -90,10 +90,10 @@ func parseConfig(data []byte) (Config, error) {
 	if err := c.MenuBarManager.Validate(); err != nil {
 		return c, fmt.Errorf("rockshinops.json: %w", err)
 	}
-	if !c.AppEnergy.valid() {
+	if !c.AppEnergy.Valid() {
 		return c, fmt.Errorf("rockshinops.json: invalid appEnergy settings")
 	}
-	if err := c.CalculatorFormat.validate(); err != nil {
+	if err := c.CalculatorFormat.Validate(); err != nil {
 		return c, fmt.Errorf("rockshinops.json: calculatorFormat: %w", err)
 	}
 	if c.ConnectionSampleIntervalSeconds <= 0 || c.ConnectionSampleIntervalSeconds >= c.ConnectionTimeoutSeconds {
@@ -175,7 +175,7 @@ func parseConfig(data []byte) (Config, error) {
 			return c, fmt.Errorf("rockshinops.json: launcher.fileResumePaths must be below the home directory")
 		}
 	}
-	if err := c.Launcher.DefaultAppearance.validate(); err != nil {
+	if err := c.Launcher.DefaultAppearance.Validate(); err != nil {
 		return c, fmt.Errorf("rockshinops.json: launcher.defaultAppearance: %w", err)
 	}
 	if len(c.ScanTargets) == 0 {
@@ -184,7 +184,7 @@ func parseConfig(data []byte) (Config, error) {
 	if c.CleanupIdleDays < 1 || c.CleanupIdleDays > 3650 || c.CleanupDownloadMinBytes < 1 {
 		return c, fmt.Errorf("rockshinops.json: invalid quick cleanup thresholds")
 	}
-	if err := validatePreferences(c.defaultPreferences()); err != nil {
+	if err := prefs.Validate(c.defaultPreferences()); err != nil {
 		return c, fmt.Errorf("rockshinops.json: %w", err)
 	}
 	for _, platform := range []string{"darwin", "windows", "linux"} {

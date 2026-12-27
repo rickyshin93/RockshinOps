@@ -6,8 +6,11 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"syscall"
 	"testing"
+
+	"rockshinops/internal/prefs"
 )
 
 func TestMacUpdateArch(t *testing.T) {
@@ -82,6 +85,10 @@ func TestMacUpdateRequests(t *testing.T) {
 
 func TestUpdateProxyOnlyAppliesWhenEnabled(t *testing.T) {
 	service := &System{}
+	service.initPrefsStore(filepath.Join(t.TempDir(), "prefs.json"), prefs.Preferences{
+		Language: "system", MenuBarItems: []string{"disk"},
+		BatteryIcon: prefs.BatteryIconPreferences{Style: "macos"},
+	}, nil)
 	calls := 0
 	proxy, _ := url.Parse("http://127.0.0.1:7890")
 	transport := updateTransport(service, func(_ *url.URL) (*url.URL, error) { calls++; return proxy, nil })
@@ -93,7 +100,11 @@ func TestUpdateProxyOnlyAppliesWhenEnabled(t *testing.T) {
 	if _, err := transport.Proxy(req); err != nil || calls != 0 {
 		t.Fatalf("disabled: calls=%d err=%v", calls, err)
 	}
-	service.preferences.UpdateUseSystemProxy = true
+	p := service.prefs.Current()
+	p.UpdateUseSystemProxy = true
+	if _, err := service.prefs.Save(p); err != nil {
+		t.Fatal(err)
+	}
 	got, err := transport.Proxy(req)
 	if err != nil || got != proxy || calls != 1 {
 		t.Fatalf("enabled: got=%v calls=%d err=%v", got, calls, err)

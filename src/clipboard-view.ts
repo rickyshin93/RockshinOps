@@ -1,11 +1,11 @@
 import { escapeHTML as e } from "./format";
 import { t } from "./i18n";
 import { icon } from "./icons";
-import type { LauncherSearch } from "./mygo";
+import type { History as ClipboardHistory } from "./mygo";
 import { clipboardImageURL, clipboardWarningKey } from "./clipboard-ui";
 
 export interface ClipboardViewState {
-  clipboardHistory?: LauncherSearch | null;
+  clipboardHistory?: ClipboardHistory | null;
   clipboardMode?: "history" | "snippets";
   clipboardBusy?: boolean;
   clipboardReadError?: boolean;

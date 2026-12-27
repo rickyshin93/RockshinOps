@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Channel, isMyGo } from "mygo-runtime";
-import { System, events, type CalculationEntry, type CalculationValue, type CalculatorFormat, type CalculatorSheet } from "./mygo";
+import { Calculator, events, type CalculationEntry, type CalculationValue, type CalculatorFormat, type CalculatorSheet } from "./mygo";
 import { icon } from "./icons";
 import { calculatorOperatorGlyph, formatCalculation, formatCalculatorToken, isCalculatorMathGlyph } from "./calculation-format";
 import { CalculationText } from "./calculation-text";
@@ -139,7 +139,7 @@ export function CalculatorView({ initialExpression, initialRowIDs, incoming, onI
   const refreshHistory = useCallback(async () => {
     const request = ++historyRequest.current;
     try {
-      const next = await System.calculatorSheet();
+      const next = await Calculator.calculatorSheet();
       if (request !== historyRequest.current) return;
       const previous = latest.current;
       const rows = next.history.map(row => row.createdAt).reverse();
@@ -230,7 +230,7 @@ export function CalculatorView({ initialExpression, initialRowIDs, incoming, onI
     const id = editing?.id;
     if (!native || !id || !editingChanged) return;
     let active = true;
-    void System.calculatorPreviewEdit(id, expression, calculatorReferenceBindings(expression, rowIDs)).then(rows => {
+    void Calculator.calculatorPreviewEdit(id, expression, calculatorReferenceBindings(expression, rowIDs)).then(rows => {
       if (active) setPreview({ id, expression, sheet, rows });
     }).catch(reason => {
       if (active) { console.error(reason); setPreview({ id, expression, sheet, rows: null }); }
@@ -347,8 +347,8 @@ export function CalculatorView({ initialExpression, initialRowIDs, incoming, onI
       if (!afterEdit && editedResult) setSavingAnswer(editedResult);
       const request = historyRequest.current;
       const binding = calculatorReferenceBindings(expression, history ? rowIDs : initialRowIDs ?? rowIDs);
-      const { entry, sheet: updatedSheet } = await (editing && afterEdit ? System.calculatorSave(expression, editing.id, binding) :
-        System.calculatorSaveWithAnswer(expression, editing?.id ?? null, new Channel<CalculationValue>(setSavingAnswer), binding)).finally(() => {
+      const { entry, sheet: updatedSheet } = await (editing && afterEdit ? Calculator.calculatorSave(expression, editing.id, binding) :
+        Calculator.calculatorSaveWithAnswer(expression, editing?.id ?? null, new Channel<CalculationValue>(setSavingAnswer), binding)).finally(() => {
         collectingContinuation.current = false;
         setSavingAnswer(undefined);
       });
@@ -399,13 +399,13 @@ export function CalculatorView({ initialExpression, initialRowIDs, incoming, onI
 
   function copy(value: string) {
     void perform(async () => {
-      await System.calculatorCopy(value);
+      await Calculator.calculatorCopy(value);
       setMessage({ key: "已复制计算结果" });
     }, "无法复制计算结果，请重试。");
   }
 
   async function clear() {
-    await System.calculatorClearHistory();
+    await Calculator.calculatorClearHistory();
     discardContinuation();
     setSelectedResult(null);
     setTrace(null);
@@ -421,7 +421,7 @@ export function CalculatorView({ initialExpression, initialRowIDs, incoming, onI
   }
 
   async function saveFormat(format: CalculatorFormat) {
-    await System.saveCalculatorFormat(format);
+    await Calculator.saveCalculatorFormat(format);
     setSheet(current => current && { ...current, format });
     void refreshHistory();
   }
@@ -528,7 +528,7 @@ export function CalculatorView({ initialExpression, initialRowIDs, incoming, onI
     const resume = !editing && (equality || !draft || selectedResult.resumeAfterDelete);
     const remove = async () => {
       const request = historyRequest.current;
-      const next = await (equality ? System.calculatorDeleteEquality(selectedResult.id, displayed) : System.calculatorDeleteResult(selectedResult.id));
+      const next = await (equality ? Calculator.calculatorDeleteEquality(selectedResult.id, displayed) : Calculator.calculatorDeleteResult(selectedResult.id));
       applySheet(next, request);
       if (resume) changeEditing(next.history.find(row => row.createdAt === selectedResult.id));
       setSelectedResult(null);
@@ -558,7 +558,7 @@ export function CalculatorView({ initialExpression, initialRowIDs, incoming, onI
     }
     performDeletion(async () => {
       const request = historyRequest.current;
-      const next = await System.calculatorDeleteRow(editing.id);
+      const next = await Calculator.calculatorDeleteRow(editing.id);
       applySheet(next, request);
       resume();
       setMessage({ key: "已删除空行。" });

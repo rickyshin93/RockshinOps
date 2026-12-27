@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
+	"rockshinops/internal/localjson"
 )
 
 func validateFavoritePorts(ports []int) error {
@@ -27,7 +28,7 @@ func validateFavoritePorts(ports []int) error {
 func (s *System) FavoritePorts() ([]int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, err := os.ReadFile(filepath.Join(filepath.Dir(s.preferencesPath), "ports.json"))
+	data, err := os.ReadFile(filepath.Join(s.configDir, "ports.json"))
 	if errors.Is(err, os.ErrNotExist) {
 		return []int{}, nil
 	}
@@ -50,20 +51,9 @@ func (s *System) SaveFavoritePorts(ports []int) ([]int, error) {
 	}
 	ports = append([]int{}, ports...)
 	slices.Sort(ports)
-	data, err := json.Marshal(ports)
-	if err != nil {
-		return nil, err
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	path := filepath.Join(filepath.Dir(s.preferencesPath), "ports.json")
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return nil, err
-	}
-	if err = os.WriteFile(path+".tmp", append(data, '\n'), 0600); err != nil {
-		return nil, err
-	}
-	if err = os.Rename(path+".tmp", path); err != nil {
+	if err := localjson.Write(filepath.Join(s.configDir, "ports.json"), ports); err != nil {
 		return nil, err
 	}
 	return ports, nil

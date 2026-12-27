@@ -14,19 +14,27 @@ typedef struct {
     FakeSMCEntry entries[8];
     int count;
     int failWriteAt;
+    int failWriteAt2;
     int failWriteCode;
+    int failWriteCode2;
+    bool mutateOnFailWriteAt;
+    uint32_t failReadKey;
+    int failReadCode;
     int writes;
 } FakeSMC;
 
 static int fakeSMCRead(void *ctx, uint32_t key, uint32_t size, uint8_t *out) {
     FakeSMC *s = (FakeSMC *)ctx;
+    if (s->failReadKey != 0 && s->failReadKey == key) {
+        return s->failReadCode;
+    }
     for (int i = 0; i < s->count; i++) {
         if (s->entries[i].key == key && s->entries[i].size == size) {
             memcpy(out, s->entries[i].bytes, size);
             return ROC_SMC_OK;
         }
     }
-    return ROC_SMC_ERROR;
+    return ROC_SMC_UNSUPPORTED;
 }
 
 static int fakeSMCWrite(void *ctx, uint32_t key, uint32_t size, const uint8_t *in) {
@@ -34,7 +42,20 @@ static int fakeSMCWrite(void *ctx, uint32_t key, uint32_t size, const uint8_t *i
     s->writes++;
     if (s->failWriteAt > 0 && s->writes == s->failWriteAt) {
         s->failWriteAt = 0;
+        if (s->mutateOnFailWriteAt) {
+            s->mutateOnFailWriteAt = false;
+            for (int i = 0; i < s->count; i++) {
+                if (s->entries[i].key == key && s->entries[i].size == size) {
+                    memcpy(s->entries[i].bytes, in, size);
+                    break;
+                }
+            }
+        }
         return s->failWriteCode;
+    }
+    if (s->failWriteAt2 > 0 && s->writes == s->failWriteAt2) {
+        s->failWriteAt2 = 0;
+        return s->failWriteCode2;
     }
     for (int i = 0; i < s->count; i++) {
         if (s->entries[i].key == key && s->entries[i].size == size) {
@@ -42,7 +63,7 @@ static int fakeSMCWrite(void *ctx, uint32_t key, uint32_t size, const uint8_t *i
             return ROC_SMC_OK;
         }
     }
-    return ROC_SMC_ERROR;
+    return ROC_SMC_UNSUPPORTED;
 }
 
 static void fakeSMCSet(FakeSMC *s, const char k[4], uint32_t size, const uint8_t *bytes) {
@@ -81,11 +102,58 @@ static void testSMC(void) {
     assert(rocSMCReadFirmware(fwOps, &limit) && limit == 80);
     uint8_t lower[4] = {0};
     assert(fakeSMCRead(&fw, rocSMCKey("bfE0"), 4, lower) == ROC_SMC_OK && rocReadLE32(lower) == 78);
-    // Rollback on mid-sequence write failure preserves previous 80% limit.
+    // Pre-write read failure must report ROCPreconditionFailed (never wrote hardware).
+    FakeSMC missingFW = {0};
+    ROCSMCOps missingFWOps = {.ctx = &missingFW, .read = fakeSMCRead, .write = fakeSMCWrite};
+    assert(rocSMCWriteFirmware(missingFWOps, 80, 100, 20) == ROCPreconditionFailed && missingFW.writes == 0);
+    assert(rocSMCWriteInhibit(missingFWOps, ROCSMCInhibitCHTE, 1, 0) == ROCPreconditionFailed && missingFW.writes == 0);
+
+    // Rollback on mid-sequence write failure preserves previous 80% limit and reports verified rollback.
     fw.writes = 0;
     fw.failWriteAt = 3;
     fw.failWriteCode = ROC_SMC_ERROR;
-    assert(rocSMCWriteFirmware(fwOps, 65, 80, 20) == ROCFailed);
+    assert(rocSMCWriteFirmware(fwOps, 65, 80, 20) == ROCPreconditionFailed);
+    assert(rocSMCReadFirmware(fwOps, &limit) && limit == 80);
+    // When mid-sequence rollback ALSO fails, return ROCPartialWrite (dirty intermediate state) even if error was unsupported.
+    fw.writes = 0;
+    fw.failWriteAt = 3;
+    fw.failWriteCode = ROC_SMC_UNSUPPORTED;
+    fw.failWriteAt2 = 4;
+    fw.failWriteCode2 = ROC_SMC_ERROR;
+    assert(rocSMCWriteFirmware(fwOps, 65, 80, 20) == ROCPartialWrite);
+    // Pre-write metadata read failure (ROC_SMC_PREWRITE_ERROR) MUST return ROCPreconditionFailed, never ROCFailed.
+    fw.writes = 0;
+    fw.failWriteAt = 1;
+    fw.failWriteCode = ROC_SMC_PREWRITE_ERROR;
+    uint8_t mode2[1] = {2}, u80[4], l78[4];
+    rocWriteLE32(u80, 80);
+    rocWriteLE32(l78, 78);
+    fakeSMCSet(&fw, "bfF0", 1, mode2);
+    fakeSMCSet(&fw, "bfD0", 4, u80);
+    fakeSMCSet(&fw, "bfE0", 4, l78);
+    assert(rocSMCWriteFirmware(fwOps, 65, 80, 20) == ROCPreconditionFailed);
+    // R8-P1-06: Firmware first write (bfF0=0) returns ROC_SMC_ERROR while mutating bfF0=0, then rollback writes bfF0=0 OK
+    // and bfD0 rollback fails -> hardware is dirty (100%) and helper MUST return ROCPartialWrite (never ROCFailed)!
+    fakeSMCSet(&fw, "bfF0", 1, mode2);
+    fakeSMCSet(&fw, "bfD0", 4, u80);
+    fakeSMCSet(&fw, "bfE0", 4, l78);
+    fw.writes = 0;
+    fw.failWriteAt = 1;
+    fw.failWriteCode = ROC_SMC_ERROR;
+    fw.mutateOnFailWriteAt = true;
+    fw.failWriteAt2 = 3; // rollback bfD0 fails after rollback bfF0=0 succeeds
+    fw.failWriteCode2 = ROC_SMC_ERROR;
+    assert(rocSMCWriteFirmware(fwOps, 65, 80, 20) == ROCPartialWrite);
+    assert(rocSMCReadFirmware(fwOps, &limit) && limit == 100);
+    // And when first write fails WITHOUT mutating hardware, pre-rollback read verifies intact 80% and avoids destructive rollback!
+    fakeSMCSet(&fw, "bfF0", 1, mode2);
+    fakeSMCSet(&fw, "bfD0", 4, u80);
+    fakeSMCSet(&fw, "bfE0", 4, l78);
+    fw.writes = 0;
+    fw.failWriteAt = 1;
+    fw.failWriteCode = ROC_SMC_ERROR;
+    fw.mutateOnFailWriteAt = false;
+    assert(rocSMCWriteFirmware(fwOps, 65, 80, 20) == ROCPreconditionFailed && fw.writes == 1);
     assert(rocSMCReadFirmware(fwOps, &limit) && limit == 80);
     // Permission denial maps to ROCUnsupported.
     fw.writes = 0;
@@ -103,6 +171,11 @@ static void testSMC(void) {
     int inhibited = -1;
     assert(rocSMCReadInhibit(chteOps, ROCSMCInhibitCHTE, &inhibited) && inhibited == 0);
     assert(rocSMCWriteInhibit(chteOps, ROCSMCInhibitCHTE, 1, 1) == ROCChanged);
+    // R8-P1-04: Pre-write metadata failure returns ROCPreconditionFailed.
+    chte.writes = 0;
+    chte.failWriteAt = 1;
+    chte.failWriteCode = ROC_SMC_PREWRITE_ERROR;
+    assert(rocSMCWriteInhibit(chteOps, ROCSMCInhibitCHTE, 1, 0) == ROCPreconditionFailed);
     assert(rocSMCWriteInhibit(chteOps, ROCSMCInhibitCHTE, 1, 0) == ROCSaved);
     assert(rocSMCReadInhibit(chteOps, ROCSMCInhibitCHTE, &inhibited) && inhibited == 1);
     chte.writes = 0;
@@ -112,7 +185,7 @@ static void testSMC(void) {
     assert(rocSMCWriteInhibit(chteOps, ROCSMCInhibitCHTE, 0, -1) == ROCSaved);
     assert(rocSMCReadInhibit(chteOps, ROCSMCInhibitCHTE, &inhibited) && inhibited == 0);
 
-    // CH0B + CH0C charge inhibit with paired write and rollback
+    // CH0B + CH0C charge inhibit with paired write, single-snapshot check, and rollback
     FakeSMC legacy = {0};
     fakeSMCSet(&legacy, "CH0B", 1, zero1);
     fakeSMCSet(&legacy, "CH0C", 1, zero1);
@@ -123,23 +196,78 @@ static void testSMC(void) {
     legacy.writes = 0;
     legacy.failWriteAt = 2;
     legacy.failWriteCode = ROC_SMC_ERROR;
-    assert(rocSMCWriteInhibit(legacyOps, ROCSMCInhibitCH0B, 0, 1) == ROCFailed);
+    assert(rocSMCWriteInhibit(legacyOps, ROCSMCInhibitCH0B, 0, 1) == ROCPreconditionFailed);
     assert(rocSMCReadInhibit(legacyOps, ROCSMCInhibitCH0B, &inhibited) && inhibited == 1);
+    // CH0B written, CH0C unsupported, AND CH0B rollback fails -> MUST return ROCPartialWrite (dirty intermediate state)!
+    legacy.writes = 0;
+    legacy.failWriteAt = 2;
+    legacy.failWriteCode = ROC_SMC_UNSUPPORTED;
+    legacy.failWriteAt2 = 3;
+    legacy.failWriteCode2 = ROC_SMC_ERROR;
+    assert(rocSMCWriteInhibit(legacyOps, ROCSMCInhibitCH0B, 0, 1) == ROCPartialWrite);
+    // Restore CH0B back to 0x02 so subsequent tests start cleanly at inhibited=1.
+    uint8_t inhByte[1] = {0x02};
+    fakeSMCSet(&legacy, "CH0B", 1, inhByte);
     assert(rocSMCWriteInhibit(legacyOps, ROCSMCInhibitCH0B, 0, 1) == ROCSaved);
     assert(rocSMCReadInhibit(legacyOps, ROCSMCInhibitCH0B, &inhibited) && inhibited == 0);
+
+    // N-P1-05 Path A: CH0B writes 2 OK, CH0C mutates 2 AND returns ROC_SMC_ERROR, CH0B rolls back 0 OK, CH0C rollback fails ->
+    // MUST return ROCPartialWrite (NEVER ROCPreconditionFailed while CH0C remains 2)!
+    fakeSMCSet(&legacy, "CH0B", 1, zero1);
+    fakeSMCSet(&legacy, "CH0C", 1, zero1);
+    legacy.writes = 0;
+    legacy.failWriteAt = 2;
+    legacy.failWriteCode = ROC_SMC_ERROR;
+    legacy.mutateOnFailWriteAt = true;
+    legacy.failWriteAt2 = 4; // write 3 rolls back CH0B, write 4 rolls back CH0C (fails!)
+    legacy.failWriteCode2 = ROC_SMC_ERROR;
+    assert(rocSMCWriteInhibit(legacyOps, ROCSMCInhibitCH0B, 1, 0) == ROCPartialWrite);
+    assert(rocSMCReadInhibit(legacyOps, ROCSMCInhibitCH0B, &inhibited) && inhibited == 1);
+    // When CH0C rollback succeeds instead, BOTH CH0B and CH0C are genuinely restored to 0!
+    fakeSMCSet(&legacy, "CH0B", 1, zero1);
+    fakeSMCSet(&legacy, "CH0C", 1, zero1);
+    legacy.writes = 0;
+    legacy.failWriteAt = 2;
+    legacy.failWriteCode = ROC_SMC_ERROR;
+    legacy.mutateOnFailWriteAt = true;
+    assert(rocSMCWriteInhibit(legacyOps, ROCSMCInhibitCH0B, 1, 0) == ROCPreconditionFailed);
+    assert(rocSMCReadInhibit(legacyOps, ROCSMCInhibitCH0B, &inhibited) && inhibited == 0);
+
+    // N-P1-05 Path B: CH0B=2, CH0C=2; CH0C read returns ROC_SMC_ERROR -> MUST NOT pretend CH0C is absent!
+    fakeSMCSet(&legacy, "CH0B", 1, inhByte);
+    fakeSMCSet(&legacy, "CH0C", 1, inhByte);
+    legacy.writes = 0;
+    legacy.failReadKey = rocSMCKey("CH0C");
+    legacy.failReadCode = ROC_SMC_ERROR;
+    assert(!rocSMCReadInhibit(legacyOps, ROCSMCInhibitCH0B, &inhibited));
+    assert(rocSMCWriteInhibit(legacyOps, ROCSMCInhibitCH0B, 0, 1) == ROCPreconditionFailed && legacy.writes == 0);
+    legacy.failReadKey = 0;
+    // Genuine single-key hardware (only CH0B present, CH0C returns ROC_SMC_UNSUPPORTED) still works!
+    FakeSMC singleB = {0};
+    fakeSMCSet(&singleB, "CH0B", 1, inhByte);
+    ROCSMCOps singleBOps = {.ctx = &singleB, .read = fakeSMCRead, .write = fakeSMCWrite};
+    assert(rocSMCReadInhibit(singleBOps, ROCSMCInhibitCH0B, &inhibited) && inhibited == 1);
+    assert(rocSMCWriteInhibit(singleBOps, ROCSMCInhibitCH0B, 0, 1) == ROCSaved);
+    assert(rocSMCReadInhibit(singleBOps, ROCSMCInhibitCH0B, &inhibited) && inhibited == 0);
 }
 
 @interface FakeClient : NSObject
 @property int mode, limit;
 @property NSDictionary *prefs;
-@property BOOL failWrite, externalChange;
-@property int writes;
+@property BOOL failWrite, externalChange, failModeReadAfterDisable;
+@property int writes, disableCalls;
 @end
 
 @implementation FakeClient
 - (BOOL)isMCLSupported { return YES; }
 - (NSArray *)availableChargeLimitsWithError:(NSError **)error { return @[@80, @85, @90, @95, @100]; }
-- (NSUInteger)isMCLCurrentlyEnabled:(NSError **)error { return self.mode; }
+- (NSUInteger)isMCLCurrentlyEnabled:(NSError **)error {
+    if (self.failModeReadAfterDisable && self.disableCalls > 0) {
+        if (error) *error = [NSError errorWithDomain:@"test" code:1 userInfo:nil];
+        return 0;
+    }
+    return self.mode;
+}
 - (unsigned char)getMCLLimitWithError:(NSError **)error { return self.limit; }
 - (BOOL)enableMCL:(NSError **)error {
     self.mode = 1;
@@ -147,8 +275,8 @@ static void testSMC(void) {
     self.prefs = @{@"MCLFeatureState": @1, @"mclLimitValue": @80};
     return YES;
 }
-- (BOOL)disableMCL:(NSError **)error { self.mode = 0; self.limit = 100; return YES; }
-- (BOOL)temporarilyDisableMCL:(NSError **)error { self.mode = 3; self.limit = 100; return YES; }
+- (BOOL)disableMCL:(NSError **)error { self.disableCalls++; self.mode = 0; self.limit = 100; return YES; }
+- (BOOL)temporarilyDisableMCL:(NSError **)error { self.disableCalls++; self.mode = 3; self.limit = 100; return YES; }
 - (ROCChargeResult)apply:(int)target from:(int)expected mode:(int)mode {
     return rocSetLimit((ROCChargeRequest){ROCOpPowerUI, target, expected, mode}, (id)self,
         ^{ return self.prefs; }, ^BOOL(NSDictionary *values) {
@@ -253,15 +381,59 @@ int main(void) {
         assert([client apply:90 from:73 mode:1] == ROCUnsupported);
         assert(client.writes == 2);
         client.failWrite = YES;
-        assert([client apply:72 from:73 mode:1] == ROCFailed && client.limit == 73 && client.writes == 4);
+        assert([client apply:72 from:73 mode:1] == ROCPreconditionFailed && client.limit == 73 && client.writes == 4);
         [client temporarilyDisableMCL:NULL];
         client.failWrite = YES;
-        assert([client apply:73 from:100 mode:3] == ROCFailed && client.mode == 3 && client.limit == 100);
+        assert([client apply:73 from:100 mode:3] == ROCPreconditionFailed && client.mode == 3 && client.limit == 100);
         assert([client apply:73 from:100 mode:3] == ROCSaved && client.limit == 73);
         client.externalChange = client.failWrite = YES;
         assert([client apply:72 from:73 mode:1] == ROCChanged);
         assert([client.prefs[@"mclLimitValue"] intValue] == 90 && client.writes == 8);
         assert([client apply:70 from:73 mode:1] == ROCChanged && client.writes == 8);
+        // Pre-write nil readPrefs returns ROCPreconditionFailed without writing hardware.
+        int preWrites = client.writes;
+        assert(rocSetLimit((ROCChargeRequest){ROCOpPowerUI, 70, 73, 1}, (id)client,
+            ^NSDictionary *{ return nil; }, ^BOOL(NSDictionary *v) { (void)v; client.writes++; return YES; }) == ROCPreconditionFailed);
+        assert(client.writes == preWrites);
+        // R8-P1-05: Post-write active limit confirmed at target, then readPrefs() returns nil -> MUST return ROCFailed (uncertain), NEVER ROCChanged!
+        client.mode = 1; client.limit = 80;
+        client.prefs = @{@"MCLFeatureState": @1, @"mclLimitValue": @80};
+        __block int readsP105 = 0;
+        ROCChargeResult resP105 = rocSetLimit((ROCChargeRequest){ROCOpPowerUI, 75, 80, 1}, (id)client,
+            ^NSDictionary *{
+                readsP105++;
+                if (readsP105 == 1) return client.prefs;
+                return nil;
+            },
+            ^BOOL(NSDictionary *values) {
+                client.prefs = values;
+                client.limit = 75;
+                return YES;
+            });
+        assert(resP105 == ROCFailed && client.limit == 75);
+
+        // R8-P1-05 (rollback active-state read error): disableMCL runs, then isMCLCurrentlyEnabled returns NSError ->
+        // MUST return ROCPartialWrite (NEVER ROCPreconditionFailed)!
+        FakeClient *cErr = [FakeClient new];
+        cErr.mode = 0; cErr.limit = 100; cErr.prefs = @{};
+        cErr.failWrite = YES;
+        cErr.failModeReadAfterDisable = YES;
+        assert([cErr apply:75 from:100 mode:0] == ROCPartialWrite);
+
+        // R8-P1-09 (external active limit changed while prefs stayed at 75): MUST return ROCChanged WITHOUT rolling back!
+        FakeClient *cExt = [FakeClient new];
+        cExt.mode = 0; cExt.limit = 100; cExt.prefs = @{};
+        ROCChargeResult resExt = rocSetLimit((ROCChargeRequest){ROCOpPowerUI, 75, 100, 0}, (id)cExt,
+            ^{ return cExt.prefs; },
+            ^BOOL(NSDictionary *values) {
+                cExt.writes++;
+                cExt.prefs = values;
+                // Simulate external tool changing active limit to 85 while prefs stay 75.
+                cExt.mode = 1;
+                cExt.limit = 85;
+                return NO;
+            });
+        assert(resExt == ROCChanged && cExt.disableCalls == 0 && cExt.limit == 85 && cExt.writes == 1);
 
         // Decode SMC firmware and inhibit XPC requests
         xpc_object_t smcMsg = xpc_dictionary_create(NULL, NULL, 0);

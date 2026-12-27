@@ -1,18 +1,19 @@
 import { expect, test } from "bun:test";
-import { currentMenuBarItem, mergeMenuBarImages, moveMenuBarItem, reconcileMenuBarState, trailingFixedIndex } from "../src/menu-bar-layout";
+import { createMenuBarImageCache, currentMenuBarItem, menuBarImageKey, mergeMenuBarImages, moveMenuBarItem, pruneMenuBarImages, reconcileMenuBarState, recordMenuBarImage, trailingFixedIndex } from "../src/menu-bar-layout";
 import type { Item } from "../src/mygo";
 
 const item = (id: number, section: string, movable = true): Item => ({ id, pid: 42, section, name: String(id), owner: "test", image: "", x: id * 20, width: 20, movable });
 test("capture events survive stale reads without undoing moves or crossing process identity", () => {
   const state = { supported: true, accessibility: true, screenRecording: true, capturing: true, expanded: false, panelVisible: false, iceRunning: false, barDark: false, error: "", items: [item(1, "hidden"), item(2, "visible")] };
-  const images = new Map([[1, { id: 1, pid: 42, image: "captured" }]]);
+  const images = createMenuBarImageCache();
+  recordMenuBarImage(images, { id: 1, pid: 42, image: "captured" });
   const updated = mergeMenuBarImages(state, images);
   expect(updated.items[0]!.image).toBe("captured");
   expect(updated.items[0]!.section).toBe("hidden");
   expect(updated.items[1]).toBe(state.items[1]);
   expect(mergeMenuBarImages(updated, images)).toBe(updated);
   const moved = { ...state, items: [item(1, "visible"), { ...item(2, "hidden"), pid: 99 }] };
-  images.set(2, { id: 2, pid: 42, image: "exited-process" });
+  recordMenuBarImage(images, { id: 2, pid: 42, image: "exited-process" });
   expect(mergeMenuBarImages(moved, images).items.map(i => [i.section, i.image])).toEqual([["visible", "captured"], ["hidden", ""]]);
 });
 test("moving an icon updates section and inserts before the target immediately", () => {
@@ -102,4 +103,61 @@ test("the expand arrow can move within Visible but cannot enter either hidden se
     expect(moveMenuBarItem(items, { id: 4, pid: 42 }, section, 0, true)).toBe(items);
     expect(moveMenuBarItem(items, disk, section).find(i => i.id === disk.id)?.section).toBe(section);
   }
+});
+
+test("versioned (id,pid) image cache preserves newer events across PID reuse and authoritative snapshots", () => {
+  const cache = createMenuBarImageCache();
+  // Step 1: Authoritative snapshot v3 has (id: 1, pid: 10).
+  const snapV3 = {
+    supported: true, accessibility: true, screenRecording: true, capturing: false,
+    expanded: false, panelVisible: false, iceRunning: false, barDark: false, agentLayout: false,
+    imageVersion: 3, error: "", items: [{ ...item(1, "hidden"), pid: 10, image: "v3-old-pid" }],
+  };
+  pruneMenuBarImages(cache, snapV3);
+
+  // Step 2: Newer event v5 arrives for reused window ID with NEW PID 11 before snapshot v4 lands.
+  expect(recordMenuBarImage(cache, { id: 1, pid: 11, image: "v5-new-pid", version: 5 })).toBe(true);
+
+  // Step 3: Late older event v2 for old PID 10 MUST NOT overwrite PID 11's v5 entry (and is rejected by snapshotVersion 3).
+  expect(recordMenuBarImage(cache, { id: 1, pid: 10, image: "v2-stale-pid", version: 2 })).toBe(false);
+  expect(cache.entries.get(menuBarImageKey(1, 11))?.image).toBe("v5-new-pid");
+
+  // Even if prune is called with v3 again, future v5 event for (1, 11) MUST survive!
+  pruneMenuBarImages(cache, snapV3);
+  expect(cache.entries.has(menuBarImageKey(1, 11))).toBe(true);
+
+  // Step 4: Authoritative snapshot v4 arrives with (1, 11) empty image -> v5 event overlays cleanly!
+  const snapV4 = { ...snapV3, imageVersion: 4, items: [{ ...item(1, "hidden"), pid: 11, image: "" }] };
+  pruneMenuBarImages(cache, snapV4);
+  const overlaidV4 = mergeMenuBarImages(snapV4, cache);
+  expect(overlaidV4.items[0]!.image).toBe("v5-new-pid");
+
+  // Out-of-order older event for same (1, 11) is rejected.
+  expect(recordMenuBarImage(cache, { id: 1, pid: 11, image: "v4-older", version: 4 })).toBe(false);
+
+  // Future event v8 for item (99, 42) MUST survive snapshot v7 (v8 > v7), while older v5 entry for (1, 11) is pruned by v7!
+  expect(recordMenuBarImage(cache, { id: 99, pid: 42, image: "v8-future", version: 8 })).toBe(true);
+  const snapV7 = {
+    ...snapV3, barDark: true, imageVersion: 7,
+    items: [{ ...item(1, "hidden"), pid: 11, image: "v7-dark" }],
+  };
+  expect(mergeMenuBarImages(snapV7, cache)).toBe(snapV7);
+  pruneMenuBarImages(cache, snapV7);
+  expect(cache.entries.has(menuBarImageKey(1, 11))).toBe(false);
+  expect(cache.entries.has(menuBarImageKey(99, 42))).toBe(true);
+
+  // An out-of-order stale snapshot v3 after v7 MUST NOT rewind snapshotVersion or prune v8!
+  pruneMenuBarImages(cache, snapV3);
+  expect(cache.snapshotVersion).toBe(7);
+  expect(cache.entries.has(menuBarImageKey(99, 42))).toBe(true);
+
+  // Authoritative snapshot v8 without (99, 42) proves item 99 is absent at v8 -> prunes it!
+  const snapV8 = { ...snapV7, imageVersion: 8 };
+  pruneMenuBarImages(cache, snapV8);
+  expect(cache.entries.has(menuBarImageKey(99, 42))).toBe(false);
+
+  // A newer capture event (v9 >= state.imageVersion 8) overlays cleanly.
+  expect(recordMenuBarImage(cache, { id: 1, pid: 11, image: "v9-live", version: 9 })).toBe(true);
+  const overlaidV8 = mergeMenuBarImages(snapV8, cache);
+  expect(overlaidV8.items[0]!.image).toBe("v9-live");
 });

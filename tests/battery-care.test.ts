@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { chargeControls, chargeManagement, type ChargePanelState, chargeTarget, powerFlow } from "../src/battery-care";
 import { receiveChargePolicy } from "../src/charge-controller";
 import type { Battery, BatteryCare } from "../src/mygo";
+import { defaultPreferencesDraft, initialPreferencesState } from "../src/preferences-store";
 import type { ViewState } from "../src/views";
 import { t } from "../src/i18n";
 
@@ -20,13 +21,14 @@ function controls(partial: Partial<BatteryCare>, connected = true, chargeDraft?:
 }
 
 function settings(partial: Partial<BatteryCare>) {
-  return chargeManagement({ preferences: { chargeManagement: true }, snapshot: { battery: { externalPower: true, percent: 65, watts: -18.01 }, topCPU: [] }, care: { managementEnabled: true, limit: 80, levels: [80, 90, 100], ...partial } } as ViewState);
+  const prefs = initialPreferencesState({ preferences: { ...defaultPreferencesDraft(), chargeManagement: true } });
+  return chargeManagement({ prefs, snapshot: { battery: { externalPower: true, percent: 65, watts: -18.01 }, topCPU: [] }, care: { managementEnabled: true, limit: 80, levels: [80, 90, 100], ...partial } } as ViewState);
 }
 
 test("turning management off removes writes and discards queued edits while keeping monitoring", () => {
   const state = {
     snapshot: { battery: { percent: 62, watts: -18.01 } },
-    preferences: { chargeManagement: false }, menuBarDraft: ["battery"],
+    prefs: initialPreferencesState({ preferences: { ...defaultPreferencesDraft(), chargeManagement: false, menuBarItems: ["battery"] } }),
     care: { managementEnabled: true, limit: 80, levels: [80, 100], helper: "enabled", original: 95 },
     chargeDraft: "75", applyWhenIdle: true, chargeError: "stale",
   } as ViewState;
@@ -288,7 +290,10 @@ test("charging and app energy are independent of the CPU ranking and watt readin
 test("energy thresholds are accessible in power management and stay out of the popup", () => {
   const state = {
     snapshot: { battery: { percent: 75 } }, care: { managementEnabled: true, levels: [80, 100], limit: 80 },
-    preferences: { chargeManagement: true, energyThreshold: 1 }, energyThresholdDraft: 2,
+    prefs: initialPreferencesState({
+      preferences: { ...defaultPreferencesDraft(), chargeManagement: true, energyThreshold: 1 },
+      draft: { ...defaultPreferencesDraft(), chargeManagement: true, energyThreshold: 2 },
+    }),
   } as ViewState;
   const html = chargeManagement(state);
   expect(html.match(/class="charge-activity"/g)).toHaveLength(1);
@@ -335,7 +340,10 @@ test("a single live path keeps its direction, including low power", () => {
 });
 
 test("power management offers the same editor and top-up without a recursive settings link", () => {
-  const html = chargeManagement({ snapshot: { battery: { percent: 65, externalPower: true, watts: -18.01 }, topCPU: [] }, care: { managementEnabled: true, levels: [80, 85, 90, 95, 100], limit: 75, customMin: 20, helper: "enabled" }, menuBarDraft: ["battery"], alertDraft: { batteryHeat: true, charged: false }, preferences: { chargeManagement: true } } as ViewState);
+  const prefs = initialPreferencesState({
+    preferences: { ...defaultPreferencesDraft(), chargeManagement: true, menuBarItems: ["battery"], alerts: { ...defaultPreferencesDraft().alerts, batteryHeat: true, charged: false } },
+  });
+  const html = chargeManagement({ snapshot: { battery: { percent: 65, externalPower: true, watts: -18.01 }, topCPU: [] }, care: { managementEnabled: true, levels: [80, 85, 90, 95, 100], limit: 75, customMin: 20, helper: "enabled" }, prefs } as ViewState);
   expect(html).not.toMatch(/data-metric="battery"|toggle-alert-/);
   expect(html).toContain('id="charge-management"');
   expect(html).toContain('data-charge-input="text"');

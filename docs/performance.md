@@ -309,3 +309,110 @@ Local Apple M4 Pro measurements (3-run medians vs. pre-pass v0.4.5 baseline on t
 | `BenchmarkClipboardTextSearch` | 26.1 µs / 17.5 KB / 112 allocs | 11.2 µs / 1.46 KB / 12 allocs |
 
 Verification: `sh scripts/go.sh test ./...`, focused `-race` (`./internal/metrics`, `./internal/fileindex`, `./internal/menubar`, root `Test(Clipboard|InstalledApps|SearchAppRoots|MenuTracking|KeepAwake)`), `sh scripts/go.sh vet ./...`, `GOOS=windows GOARCH=amd64` and `GOOS=linux GOARCH=amd64` builds, `bun run typecheck`, `bun run test:web` (181 pass), `bun run build:web`, and `bun run build` (macOS arm64 `.app` + `.dmg`) passed. Installing over `/Applications/RockshinOps.app`, live menu-hover/tray/close-reopen desktop checks, and Windows/Linux interactive acceptance remain open.
+
+## Post-refactor performance pass — 2026-12-27
+
+All sampling intervals, metric definitions, IPC contracts, process-identity checks, charge-limit safety rules and platform boundaries are unchanged.
+
+- **File index search (`internal/fileindex`)**:
+  - Added reverse bounded subsequence fast paths (`inOrderLowerNoSpace` / `inOrderFoldNoSpace`) for spaceless queries while preserving exact score tiers, `minRaw` early exit and space-skipping semantics (`TestInOrderFastPathEquivalence`).
+  - Added a pooled 512-slot per-search score cache, direct `scoreLower` path for ordinary lowercase ASCII names, raised parallel sharding threshold to `n/32768`, and executed shard 0 on the caller goroutine to avoid unnecessary mutex/condvar overhead on medium indexes.
+- **Tray image cache & lazy companion rendering (`internal/trayimage`, `internal/tray`, `desktop_tray.go`)**:
+  - Expanded `imageCache` from 1 slot to a bounded 8-slot LRU so alternating main tray, companion battery tray and Settings preview renders stop evicting one another (`TestImageCacheRetainsMultipleAlternatingItems`).
+  - Added lazy `BatteryPlan.RenderImage` so `Presenter.paintBattery` generates companion battery PNGs only when the key changes and `Ensure`/`Update` actually runs (`TestPresenterBatteryRenderImageIsLazy`).
+- **Connection telemetry parsing & attachment (`internal/metrics/connection_metrics.go`)**:
+  - Pooled `nettop` read buffers, frame-0 maps, duplicate maps and scratch string arenas; eliminated the intermediate frame-1 map by computing rates directly into chunked backing storage and an immutable result string arena during frame 2.
+  - Pooled `attachConnectionMetrics` duplicate-detection scratch maps and arenas so each socket probes `samples` once (`TestConnectionMetricsPoolIsolationAndMultiFrame`).
+- **macOS native collectors, battery flyout & menu bar PNG encoding (`internal/metrics`, `internal/menubar`, `battery_tray.go`, `main.go`)**:
+  - Read `AdapterDetails.Watts` directly from the cached `AppleSmartBattery` IORegistry entry (~12 µs) and kept `IOPSCopyExternalPowerAdapterDetails()` XPC (~89 µs) strictly as fallback when `Watts` is unavailable.
+  - Cached HID sensor `"Product"` names once in `hid_open()` and interned them on the Go side via `internCString`.
+  - Stopped the battery flyout from toggling `monitor.SetActive(true)` or forcing `refresh(true)` (avoiding full 850-process, disk-volume, power-assertion and SMC sensor sweeps just to inspect battery state).
+  - Added a single-`NSBitmapImageRep` fast path in `MBPNG` (skipping the TIFF round-trip) and a bounded weak-key `NSMapTable` cache for unchanged own-item images in `agent_darwin.m`.
+- **Frontend table & chart hot paths (`src/views.ts`, `src/charts.ts`, `src/main.ts`)**:
+  - Decoupled `orderedProcesses` and `cachedConnectionRows` memoization from `tableWindow` and `selectedProcess` so virtualized scrolling and row selection no longer re-filter/re-sort 850 processes or 500 connections, reused a module-level `Intl.Collator`, and shared `cachedConnectionRows` with `connectionSubtitle`.
+  - Eliminated duplicate `trendStats` passes on CPU/GPU views and redundant `updatedAt` parsing across Overview cards; avoided per-bucket JS array allocations in `dots()` and skipped the first scan pass in `lineChart()` when `max > 0` on large histories; hoisted `cutoff` and reused `trendTime` in `recordProcessSample`.
+
+Local Apple M4 Pro component measurements (same-host before/after):
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| `BenchmarkSearch` (`fileindex`, 200k entries) | 1.24–1.43 ms / ~8 KB / 63 allocs | 259–268 µs / 3.1 KB / 38 allocs |
+| `BenchmarkRepeatedTrayImage` | 20.98 ns / 0 B / 0 allocs | 12.3–14.4 ns / 0 B / 0 allocs |
+| `BenchmarkAlternatingTrayImages` (3 alternating items) | 1.95 ms / 7,249 B / 16 allocs | 25.1–25.4 ns / 0 B / 0 allocs |
+| `BenchmarkParseAndAttachConnectionMetrics` (500 sockets) | 679 µs / 656 KB / 638 allocs | 306–357 µs / 172 KB / 12 allocs |
+| `BenchmarkNativeCollectors/hardware` | 1.72 ms / 1.8 KB / 5 allocs | 1.04–1.06 ms / 1.8 KB / 5 allocs |
+| Frontend `connections-query-scroll` (500 rows, Bun fixture) | 0.676 ms/op | 0.080 ms/op |
+| Frontend `processes-scroll` (850 rows, Bun fixture) | 0.171 ms/op | 0.069 ms/op |
+| Frontend `processes-select` (850 rows, Bun fixture) | 0.201 ms/op | 0.093 ms/op |
+| Frontend `cpu` / `gpu` / `overview` / `dots` (1,800 points) | 0.413 / 0.258 / 0.613 / 0.067 ms | 0.290 / 0.209 / 0.506 / 0.040 ms |
+
+Verification: `bun run verify` (`bun run test:web` 233 pass / 5,588 assertions, `tsc --noEmit`, `sh scripts/go.sh test ./internal/...`, `bun run test:go:race`, root Go tests, `scripts/verify/native.sh` in `.logs/native-OuDxLy/verification.log`, and `scripts/verify/browser.mjs` 42/42 bilingual scenarios in `.logs/browser-DTcSl5`), `GOOS=windows GOARCH=amd64 CGO_ENABLED=0` and `GOOS=linux GOARCH=amd64 CGO_ENABLED=0` builds, `bun run build:web`, and `bun run build` (`build/darwin-arm64/RockshinOps.app` + `.dmg`) all passed. Live physical tray text, physical close/reopen, real charge-helper / lid authorization, multi-display drag, and Windows/Linux interactive desktop acceptance remain open.
+
+## Two optimization rounds after the three review passes — 2026-12-27
+
+The baseline includes the fixes on the local refactor. Measurements used the same Apple M4 Pro, macOS 27.3, Go 1.27.3 and frontend lockfile. The package comparison uses the same arm64 build command at each stage.
+
+### Native work
+
+The first pass reuses socket lookup tables only after the output rows own their counters. Both frames count toward the pool threshold, including discarded duplicate tuples. A 24,000-socket frame followed by an empty frame left 9,178,560 bytes of extra heap after one forced collection before the retention fix, versus 640 bytes after it (three-run medians, single Go CPU). This measures temporary pool retention. The test holds the input and results for one call and uses no live sockets.
+
+Tray projection formats each reading once and compares the actual battery appearance and label. The second pass reduced Process from 168 to 160 bytes on arm64 and avoids copies while ranking CPU usage. The array order and JSON values matched across 128 snapshots and 10,186 generated process records.
+
+| Go benchmark | After fixes | After both rounds |
+| --- | ---: | ---: |
+| Parse 1,500 sockets | 143,670.5 ns / 409,605.5 B | 142,321 ns / 409,606 B |
+| Match and attach counters for 500 sockets | 298,973 ns / 171,871 B | 285,846.5 ns / 64,189 B |
+| Refresh between process samples | 168.9 ns / 136 B | 169.1 ns / 136 B |
+| Refresh with full history | 21,067.5 ns / 49,757 B | 18,410.5 ns / 47,026 B |
+| Update process bookkeeping | 39,945 ns / 147,469 B | 37,557.5 ns / 139,276 B |
+| Prepare battery status item | 716.1 ns / 1,641 B | 203.5 ns / 272 B |
+| Prepare main status item | 1,804 ns / 1,337 B | 1,152 ns / 936 B |
+
+Each Go column is a median of six interleaved 400 ms runs per build. The table reports time and bytes allocated per operation. The connection benchmark processes two fixed frames with 500 sockets. The monitor uses 850 generated processes, 100 apps and a 1,800-point history. Tray numbers cover projection with a warm image cache. Host load can move the timings more than a few percent.
+
+```sh
+sh scripts/go.sh test -run '^$' -bench '^Benchmark(ParseAndAttachConnectionMetrics|MonitorBetweenProcessSamples|MonitorFullHistory|ProcessSampleBookkeeping|ParseConnections)$' -benchmem -benchtime=400ms -count=6 ./internal/metrics
+sh scripts/go.sh test -run '^$' -bench '^BenchmarkTrayProjection$' -benchmem -benchtime=400ms -count=6 .
+```
+
+The second size pass kept stable Launcher ordering and reused lowercase name keys. Five-run medians for broad queries over 300 and 1,200 apps fell by 35.3–47.4%. Searching 1,200 apps for `a` went from 1.124 to 0.592 ms. Unmatched queries moved by less than 1%. A three-app file mix used 73 allocations instead of 71, while bytes fell from 12,019 to 8,957. Clipboard and disk sorting experiments slowed their target paths and were discarded.
+
+### Frontend work
+
+The first pass skips equal live DOM subtrees. The second computes one time bucket per point across the six Overview charts with separate valid counts for each series. All 8,190 comparisons of generated chart output matched byte for byte. The second pass alone reduced one-hour Overview time by 33–35% and left the default 60-second window flat. Both passes together produced the following results.
+
+| Headless Chrome 159, ms per render and DOM patch | English before → after | Chinese before → after |
+| --- | ---: | ---: |
+| Overview, 1 hour | 0.7542 → 0.3625 | 0.7417 → 0.3542 |
+| Overview, 60 seconds | 0.5125 → 0.2667 | 0.5000 → 0.2667 |
+| Scroll 850 processes | 1.1583 → 0.4750 | 1.1625 → 0.4708 |
+| Scroll 500 connections | 1.5667 → 0.6333 | 1.4042 → 0.5500 |
+| Refresh 500 connections | 1.5708 → 0.9667 | 1.4375 → 0.8917 |
+
+Each sample averages 24 calls to `renderBody` plus `updateLiveContent`. Each median uses 15 samples across three alternating runs with 1,800 time points. Every batch was checked against a full rebuild and compared with the other version. This excludes IPC, layout, paint and native collection. A separate hidden WebKit check exercised the production bundle, Go bindings, two queued calculations, live CPU updates, locale switching and close/reopen.
+
+The same fixed inputs and timing loop ran in a transparent, nonactivating MyGo WKWebView. Both implementations ran in the same window in alternating order. All 16 language and scenario pairs matched the full DOM output.
+
+| macOS WebKit, ms per render and DOM patch | English before → after | Chinese before → after |
+| --- | ---: | ---: |
+| Overview, 1 hour | 0.9583 → 0.4167 | 0.9167 → 0.4167 |
+| Overview, 60 seconds | 0.7500 → 0.3333 | 0.7500 → 0.3333 |
+| Scroll 850 processes | 1.5000 → 0.5000 | 1.5000 → 0.5000 |
+| Scroll 500 connections | 1.7500 → 0.6667 | 1.8750 → 0.6667 |
+| Refresh 500 connections | 1.8333 → 0.9583 | 2.1250 → 0.9167 |
+
+### Packaged size
+
+| Artifact | After fixes → first round → second round, bytes | Total change |
+| --- | ---: | ---: |
+| App bundle | 19,479,051 → 15,483,499 → 15,450,651 | -20.68% |
+| arm64 executable | 19,069,376 → 15,073,824 → 15,040,976 | -21.12% |
+| DMG | 6,398,464 → 5,134,848 → 5,128,704 | -19.84% |
+| Frontend dist | 975,388 → 964,588 → 956,732 | -1.91% |
+| Frontend gzip | 335,878 → 335,261 → 335,169 | -0.21% |
+| CSS | 191,032 → 180,201 → 172,103 | -9.91% |
+| JavaScript | 714,079 → 714,110 → 714,352 | +0.04% |
+
+The first size pass used AppKit for macOS update progress and kept MyGo UI on Windows and Linux. On identical frontend assets that change saved 3,979,152 bytes in the executable. The second pass reduced native sorting code and replaced repeated numeric and shadow expansions with small shared CSS utilities. CSS saved 10,831 and 8,098 bytes respectively. The two frontend performance passes added 273 bytes of JS in total. The first and second CSS comparisons matched 44 and 54 pairs of screenshots respectively. The second also checked hover and interaction states.
+
+Run `bun run build:web` and `sh scripts/mygo.sh build -platform darwin/arm64` from each snapshot. The app and dist totals sum regular file sizes in bytes. The gzip total sums individual files compressed at level 9 with a zero timestamp. DMG compression and build metadata can vary across builds. The package has a local ad hoc signature. Physical desktop interaction and release signing remain separate.

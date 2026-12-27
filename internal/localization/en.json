@@ -49,6 +49,7 @@
   "恢复原上限 {{limit}}% 需要手动授权。": "Restoring {{limit}}% needs your authorization.",
   "系统尚未恢复自定义上限，请点击「恢复限充」。": "macOS has not restored the custom limit. Click Resume limit.",
   "恢复自定义上限需要授权，请在「能耗」的「电源管理」中点击「恢复原值」。": "Restoring a custom limit needs authorization. Choose Restore under Energy → Power management.",
+  "电池充电上限已被外部修改，未能自动恢复原会话。": "The battery charge limit was changed externally and the previous session could not be restored automatically.",
   "已取消授权，充电上限未更改。": "Authorization canceled. The charge limit is unchanged.",
   "请输入 {{min}} 到 100 之间的整数。": "Enter a whole number from {{min}} to 100.",
   "请选择系统支持的档位。": "Choose a limit supported by macOS.",
@@ -1297,6 +1298,8 @@
   "正在请求合盖唤醒授权…": "Waiting for Administrator Approval…",
   " · 合盖唤醒已开启": " · Lid Override On",
   "无法更改合盖唤醒状态": "Couldn’t change closed-lid mode",
+  "合盖保持唤醒已停止": "Closed-Lid Mode Stopped",
+  "退出已取消，合盖保持唤醒已停止；如需继续请在菜单中重新开启。": "Quit was canceled after closed-lid mode stopped. Re-enable it from the menu if you still need it.",
   "合盖后继续保持唤醒？": "Keep your Mac awake with the lid closed?",
   "需要管理员授权。本次会话期间将禁用整台 Mac 的睡眠，关闭此选项或结束会话时恢复。合盖运行会耗电并产生热量，请勿放入包内。": "Administrator approval is required to disable sleep for the entire Mac until you turn this off or end the session. A closed Mac can heat up and drain its battery. Keep it out of bags.",
   "授权并开启": "Authorize and Enable",
@@ -1395,5 +1398,10 @@
   "{{count}} 逻辑核心实时分布": "{{count}} logical cores live",
   "点击进程可定位至活动列表": "Click a process to inspect in Processes",
   "点击 App 可定位至进程列表": "Click an app to inspect its processes",
-  "{{count}} GPU 核心": "{{count}} GPU cores"
+  "{{count}} GPU 核心": "{{count}} GPU cores",
+  "充电上限写入中途失败，请点击「恢复原值」或重新设置。": "Writing the charge limit stopped partway through. Click Restore Original or set it again.",
+  "退出时菜单栏图标尚未归位，已保留原始位置以便恢复。": "A revealed menu-bar icon could not be returned before quit; its original position has been saved for recovery.",
+  "限充助手仍在处理上一次请求，请稍后再退出。": "The charge helper is still finishing a previous request. Wait a moment before quitting.",
+  "限充助手仍在处理上一次请求，请稍后再关闭充电管理。": "The charge helper is still finishing a previous request. Wait a moment before turning off charging controls.",
+  "限充助手仍在处理上一次请求，请稍后再试。": "The charge helper is still finishing a previous request. Try again in a moment."
 }

@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { CleanupConfirmation, type CleanupConfirmationRequest } from "./cleanup-confirmation";
 import { icon } from "./icons";
 import { capacityParts, formatBytes, formatCapacity, percent, timeLabel } from "./format";
-import { System, type CleanupFailure, type SpaceEntry, type SpaceSummary, type TrashReview, type Volume } from "./mygo";
+import { Storage, type CleanupFailure, type SpaceEntry, type SpaceSummary, type TrashReview, type Volume } from "./mygo";
 import { discardTrashReview, emptyTrash, openFolder, prepareTrash, scanSpace, showTab, spaceStore, stopScan, trashItem, type SpaceNotice, type SpaceTab } from "./space-store";
 
 const Icon = ({ name }: { name: string }) => <span className="inline-flex" aria-hidden="true" dangerouslySetInnerHTML={{ __html: icon(name) }} />;
@@ -111,7 +111,7 @@ function TrashManifest({ review }: { review: TrashReview }) {
     setBusy(true);
     setError("");
     try {
-      const items = offset === 0 ? review.items : await System.trashReviewItems(review.id, offset);
+      const items = offset === 0 ? review.items : await Storage.trashReviewItems(review.id, offset);
       setPage({ offset, items });
     } catch (reason) { setError(reason instanceof Error ? reason.message : String(reason)); }
     finally { setBusy(false); }

@@ -29,6 +29,12 @@ case "$(state)" in
     0) ;;
     *) exit 42 ;;
 esac
+cmd=$(/usr/bin/nc -d -U "$1") || { [ ! -S "$1" ] && exit 0; exit 45; }
+case "$cmd" in
+    go) ;;
+    no) exit 0 ;;
+    *) exit 45 ;;
+esac
 restore() {
     result=$?
     trap - EXIT HUP INT TERM
@@ -42,7 +48,7 @@ trap restore EXIT
 trap 'exit 45' HUP INT TERM
 /usr/bin/pmset -a disablesleep 1 || exit 43
 [ "$(state)" = 1 ] || exit 43
-/usr/bin/nc -d -U "$1" >/dev/null || exit 45
+/usr/bin/nc -d -U "$1" >/dev/null || [ ! -S "$1" ] || exit 45
 `
 
 func lidAuthorization() string {
@@ -59,8 +65,8 @@ func lidAuthorization() string {
 end run`
 }
 
-func holdLid(ctx context.Context, ready func()) error {
-	return runLidSession(ctx, ready, 0, func(path string) error {
+func holdLid(ctx context.Context, engage func() bool, ready func()) error {
+	return runLidSession(ctx, engage, ready, 0, func(path string) error {
 		out, err := exec.Command("/usr/bin/osascript", "-e", lidAuthorization(), path).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("%s %w: %s", localization.T("无法确认睡眠设置，请用 pmset -g 检查 SleepDisabled。"), err, strings.TrimSpace(string(out)))
@@ -87,7 +93,37 @@ func lidPowerResult(result string) error {
 	}
 }
 
-func runLidSession(ctx context.Context, ready func(), uid int, run func(string) error) error {
+func acceptLidPeer(listener *net.UnixListener, uid int) (*net.UnixConn, error) {
+	conn, err := listener.AcceptUnix()
+	if err != nil {
+		return nil, err
+	}
+	// Only the authorized helper can handshake or acknowledge a power change.
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	var cred *unix.Xucred
+	var peerErr error
+	if err := raw.Control(func(fd uintptr) {
+		cred, peerErr = unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
+	}); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	if peerErr != nil {
+		conn.Close()
+		return nil, peerErr
+	}
+	if int(cred.Uid) != uid {
+		conn.Close()
+		return nil, errors.New(localization.T("无法验证合盖唤醒进程的权限。"))
+	}
+	return conn, nil
+}
+
+func runLidSession(ctx context.Context, engage func() bool, ready func(), uid int, run func(string) error) error {
 	path := filepath.Join(os.TempDir(), "rockshin-lid-"+rand.Text())
 	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
@@ -102,39 +138,54 @@ func runLidSession(ctx context.Context, ready func(), uid int, run func(string) 
 		done <- run(path)
 		listener.Close()
 	}()
-	conn, err := listener.AcceptUnix()
+
+	// Phase 1: Privileged helper connects BEFORE calling pmset -a disablesleep 1.
+	// Commit to engagement under lidSession.mu before writing "go\n" so releaseLid
+	// either cancels cleanly before pmset runs or deterministically awaits <-lid.done.
+	conn1, err := acceptLidPeer(listener, uid)
 	if err != nil {
 		if errors.Is(err, net.ErrClosed) {
 			return <-done
 		}
+		listener.Close()
 		return err
+	}
+	if ctx.Err() != nil || (engage != nil && !engage()) {
+		_, _ = conn1.Write([]byte("no\n"))
+		conn1.Close()
+		listener.Close()
+		return <-done
+	}
+	if _, err := conn1.Write([]byte("go\n")); err != nil {
+		conn1.Close()
+		listener.Close()
+		if helperErr := <-done; helperErr != nil {
+			return helperErr
+		}
+		return err
+	}
+	conn1.Close()
+
+	// Phase 2: Helper has been authorized to run pmset -a disablesleep 1 and now
+	// reconnects to hold the session open until EOF. Always await <-done from here
+	// onward so lid.done never closes before sleep restoration completes.
+	conn2, err := acceptLidPeer(listener, uid)
+	if err != nil {
+		listener.Close()
+		helperErr := <-done
+		if errors.Is(err, net.ErrClosed) {
+			return helperErr
+		}
+		return errors.Join(err, helperErr)
 	}
 	listener.Close()
-	defer conn.Close()
-	// Only the authorized helper can acknowledge a successful power change.
-	raw, err := conn.SyscallConn()
-	if err != nil {
-		return err
-	}
-	var cred *unix.Xucred
-	var peerErr error
-	if err := raw.Control(func(fd uintptr) {
-		cred, peerErr = unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED)
-	}); err != nil {
-		return err
-	}
-	if peerErr != nil {
-		return peerErr
-	}
-	if int(cred.Uid) != uid {
-		return errors.New(localization.T("无法验证合盖唤醒进程的权限。"))
-	}
-	if ctx.Err() == nil {
+	defer conn2.Close()
+	if ready != nil {
 		ready()
 	}
 	select {
 	case <-ctx.Done():
-		conn.Close()
+		conn2.Close()
 		return <-done
 	case err := <-done:
 		return err

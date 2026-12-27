@@ -1,4 +1,4 @@
-import type { SettingsState } from "./settings";
+import type { PreferencesState } from "./preferences-store";
 import type { DeviceState, DisplayControls, ExternalDisplay, WiFiNetwork } from "./mygo";
 import { t } from "./i18n";
 import { escapeHTML as e, timeLabel } from "./format";
@@ -57,7 +57,7 @@ function summary(iconName: string, label: string, title: string, detail: string,
 function pair(label: string, value: string): string {
   return `<div><dt>${e(t(label))}</dt><dd>${e(value)}</dd></div>`;
 }
-type DevicePage = DevicesViewState & Partial<SettingsState>;
+type DevicePage = DevicesViewState & { prefs?: Pick<PreferencesState, "preferences" | "draft" | "preferencesBusy" | "preferencesError"> };
 
 function displaySlider(state: DevicePage, display: ExternalDisplay, control: "brightness" | "volume"): string {
   const id = `display-${display.id}-${control}`;
@@ -77,7 +77,8 @@ function displaySlider(state: DevicePage, display: ExternalDisplay, control: "br
 
 function displaysPanel(state: DevicePage): string {
   const data = state.displays;
-  const enabled = !!state.displayKeysDraft;
+  const prefs = state.prefs;
+  const enabled = !!prefs?.draft.displayKeys;
   const rows = data?.items.map(display => {
     const missing = [display.brightnessError, display.volumeError].includes("unavailable");
     return `<div class="display-row" data-row-key="display-${e(display.id)}">
@@ -86,16 +87,16 @@ function displaysPanel(state: DevicePage): string {
       ${missing ? `<p class="display-tip">${e(t("请在显示器菜单中开启 DDC/CI。若仍无响应，请检查线缆或绕过扩展坞直连。"))}</p>` : ""}
     </div>`;
   }).join("");
-  const message = state.preferencesError || state.displayError || (state.displayReadFailed || data?.error ? t("无法读取外接显示器，请刷新。") : "");
+  const message = prefs?.preferencesError || state.displayError || (state.displayReadFailed || data?.error ? t("无法读取外接显示器，请刷新。") : "");
   return `<section class="device-panel display-panel" data-row-key="external-displays">
     <header><h2>${icon("monitor")}${e(t("外接显示器"))}</h2>
       <div class="display-switch"><span id="display-keys-title">${e(t("亮度与音量键"))}</span>
-        <button type="button" class="switch" role="switch" data-display-keys aria-labelledby="display-keys-title" aria-checked="${enabled}" ${!state.preferences || state.preferencesBusy ? "disabled" : ""}><span></span></button>
+        <button type="button" class="switch" role="switch" data-display-keys aria-labelledby="display-keys-title" aria-checked="${enabled}" ${!prefs?.preferences || prefs.preferencesBusy ? "disabled" : ""}><span></span></button>
       </div>
     </header>
     ${message ? `<p class="device-error" role="alert">${e(message)}</p>` : ""}
     ${enabled && data && !data.access ? `<div class="device-permission"><p>${e(t("允许 RockshinOps 使用辅助功能后，键盘快捷键才会生效。滑块可直接使用。"))}</p>${settings("accessibility")}</div>` : ""}
-    ${enabled && data?.access && !data.listening && !state.preferencesBusy ? `<p class="device-error" role="alert">${e(t("无法监听媒体键，请检查辅助功能权限后刷新。"))}</p>` : ""}
+    ${enabled && data?.access && !data.listening && !prefs?.preferencesBusy ? `<p class="device-error" role="alert">${e(t("无法监听媒体键，请检查辅助功能权限后刷新。"))}</p>` : ""}
     ${rows || (message ? "" : `<p class="device-footnote">${e(data ? t("未检测到外接显示器。连接支持 DDC/CI 的显示器后即可调节。") : t("正在读取显示器…"))}</p>`)}
     ${rows ? `<p class="device-footnote">${e(t("亮度键调节鼠标所在的外接屏。音量键和静音键控制当前用作声音输出的显示器。"))}</p>` : ""}
   </section>`;

@@ -1,6 +1,6 @@
 {
   "name": "rockshinops",
-  "version": "0.5.20",
+  "version": "0.5.21",
   "private": true,
   "type": "module",
   "scripts": {
@@ -14,12 +14,13 @@
     "build:web": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "test:go": "sh scripts/go.sh test ./...",
+    "test:go:race": "sh scripts/verify/go-race.sh",
     "test:web": "bun test tests",
     "check:ui": "bun test tests/ui-contracts.test.ts tests/i18n.test.ts",
     "verify:browser": "node scripts/verify/browser.mjs",
     "verify:native": "sh scripts/verify/native.sh",
     "verify:installed": "sh scripts/verify/installed.sh",
-    "verify": "bun run check:ui && bun run typecheck && sh scripts/go.sh test . ./internal/metrics -run 'Calculator|Charge|MenuBar|Tray|Launcher|Clipboard|Preferences|BackgroundMode' -skip 'TestLauncherPrewarmsHiddenWindow|TestQuitWithHiddenLauncher' && bun run verify:native --if-supported && bun run verify:browser",
+    "verify": "bun run test:web && bun run typecheck && sh scripts/go.sh test ./internal/... && bun run test:go:race && sh scripts/go.sh test . -skip '^TestNative(ChargeHelper|Desktop)$|^TestLauncherPrewarmsHiddenWindow$|^TestQuitWithHiddenLauncher$' && bun run verify:native -- --if-supported --skip-race && bun run verify:browser",
     "build:website": "bun scripts/build-website.ts"
   },
   "dependencies": {

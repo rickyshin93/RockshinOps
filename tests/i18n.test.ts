@@ -1,7 +1,5 @@
-import { defaultBatteryIcon } from "../rockshinops.json";
 import { afterEach, describe, expect, test } from "bun:test";
 import { i18n, resolveLanguage, t } from "../src/i18n";
-import { preferencesDirty, type SettingsState } from "../src/settings";
 import en from "../internal/localization/en.json";
 import zh from "../internal/localization/zh.json";
 
@@ -13,40 +11,6 @@ describe("language selection", () => {
     [["fr-FR", "zh-HK"], "zh"], [["fr-FR"], "en"], [[], "en"],
   ] as const)("resolves preferred languages %j", (languages, expected) => {
     expect(resolveLanguage(languages)).toBe(expected);
-  });
-  test("changing an individual preference makes settings saveable", () => {
-    const sidebarTools = { calculator: true, clipboard: true };
-    const alerts = { cpu: false, disk: false, power: false };
-    const preferences = { chargeManagement: false, alerts, energyThreshold: 1, language: "system", batteryIcon: defaultBatteryIcon, menuBarItems: ["disk"], displayKeys: false, updateUseSystemProxy: false, sidebarTools };
-    const state: SettingsState = { startup: { enabled: true, available: true, error: "" }, startupBusy: false, startupError: "", launcher: null, launcherBusy: false, launcherError: "", preferences, chargeManagementDraft: false, energyThresholdDraft: 1, alertDraft: { ...alerts }, alertError: "", languageDraft: "system", batteryIconDraft: defaultBatteryIcon, menuBarDraft: ["disk"], displayKeysDraft: false, trayPreview: null, updateProxyDraft: false, sidebarToolsDraft: { ...sidebarTools }, preferencesBusy: false, preferencesError: "" };
-    expect(preferencesDirty(state)).toBe(false);
-    state.chargeManagementDraft = true;
-    expect(preferencesDirty(state)).toBe(true);
-    state.chargeManagementDraft = false;
-    state.energyThresholdDraft = 0;
-    expect(preferencesDirty(state)).toBe(true);
-    state.energyThresholdDraft = preferences.energyThreshold;
-    for (const kind of ["cpu", "disk", "power"] as const) {
-      state.alertDraft[kind] = true;
-      expect(preferencesDirty(state)).toBe(true);
-      state.alertDraft[kind] = false;
-      expect(preferencesDirty(state)).toBe(false);
-    }
-    state.displayKeysDraft = true;
-    expect(preferencesDirty(state)).toBe(true);
-    state.displayKeysDraft = false;
-    state.languageDraft = "en";
-    expect(preferencesDirty(state)).toBe(true);
-    state.preferences = { ...preferences, language: "en" };
-    expect(preferencesDirty(state)).toBe(false);
-    state.updateProxyDraft = true;
-    expect(preferencesDirty(state)).toBe(true);
-    state.updateProxyDraft = false;
-    state.sidebarToolsDraft.calculator = false;
-    expect(preferencesDirty(state)).toBe(true);
-    state.sidebarToolsDraft.calculator = true;
-    state.sidebarToolsDraft.clipboard = false;
-    expect(preferencesDirty(state)).toBe(true);
   });
   test("switches existing translations without reinitializing the app", async () => {
     await i18n.changeLanguage("zh");

@@ -13,8 +13,8 @@ test("the charge panel waits for its first reading and presents the measured res
   const runtime = {
     locale: "zh", on() {},
     async callWith(method: string, args: number[]) {
-      if (method === "System.ChargePanel") { started.resolve(); return reading.promise; }
-      if (method === "System.PresentChargePanel") { shown.resolve(args[0]!); return; }
+      if (method === "Battery.ChargePanel") { started.resolve(); return reading.promise; }
+      if (method === "Battery.PresentChargePanel") { shown.resolve(args[0]!); return; }
       throw new Error(method);
     },
   };

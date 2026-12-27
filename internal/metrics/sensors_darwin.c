@@ -87,6 +87,7 @@ enum { HID_VENDOR_PAGE = 0xff00, HID_TEMPERATURE_USAGE = 5, HID_TEMPERATURE_EVEN
 static IOHIDEventSystemClientRef hid;
 static CFArrayRef services;
 static CFIndex service_count;
+static char (*service_names)[64];
 static IOHIDServiceClientRef *die_services;
 static CFIndex die_service_count;
 
@@ -107,19 +108,22 @@ static int hid_open(void) {
     if (!services) return -1;
     service_count = CFArrayGetCount(services);
     if (service_count > 0) {
+        service_names = calloc((size_t)service_count, sizeof(*service_names));
         die_services = calloc((size_t)service_count, sizeof(*die_services));
-        if (die_services) {
-            for (CFIndex i = 0; i < service_count; i++) {
-                IOHIDServiceClientRef service = (IOHIDServiceClientRef)CFArrayGetValueAtIndex(services, i);
-                CFTypeRef product = IOHIDServiceClientCopyProperty(service, CFSTR("Product"));
-                char name[64] = {0};
-                if (product && CFGetTypeID(product) == CFStringGetTypeID() &&
-                    CFStringGetCString(product, name, sizeof(name), kCFStringEncodingUTF8) &&
-                    strncmp(name, "PMU tdie", 8) == 0) {
+        for (CFIndex i = 0; i < service_count; i++) {
+            IOHIDServiceClientRef service = (IOHIDServiceClientRef)CFArrayGetValueAtIndex(services, i);
+            CFTypeRef product = IOHIDServiceClientCopyProperty(service, CFSTR("Product"));
+            char name[64] = {0};
+            if (product && CFGetTypeID(product) == CFStringGetTypeID() &&
+                CFStringGetCString(product, name, sizeof(name), kCFStringEncodingUTF8)) {
+                if (service_names) {
+                    memcpy(service_names[i], name, sizeof(service_names[i]));
+                }
+                if (die_services && strncmp(name, "PMU tdie", 8) == 0) {
                     die_services[die_service_count++] = service;
                 }
-                if (product) CFRelease(product);
             }
+            if (product) CFRelease(product);
         }
     }
     return 0;
@@ -153,11 +157,15 @@ int lo_hid_temperatures(lo_hid_temperature **out, int *count) {
     if (!items) return -1;
     for (CFIndex i = 0; i < service_count; i++) {
         IOHIDServiceClientRef service = (IOHIDServiceClientRef)CFArrayGetValueAtIndex(services, i);
-        CFTypeRef product = IOHIDServiceClientCopyProperty(service, CFSTR("Product"));
-        if (product && CFGetTypeID(product) == CFStringGetTypeID()) {
-            CFStringGetCString(product, items[i].name, sizeof(items[i].name), kCFStringEncodingUTF8);
+        if (service_names) {
+            memcpy(items[i].name, service_names[i], sizeof(items[i].name));
+        } else {
+            CFTypeRef product = IOHIDServiceClientCopyProperty(service, CFSTR("Product"));
+            if (product && CFGetTypeID(product) == CFStringGetTypeID()) {
+                CFStringGetCString(product, items[i].name, sizeof(items[i].name), kCFStringEncodingUTF8);
+            }
+            if (product) CFRelease(product);
         }
-        if (product) CFRelease(product);
         IOHIDEventRef event = IOHIDServiceClientCopyEvent(service, HID_TEMPERATURE_EVENT, 0, 0);
         if (event) {
             items[i].celsius = IOHIDEventGetFloatValue(event, HID_TEMPERATURE_EVENT << 16);

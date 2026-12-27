@@ -3,7 +3,7 @@ import { type ChargePanelState, chargeControls } from "./battery-care";
 import { bindChargeControls, receiveChargePolicy, syncChargeInputs } from "./charge-controller";
 import { ensureLanguage, t } from "./i18n";
 import { updateLiveContent } from "./live-content";
-import { System, events } from "./mygo";
+import { Battery, events } from "./mygo";
 import { singleFlight } from "./single-flight";
 
 const root = document.getElementById("charge-panel")!;
@@ -43,7 +43,7 @@ root.addEventListener("click", async event => {
   const action = button.dataset.action;
   if (action === "open-power-settings") {
     try {
-      await System.openBatterySettings();
+      await Battery.openBatterySettings();
     } catch (reason) {
       state.powerError = String(reason);
       render();
@@ -58,8 +58,8 @@ root.addEventListener("click", async event => {
   state.chargeBusy = true;
   render();
   try {
-    if (action === "enable-power-helper") await System.configureChargeHelper(true);
-    else state.powerSetup = await System.setBatteryLowPower(!lowPower);
+    if (action === "enable-power-helper") await Battery.configureChargeHelper(true);
+    else state.powerSetup = await Battery.setBatteryLowPower(!lowPower);
   } catch (reason) {
     state.powerError = String(reason);
   }
@@ -70,7 +70,7 @@ root.addEventListener("click", async event => {
 
 const read = singleFlight(async () => {
   try {
-    const snapshot = await System.chargePanel();
+    const snapshot = await Battery.chargePanel();
     if (!state) {
       state = { snapshot };
       bindChargeControls(root, state, render, read);
@@ -79,7 +79,7 @@ const read = singleFlight(async () => {
       state.powerError = "";
       state.powerSetup = "";
     }
-    if (snapshot.battery.externalPower) state.powerSetup = "";
+    if (snapshot.battery.externalPower || snapshot.care.helper === "enabled") state.powerSetup = "";
     state.snapshot = snapshot;
     receiveChargePolicy(state, snapshot.care);
     if (!state.chargeBusy) render();
@@ -96,7 +96,7 @@ async function language(tag: string) {
   await read();
   if (!presented) {
     presented = true;
-    await System.presentChargePanel(Math.ceil(root.getBoundingClientRect().height));
+    await Battery.presentChargePanel(Math.ceil(root.getBoundingClientRect().height));
   }
 }
 events.chargePanelChanged.on(() => { if (!state?.chargeBusy) void read(); });

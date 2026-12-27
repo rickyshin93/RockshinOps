@@ -16,6 +16,7 @@ enum {
     ROC_SMC_OK = 0,
     ROC_SMC_ERROR = -1,
     ROC_SMC_UNSUPPORTED = -2,
+    ROC_SMC_PREWRITE_ERROR = -3,
 };
 
 typedef struct {
@@ -80,6 +81,8 @@ static inline int rocSMCCall(io_connect_t conn, const roc_smc_param *input, roc_
     memset(output, 0, size);
     kern_return_t kr = IOConnectCallStructMethod(conn, ROC_SMC_CALL, input, sizeof(*input), output, &size);
     if (kr == kIOReturnNotPrivileged || kr == kIOReturnUnsupported) return ROC_SMC_UNSUPPORTED;
+    // AppleSMC kSMCKeyNotFound (0x84) means the key does not exist on this hardware; distinct from I/O errors.
+    if (kr == KERN_SUCCESS && output->result == 0x84) return ROC_SMC_UNSUPPORTED;
     if (kr != KERN_SUCCESS || output->result != 0) return ROC_SMC_ERROR;
     return ROC_SMC_OK;
 }
@@ -104,14 +107,14 @@ static int rocSMCIOKitRead(void *ctx, uint32_t key, uint32_t size, uint8_t *out)
 }
 
 static int rocSMCIOKitWrite(void *ctx, uint32_t key, uint32_t size, const uint8_t *in) {
-    if (size == 0 || size > 32) return ROC_SMC_ERROR;
+    if (size == 0 || size > 32) return ROC_SMC_PREWRITE_ERROR;
     io_connect_t conn = *(io_connect_t *)ctx;
     roc_smc_param input = {0}, info = {0}, output = {0};
     input.key = key;
     input.command = ROC_SMC_READ_INFO;
     int rc = rocSMCCall(conn, &input, &info);
-    if (rc != ROC_SMC_OK) return rc;
-    if (info.info.size != size) return ROC_SMC_ERROR;
+    if (rc != ROC_SMC_OK) return rc == ROC_SMC_UNSUPPORTED ? ROC_SMC_UNSUPPORTED : ROC_SMC_PREWRITE_ERROR;
+    if (info.info.size != size) return ROC_SMC_PREWRITE_ERROR;
     memset(&input, 0, sizeof(input));
     input.key = key;
     input.info.size = size;
@@ -166,8 +169,15 @@ static inline bool rocSMCReadInhibit(ROCSMCOps ops, ROCSMCBackend backend, int *
     }
     if (backend == ROCSMCInhibitCH0B) {
         uint8_t b = 0, c = 0;
-        bool hasB = ops.read(ops.ctx, rocSMCKey("CH0B"), 1, &b) == ROC_SMC_OK;
-        bool hasC = ops.read(ops.ctx, rocSMCKey("CH0C"), 1, &c) == ROC_SMC_OK;
+        int rcB = ops.read(ops.ctx, rocSMCKey("CH0B"), 1, &b);
+        int rcC = ops.read(ops.ctx, rocSMCKey("CH0C"), 1, &c);
+        // N-P1-05: Distinguish non-existent register (ROC_SMC_UNSUPPORTED) from actual read errors (ROC_SMC_ERROR).
+        if ((rcB != ROC_SMC_OK && rcB != ROC_SMC_UNSUPPORTED) ||
+            (rcC != ROC_SMC_OK && rcC != ROC_SMC_UNSUPPORTED)) {
+            return false;
+        }
+        bool hasB = (rcB == ROC_SMC_OK);
+        bool hasC = (rcC == ROC_SMC_OK);
         if (!hasB && !hasC) return false;
         *inhibited = ((hasB && b != 0) || (hasC && c != 0)) ? 1 : 0;
         return true;
@@ -181,17 +191,17 @@ static inline ROCChargeResult rocSMCWriteFirmware(ROCSMCOps ops, int target, int
     if (ops.read(ops.ctx, rocSMCKey("bfF0"), 1, &oldMode) != ROC_SMC_OK ||
         ops.read(ops.ctx, rocSMCKey("bfD0"), 4, oldUpper) != ROC_SMC_OK ||
         ops.read(ops.ctx, rocSMCKey("bfE0"), 4, oldLower) != ROC_SMC_OK) {
-        return ROCFailed;
+        return ROCPreconditionFailed;
     }
     int current = 0;
     if (oldMode == 0) {
         current = 100;
     } else if (oldMode == 2) {
         uint32_t v = rocReadLE32(oldUpper);
-        if (v < 1 || v >= 100) return ROCFailed;
+        if (v < 1 || v >= 100) return ROCPreconditionFailed;
         current = (int)v;
     } else {
-        return ROCFailed;
+        return ROCPreconditionFailed;
     }
     if (current != expected) return ROCChanged;
 
@@ -199,6 +209,7 @@ static inline ROCChargeResult rocSMCWriteFirmware(ROCSMCOps ops, int target, int
     if (target == 100) {
         int rc = ops.write(ops.ctx, rocSMCKey("bfF0"), 1, &off);
         if (rc == ROC_SMC_UNSUPPORTED) return ROCUnsupported;
+        if (rc == ROC_SMC_PREWRITE_ERROR) return ROCPreconditionFailed;
         if (rc != ROC_SMC_OK) return ROCFailed;
         uint8_t check = 0xff;
         return (ops.read(ops.ctx, rocSMCKey("bfF0"), 1, &check) == ROC_SMC_OK && check == 0) ? ROCSaved : ROCFailed;
@@ -209,9 +220,14 @@ static inline ROCChargeResult rocSMCWriteFirmware(ROCSMCOps ops, int target, int
     rocWriteLE32(upperBytes, (uint32_t)target);
     rocWriteLE32(lowerBytes, (uint32_t)lower);
 
+    bool mutated = false;
     int rc = ops.write(ops.ctx, rocSMCKey("bfF0"), 1, &off);
     if (rc == ROC_SMC_UNSUPPORTED) return ROCUnsupported;
-    if (rc == ROC_SMC_OK) rc = ops.write(ops.ctx, rocSMCKey("bfD0"), 4, upperBytes);
+    if (rc == ROC_SMC_PREWRITE_ERROR) return ROCPreconditionFailed;
+    if (rc != ROC_SMC_PREWRITE_ERROR && rc != ROC_SMC_UNSUPPORTED) mutated = true;
+    if (rc == ROC_SMC_OK) {
+        rc = ops.write(ops.ctx, rocSMCKey("bfD0"), 4, upperBytes);
+    }
     if (rc == ROC_SMC_OK) rc = ops.write(ops.ctx, rocSMCKey("bfE0"), 4, lowerBytes);
     if (rc == ROC_SMC_OK) rc = ops.write(ops.ctx, rocSMCKey("bfF0"), 1, &on);
     if (rc == ROC_SMC_OK) {
@@ -225,49 +241,137 @@ static inline ROCChargeResult rocSMCWriteFirmware(ROCSMCOps ops, int target, int
         }
     }
 
-    ops.write(ops.ctx, rocSMCKey("bfF0"), 1, &off);
-    if (oldMode == 2) {
-        ops.write(ops.ctx, rocSMCKey("bfD0"), 4, oldUpper);
-        ops.write(ops.ctx, rocSMCKey("bfE0"), 4, oldLower);
-        ops.write(ops.ctx, rocSMCKey("bfF0"), 1, &on);
+    // R8-P1-06: Before issuing mutating rollback writes, check if hardware is already untouched at the original snapshot.
+    uint8_t curMode = 0xff, curUpper[4] = {0}, curLower[4] = {0};
+    bool alreadyIntact = ops.read(ops.ctx, rocSMCKey("bfF0"), 1, &curMode) == ROC_SMC_OK && curMode == oldMode &&
+        (oldMode != 2 || (ops.read(ops.ctx, rocSMCKey("bfD0"), 4, curUpper) == ROC_SMC_OK &&
+                          ops.read(ops.ctx, rocSMCKey("bfE0"), 4, curLower) == ROC_SMC_OK &&
+                          memcmp(curUpper, oldUpper, 4) == 0 && memcmp(curLower, oldLower, 4) == 0));
+    if (alreadyIntact) {
+        return rc == ROC_SMC_UNSUPPORTED ? ROCUnsupported : ROCPreconditionFailed;
     }
-    return rc == ROC_SMC_UNSUPPORTED ? ROCUnsupported : ROCFailed;
+
+    // Track mutations across BOTH forward writes and rollback writes so a failed rollback that mutated hardware
+    // ALWAYS reports ROCPartialWrite (never ROCFailed).
+    int rbRC = ops.write(ops.ctx, rocSMCKey("bfF0"), 1, &off);
+    if (rbRC != ROC_SMC_PREWRITE_ERROR && rbRC != ROC_SMC_UNSUPPORTED) mutated = true;
+    bool rolledBack = (rbRC == ROC_SMC_OK);
+    if (rolledBack && oldMode == 2) {
+        int r1 = ops.write(ops.ctx, rocSMCKey("bfD0"), 4, oldUpper);
+        if (r1 != ROC_SMC_PREWRITE_ERROR && r1 != ROC_SMC_UNSUPPORTED) mutated = true;
+        int r2 = (r1 == ROC_SMC_OK) ? ops.write(ops.ctx, rocSMCKey("bfE0"), 4, oldLower) : ROC_SMC_PREWRITE_ERROR;
+        if (r2 != ROC_SMC_PREWRITE_ERROR && r2 != ROC_SMC_UNSUPPORTED) mutated = true;
+        int r3 = (r2 == ROC_SMC_OK) ? ops.write(ops.ctx, rocSMCKey("bfF0"), 1, &on) : ROC_SMC_PREWRITE_ERROR;
+        if (r3 != ROC_SMC_PREWRITE_ERROR && r3 != ROC_SMC_UNSUPPORTED) mutated = true;
+        rolledBack = (r1 == ROC_SMC_OK && r2 == ROC_SMC_OK && r3 == ROC_SMC_OK);
+    }
+    if (rolledBack) {
+        uint8_t rbMode = 0xff, rbUpper[4] = {0}, rbLower[4] = {0};
+        rolledBack = ops.read(ops.ctx, rocSMCKey("bfF0"), 1, &rbMode) == ROC_SMC_OK && rbMode == oldMode;
+        if (rolledBack && oldMode == 2) {
+            rolledBack = ops.read(ops.ctx, rocSMCKey("bfD0"), 4, rbUpper) == ROC_SMC_OK &&
+                         ops.read(ops.ctx, rocSMCKey("bfE0"), 4, rbLower) == ROC_SMC_OK &&
+                         memcmp(rbUpper, oldUpper, 4) == 0 && memcmp(rbLower, oldLower, 4) == 0;
+        }
+    }
+    if (rolledBack) {
+        return rc == ROC_SMC_UNSUPPORTED ? ROCUnsupported : ROCPreconditionFailed;
+    }
+    return mutated ? ROCPartialWrite : ROCFailed;
 }
 
 static inline ROCChargeResult rocSMCWriteInhibit(ROCSMCOps ops, ROCSMCBackend backend, int inhibit, int expected) {
     if (inhibit != 0 && inhibit != 1) return ROCUnsupported;
-    int current = 0;
-    if (!rocSMCReadInhibit(ops, backend, &current)) return ROCFailed;
-    if (expected >= 0 && current != expected) return ROCChanged;
 
     if (backend == ROCSMCInhibitCHTE) {
+        int current = 0;
+        if (!rocSMCReadInhibit(ops, backend, &current)) return ROCPreconditionFailed;
+        if (expected >= 0 && current != expected) return ROCChanged;
         uint8_t val[4] = {(uint8_t)(inhibit ? 1 : 0), 0, 0, 0};
         int rc = ops.write(ops.ctx, rocSMCKey("CHTE"), 4, val);
         if (rc == ROC_SMC_UNSUPPORTED) return ROCUnsupported;
+        if (rc == ROC_SMC_PREWRITE_ERROR) return ROCPreconditionFailed;
         if (rc != ROC_SMC_OK) return ROCFailed;
         int after = -1;
         return (rocSMCReadInhibit(ops, backend, &after) && after == inhibit) ? ROCSaved : ROCFailed;
     }
 
     if (backend == ROCSMCInhibitCH0B) {
+        // R8-P1-08 & N-P1-05: Read CH0B/CH0C ONCE, distinguishing absent register (ROC_SMC_UNSUPPORTED)
+        // from read errors (ROC_SMC_ERROR), and use that exact snapshot for expected-value and rollback.
         uint8_t oldB = 0, oldC = 0;
-        bool hasB = ops.read(ops.ctx, rocSMCKey("CH0B"), 1, &oldB) == ROC_SMC_OK;
-        bool hasC = ops.read(ops.ctx, rocSMCKey("CH0C"), 1, &oldC) == ROC_SMC_OK;
-        if (!hasB && !hasC) return ROCUnsupported;
+        int rcB = ops.read(ops.ctx, rocSMCKey("CH0B"), 1, &oldB);
+        int rcC = ops.read(ops.ctx, rocSMCKey("CH0C"), 1, &oldC);
+        if ((rcB != ROC_SMC_OK && rcB != ROC_SMC_UNSUPPORTED) ||
+            (rcC != ROC_SMC_OK && rcC != ROC_SMC_UNSUPPORTED)) {
+            return ROCPreconditionFailed;
+        }
+        bool hasB = (rcB == ROC_SMC_OK);
+        bool hasC = (rcC == ROC_SMC_OK);
+        if (!hasB && !hasC) return ROCPreconditionFailed;
+        int current = ((hasB && oldB != 0) || (hasC && oldC != 0)) ? 1 : 0;
+        if (expected >= 0 && current != expected) return ROCChanged;
+
         uint8_t val = inhibit ? 0x02 : 0x00;
         int rc = ROC_SMC_OK;
-        if (hasB) rc = ops.write(ops.ctx, rocSMCKey("CH0B"), 1, &val);
+        bool attemptedB = false, attemptedC = false;
+        bool wroteB = false, wroteC = false;
+        if (hasB) {
+            rc = ops.write(ops.ctx, rocSMCKey("CH0B"), 1, &val);
+            if (rc != ROC_SMC_PREWRITE_ERROR && rc != ROC_SMC_UNSUPPORTED) attemptedB = true;
+            wroteB = (rc == ROC_SMC_OK);
+        }
         if (rc == ROC_SMC_OK && hasC) {
             rc = ops.write(ops.ctx, rocSMCKey("CH0C"), 1, &val);
-            if (rc != ROC_SMC_OK && hasB) ops.write(ops.ctx, rocSMCKey("CH0B"), 1, &oldB);
+            if (rc != ROC_SMC_PREWRITE_ERROR && rc != ROC_SMC_UNSUPPORTED) attemptedC = true;
+            wroteC = (rc == ROC_SMC_OK);
         }
-        if (rc == ROC_SMC_UNSUPPORTED) return ROCUnsupported;
-        if (rc != ROC_SMC_OK) return ROCFailed;
-        int after = -1;
-        if (rocSMCReadInhibit(ops, backend, &after) && after == inhibit) return ROCSaved;
-        if (hasB) ops.write(ops.ctx, rocSMCKey("CH0B"), 1, &oldB);
-        if (hasC) ops.write(ops.ctx, rocSMCKey("CH0C"), 1, &oldC);
-        return ROCFailed;
+        if (rc == ROC_SMC_OK) {
+            int after = -1;
+            if (rocSMCReadInhibit(ops, backend, &after) && after == inhibit) return ROCSaved;
+        }
+        if (!attemptedB && !attemptedC) {
+            return rc == ROC_SMC_UNSUPPORTED ? ROCUnsupported : ROCPreconditionFailed;
+        }
+        bool mutated = wroteB || wroteC;
+        bool rolledBack = true;
+        // N-P1-05: Independently verify/roll back EVERY register where a write was attempted,
+        // even when another register already wrote or rolled back.
+        if (attemptedB) {
+            uint8_t rb = 0xff;
+            bool bIntact = !wroteB && ops.read(ops.ctx, rocSMCKey("CH0B"), 1, &rb) == ROC_SMC_OK && rb == oldB;
+            if (!bIntact) {
+                int r = ops.write(ops.ctx, rocSMCKey("CH0B"), 1, &oldB);
+                if (r != ROC_SMC_PREWRITE_ERROR && r != ROC_SMC_UNSUPPORTED) mutated = true;
+                if (r != ROC_SMC_OK || ops.read(ops.ctx, rocSMCKey("CH0B"), 1, &rb) != ROC_SMC_OK || rb != oldB) {
+                    rolledBack = false;
+                }
+            }
+        }
+        if (attemptedC) {
+            uint8_t rcByte = 0xff;
+            bool cIntact = !wroteC && ops.read(ops.ctx, rocSMCKey("CH0C"), 1, &rcByte) == ROC_SMC_OK && rcByte == oldC;
+            if (!cIntact) {
+                int r = ops.write(ops.ctx, rocSMCKey("CH0C"), 1, &oldC);
+                if (r != ROC_SMC_PREWRITE_ERROR && r != ROC_SMC_UNSUPPORTED) mutated = true;
+                if (r != ROC_SMC_OK || ops.read(ops.ctx, rocSMCKey("CH0C"), 1, &rcByte) != ROC_SMC_OK || rcByte != oldC) {
+                    rolledBack = false;
+                }
+            }
+        }
+        // Final invariant verification across all existing registers.
+        if (rolledBack && hasB) {
+            uint8_t rb = 0xff;
+            if (ops.read(ops.ctx, rocSMCKey("CH0B"), 1, &rb) != ROC_SMC_OK || rb != oldB) rolledBack = false;
+        }
+        if (rolledBack && hasC) {
+            uint8_t rcByte = 0xff;
+            if (ops.read(ops.ctx, rocSMCKey("CH0C"), 1, &rcByte) != ROC_SMC_OK || rcByte != oldC) rolledBack = false;
+        }
+        if (rolledBack) {
+            return rc == ROC_SMC_UNSUPPORTED ? ROCUnsupported : ROCPreconditionFailed;
+        }
+        return (mutated || attemptedB || attemptedC) ? ROCPartialWrite : ROCFailed;
     }
 
     return ROCUnsupported;

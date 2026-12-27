@@ -65,6 +65,20 @@ func BenchmarkRepeatedTrayImage(b *testing.B) {
 	}
 }
 
+func BenchmarkAlternatingTrayImages(b *testing.B) {
+	mainItems := []Item{{Symbol: "internaldrive", Text: "412.3 GB"}, {Symbol: "cpu", Text: "23%"}}
+	batteryItems := []Item{{Symbol: "battery.0percent", Text: "86%", Battery: Battery{Style: "macos"}}}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := Render(batteryItems); err != nil {
+			b.Fatal(err)
+		}
+		if _, err := Render(mainItems); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func TestBatteryStyleRendering(t *testing.T) {
 	render := func(icon Battery, value string, charging bool) []byte {
 		t.Helper()

@@ -8,6 +8,6 @@ export function Row({ id, label, description, lead, children }: { id: string; la
   return <div className={lead ? "settings-row with-lead" : "settings-row"}>{lead}<div className="setting-copy"><span id={id} className="setting-label">{label}</span>{description && <p>{description}</p>}</div><div className="setting-control">{children}</div></div>;
 }
 
-export function Switch({ on, labelledBy, metric, action, disabled = false }: { on: boolean; labelledBy: string; metric?: string; action?: string; disabled?: boolean }) {
-  return <button type="button" className="switch" disabled={disabled} role="switch" aria-checked={on} aria-labelledby={labelledBy} data-metric={metric} data-action={action}><span /></button>;
+export function Switch({ on, labelledBy, metric, action, disabled = false, onClick }: { on: boolean; labelledBy: string; metric?: string; action?: string; disabled?: boolean; onClick?: () => void }) {
+  return <button type="button" className="switch" disabled={disabled} role="switch" aria-checked={on} aria-labelledby={labelledBy} data-metric={metric} data-action={action} onClick={onClick}><span /></button>;
 }

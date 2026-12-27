@@ -412,7 +412,7 @@ func rateFromSlice(current ioCounter, previous []ioCounter, hint int, seconds fl
 	return float64(current.read-old.read) / seconds, float64(current.write-old.write) / seconds, true
 }
 
-func cpuHigher(a, b Process) bool {
+func cpuHigher(a, b *Process) bool {
 	if a.CPUReady != b.CPUReady {
 		return a.CPUReady
 	}
@@ -427,19 +427,20 @@ func topCPUProcesses(items []Process, limit int) []Process {
 		return []Process{}
 	}
 	top := make([]Process, 0, min(limit, len(items)))
-	for _, p := range items {
-		if len(top) == limit && !cpuHigher(p, top[limit-1]) {
+	for i := range items {
+		p := &items[i]
+		if len(top) == limit && !cpuHigher(p, &top[limit-1]) {
 			continue
 		}
 		pos := len(top)
-		for pos > 0 && cpuHigher(p, top[pos-1]) {
+		for pos > 0 && cpuHigher(p, &top[pos-1]) {
 			pos--
 		}
 		if len(top) < limit {
-			top = append(top, p)
+			top = top[:len(top)+1]
 		}
 		copy(top[pos+1:], top[pos:])
-		top[pos] = p
+		top[pos] = *p
 	}
 	return top
 }
@@ -452,7 +453,7 @@ type processCounters struct {
 
 func (m *Monitor) refreshProcesses(now time.Time) ProcessList {
 	items, total, err := m.readProcesses()
-	result := ProcessList{Items: make([]Process, 0, len(items)), Total: total, UpdatedAt: now.UTC()}
+	result := ProcessList{Items: make([]Process, len(items)), Total: total, UpdatedAt: now.UTC()}
 	seconds := now.Sub(m.processAt).Seconds()
 	continuous := !m.processAt.IsZero() && seconds > 0 && now.Sub(m.processAt) <= max(m.options.Interval, m.options.ProcessInterval)*3
 	previous := m.processPreviousSpare
@@ -464,8 +465,9 @@ func (m *Monitor) refreshProcesses(now time.Time) ProcessList {
 	if err != nil {
 		result.Error = err.Error()
 	}
-	for _, raw := range items {
-		p := raw.Process
+	for i := range items {
+		raw, p := &items[i], &result.Items[i]
+		*p = raw.Process
 		old, exists := m.processPrevious[p.PID]
 		if exists && old.start == raw.start && old.identity != "" {
 			p.Identity = old.identity
@@ -483,7 +485,6 @@ func (m *Monitor) refreshProcesses(now time.Time) ProcessList {
 				p.IOReady = true
 			}
 		}
-		result.Items = append(result.Items, p)
 		previous[p.PID] = processCounters{raw.start, raw.cpuTime, raw.ReadBytes, raw.WriteBytes, raw.IOError == "", p.Identity}
 	}
 	result.Skipped = total - len(items)
@@ -497,37 +498,8 @@ func (m *Monitor) topMemoryApps(processes []Process, limit int) []AppUsage {
 		return []AppUsage{}
 	}
 	clear(m.appGroups)
-	buf := m.appBuf[:0]
-	for _, p := range processes {
-		if p.App == "" {
-			continue
-		}
-		idx, ok := m.appGroups[p.App]
-		if !ok {
-			name := filepath.Base(p.App)
-			if ext := filepath.Ext(name); strings.EqualFold(ext, ".app") {
-				name = strings.TrimSuffix(name, ext)
-			}
-			idx = len(buf)
-			m.appGroups[p.App] = idx
-			buf = append(buf, AppUsage{Name: name, Path: p.App, CPUReady: true})
-		}
-		app := &buf[idx]
-		app.Processes++
-		app.CPU += p.CPU
-		app.Memory += p.Memory
-		app.CPUReady = app.CPUReady && p.CPUReady
-	}
+	buf := groupApps(processes, m.appGroups, m.appBuf[:0])
 	m.appBuf = buf
-	slices.SortFunc(buf, func(a, b AppUsage) int {
-		if a.Memory > b.Memory {
-			return -1
-		}
-		if a.Memory < b.Memory {
-			return 1
-		}
-		return strings.Compare(a.Path, b.Path)
-	})
 	n := min(limit, len(buf))
 	out := make([]AppUsage, n)
 	copy(out, buf[:n])
@@ -535,9 +507,12 @@ func (m *Monitor) topMemoryApps(processes []Process, limit int) []AppUsage {
 }
 
 func GroupApps(processes []Process) []AppUsage {
-	result := make([]AppUsage, 0, 32)
-	groups := make(map[string]int, 32)
-	for _, p := range processes {
+	return groupApps(processes, make(map[string]int, 32), make([]AppUsage, 0, 32))
+}
+
+func groupApps(processes []Process, groups map[string]int, buf []AppUsage) []AppUsage {
+	for i := range processes {
+		p := &processes[i]
 		if p.App == "" {
 			continue
 		}
@@ -547,17 +522,17 @@ func GroupApps(processes []Process) []AppUsage {
 			if ext := filepath.Ext(name); strings.EqualFold(ext, ".app") {
 				name = strings.TrimSuffix(name, ext)
 			}
-			idx = len(result)
+			idx = len(buf)
 			groups[p.App] = idx
-			result = append(result, AppUsage{Name: name, Path: p.App, CPUReady: true})
+			buf = append(buf, AppUsage{Name: name, Path: p.App, CPUReady: true})
 		}
-		app := &result[idx]
+		app := &buf[idx]
 		app.Processes++
 		app.CPU += p.CPU
 		app.Memory += p.Memory
 		app.CPUReady = app.CPUReady && p.CPUReady
 	}
-	slices.SortFunc(result, func(a, b AppUsage) int {
+	slices.SortFunc(buf, func(a, b AppUsage) int {
 		if a.Memory > b.Memory {
 			return -1
 		}
@@ -566,5 +541,5 @@ func GroupApps(processes []Process) []AppUsage {
 		}
 		return strings.Compare(a.Path, b.Path)
 	})
-	return result
+	return buf
 }

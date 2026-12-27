@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.21
+
+- Fixed recovery of charging limits, window reopening after a canceled quit, and repeated process actions during tab changes.
+- Fixed app uninstall review when files change, concurrent settings writes, stale device and Launcher results, and clipboard history reappearing after being cleared.
+- Improved overview charts, large tables, Launcher searches, network sampling and menu bar updates. Reduced the macOS app size.
+
+### 中文
+
+- 修复充电上限恢复、取消退出后窗口重开，以及切换标签时进程操作可能重复执行的问题。
+- 修复卸载审查期间文件变化、设置并发写入、设备和启动器结果过期，以及清空后的剪贴板记录重新出现的问题。
+- 优化概览图表、大型列表、启动器搜索、网络采样和菜单栏更新，缩小 macOS 应用体积。
+
 ## 0.5.20
 
 - On macOS 27, adjacent icons are less likely to be mistaken for icons outside the menu bar. RockshinOps waits for positions to settle, makes room by collapsing expanded groups when needed, and checks the order after each move.

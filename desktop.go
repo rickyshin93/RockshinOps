@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"rockshinops/internal/tray"
 	"rockshinops/internal/windowchrome"
 )
 
@@ -12,6 +13,7 @@ import (
 type desktop struct {
 	service      *System
 	mainWin      *mygo.Window
+	tray         *tray.Presenter
 	quitting     bool
 	reclaimTimer *time.Timer
 	dock         func(bool)
@@ -26,8 +28,10 @@ func presentWindow(win *mygo.Window, focus bool) {
 }
 
 func (d *desktop) setCalculatorFocus(focused bool) {
-	d.service.calculatorInput.focused = focused
-	if err := d.service.calculatorInput.sync(); err != nil {
+	if d.service.calculator == nil {
+		return
+	}
+	if err := d.service.calculator.SetWindowFocused(focused); err != nil {
 		log.Printf("calculator input source: %v", err)
 	}
 }
@@ -59,11 +63,7 @@ func (d *desktop) reclaim(timer *time.Timer) {
 	if d.quitting || d.mainWin == nil || d.mainWin.IsVisible() {
 		return
 	}
-	w := d.mainWin
-	d.mainWin = nil
-	d.service.mainInitialized = false
-	d.service.setMainVisible(false)
-	w.Destroy()
+	d.mainWin.Destroy()
 }
 
 func (d *desktop) newMainWindow() *mygo.Window {
@@ -99,6 +99,15 @@ func (d *desktop) newMainWindow() *mygo.Window {
 		if !d.quitting {
 			e.PreventDefault()
 			win.Hide()
+		}
+	})
+	win.OnClosed(func() {
+		// MyGo can still cancel Quit after closing individual windows.
+		if d.mainWin == win {
+			d.cancelReclaim()
+			d.mainWin = nil
+			d.service.mainInitialized = false
+			d.service.setMainVisible(false)
 		}
 	})
 	return win
@@ -137,9 +146,23 @@ func (d *desktop) activate(_ bool) {
 	}
 }
 
+func (d *desktop) markQuitting() {
+	d.quitting = true
+}
+
+func (d *desktop) cancelQuit() {
+	d.quitting = false
+}
+
 func (d *desktop) beginQuit() {
 	d.quitting = true
+	if d.tray != nil {
+		d.tray.Shutdown()
+	}
 	d.cancelReclaim()
-	d.service.calculatorInput.page = false
-	d.setCalculatorFocus(false)
+	if d.service.calculator != nil {
+		if err := d.service.calculator.ResetInput(); err != nil {
+			log.Printf("calculator input source: %v", err)
+		}
+	}
 }

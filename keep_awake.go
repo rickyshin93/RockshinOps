@@ -28,22 +28,23 @@ type keepAwake struct {
 	durations     []int
 	extendMinutes int
 	awakeLease
-	path         string
-	rules        awakeRules
-	battery      metrics.Battery
-	matched      awakeMatch
-	paused       awakeMatch
-	automatic    bool
-	watching     atomic.Bool
-	onChange     func()
-	deadline      time.Duration
-	deadlineNanos atomic.Int64
-	displayAwake  bool
-	lastStatus    string
-	dispatch      func(func())
-	menuOpen      func() bool
-	menuActive    func() bool
-	stopTick      chan struct{}
+	path               string
+	rules              awakeRules
+	battery            metrics.Battery
+	matched            awakeMatch
+	paused             awakeMatch
+	automatic          bool
+	watching           atomic.Bool
+	onChange           func()
+	deadline           time.Duration
+	deadlineNanos      atomic.Int64
+	displayAwake       bool
+	lastStatus         string
+	dispatch           func(func())
+	menuOpen           func() bool
+	menuActive         func() bool
+	stopTick           chan struct{}
+	lidReleasedForQuit bool
 }
 
 func newKeepAwake(minutes []int, extendMinutes int) *keepAwake {
@@ -149,6 +150,11 @@ func (a *keepAwake) toggleDisplay() error {
 	return err
 }
 
+var (
+	awakeTakeAssertion    = takeIdleSleepAssertion
+	awakeReleaseAssertion = releaseIdleSleepAssertion
+)
+
 // Keep the system protected independently of display power and lock state.
 type awakeLease struct {
 	assertion, displayID uint32
@@ -156,13 +162,13 @@ type awakeLease struct {
 
 func (l *awakeLease) release() error {
 	if l.displayID != 0 {
-		if err := releaseIdleSleepAssertion(l.displayID); err != nil {
+		if err := awakeReleaseAssertion(l.displayID); err != nil {
 			return err
 		}
 		l.displayID = 0
 	}
 	if l.assertion != 0 {
-		if err := releaseIdleSleepAssertion(l.assertion); err != nil {
+		if err := awakeReleaseAssertion(l.assertion); err != nil {
 			return err
 		}
 		l.assertion = 0
@@ -178,13 +184,13 @@ func (a *keepAwake) replace(deadline time.Duration, displayAwake, automatic bool
 			return a.stop()
 		}
 	}
-	id, err := takeIdleSleepAssertion(remaining, false)
+	id, err := awakeTakeAssertion(remaining, false)
 	if err != nil {
 		return err
 	}
 	next := awakeLease{assertion: id}
 	if displayAwake {
-		if next.displayID, err = takeIdleSleepAssertion(remaining, true); err != nil {
+		if next.displayID, err = awakeTakeAssertion(remaining, true); err != nil {
 			return errors.Join(err, next.release())
 		}
 	}
@@ -222,6 +228,46 @@ func (a *keepAwake) endSession() error {
 		a.paused = paused
 	}
 	return err
+}
+
+// releaseLidForQuit releases only the system-wide elevated lid override during cancelable
+// OnBeforeQuit so that a failure to restore `pmset disablesleep 0` can prevent Quit and alert the
+// user. Per-process idle/display assertions, deadline, automatic rules, and paused state stay
+// completely untouched until irreversible OnQuit, avoiding rollback gaps or races if Quit cancels.
+func (a *keepAwake) releaseLidForQuit() error {
+	lid := a.lid
+	if lid == nil {
+		return nil
+	}
+	err := a.releaseLid()
+	a.syncActions()
+	if err != nil {
+		return err
+	}
+	if lid.active || lid.isEngaged() {
+		a.lidReleasedForQuit = true
+	}
+	return nil
+}
+
+// consumeCanceledQuitNotice returns an explicit user-facing notice if an active lid override was
+// stopped before Quit was canceled (lid override requires explicit administrator re-authorization).
+// Idempotent: subsequent calls return nil.
+func (a *keepAwake) consumeCanceledQuitNotice() error {
+	if !a.lidReleasedForQuit {
+		return nil
+	}
+	a.lidReleasedForQuit = false
+	return errors.New(localization.T("退出已取消，合盖保持唤醒已停止；如需继续请在菜单中重新开启。"))
+}
+
+// endSessionOnFinalQuit tears down all Keep Awake assertions during irreversible OnQuit.
+func (a *keepAwake) endSessionOnFinalQuit() error {
+	a.lidReleasedForQuit = false
+	if a.assertion == 0 && a.displayID == 0 && a.lid == nil {
+		return nil
+	}
+	return a.endSession()
 }
 
 func (a *keepAwake) stop() error {

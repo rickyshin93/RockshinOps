@@ -58,6 +58,7 @@ function patchNode(current: Node, next: Node): void {
   if (current.nodeType === 1) {
     const curEl = current as Element;
     const nextEl = next as Element;
+    if (curEl.isEqualNode(nextEl)) return;
     const isDetails = curEl.tagName === "DETAILS";
     const curAttrs = curEl.attributes;
     for (let i = curAttrs.length - 1; i >= 0; i--) {

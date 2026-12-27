@@ -35,17 +35,17 @@ beforeAll(async () => {
   (globalThis as any).mygo = { callWith: async (method: string, args: unknown[]) => {
     calls.push(method);
     switch (method) {
-      case "System.ScanSpace": return pending ? new Promise((_, reject) => { pending = { reject }; }) : summary;
-      case "System.SpaceListing": return listingOverride?.(String(args[0])) ?? (args[0] === "/Users" ? { entry: users, ancestors: [root], children: [iso, other] } : { entry: root, ancestors: [], children: [users, other] });
-      case "System.CancelScan":
+      case "Storage.ScanSpace": return pending ? new Promise((_, reject) => { pending = { reject }; }) : summary;
+      case "Storage.SpaceListing": return listingOverride?.(String(args[0])) ?? (args[0] === "/Users" ? { entry: users, ancestors: [root], children: [iso, other] } : { entry: root, ancestors: [], children: [users, other] });
+      case "Storage.CancelScan":
         if (cancelResponse) return cancelResponse;
         pending?.reject(new Error(cancellationError));
         return;
-      case "System.TrashSpaceItem": return trashResponse ?? { ...summary, largest: [] };
-      case "System.EmptySpaceTrash": return purgeResponse;
-      case "System.PrepareSpaceTrash": return prepareResponse;
-      case "System.DiscardTrashReview": if (discardError) throw new Error("release failed"); discardedReviews.push(Number(args[0])); return;
-      case "System.SpaceProgress": return { scanning: true, files: 10, bytes: 1e9, skipped: 0, path: "/Users" };
+      case "Storage.TrashSpaceItem": return trashResponse ?? { ...summary, largest: [] };
+      case "Storage.EmptySpaceTrash": return purgeResponse;
+      case "Storage.PrepareSpaceTrash": return prepareResponse;
+      case "Storage.DiscardTrashReview": if (discardError) throw new Error("release failed"); discardedReviews.push(Number(args[0])); return;
+      case "Storage.SpaceProgress": return { scanning: true, files: 10, bytes: 1e9, skipped: 0, path: "/Users" };
       default: throw new Error(method);
     }
   } };
@@ -71,7 +71,7 @@ test("one scan feeds the breakdown, drill-down, large files and stop without res
   expect(html).toContain("Macintosh HD");
   expect(html).toContain('aria-label="Move “big.iso” to Trash"');
   expect(html.match(/aria-label="Move /g)?.length).toBe(1);
-  expect(calls.filter(call => call === "System.ScanSpace").length).toBe(1);
+  expect(calls.filter(call => call === "Storage.ScanSpace").length).toBe(1);
 
   pending = { reject() {} };
   const running = scanSpace();
@@ -135,13 +135,13 @@ test("delayed file actions preserve the receipt without restoring invalidated Sp
   trashResponse = move.promise;
   const moving = trashItem(iso);
   invalidateSpace();
-  const folderReads = calls.filter(method => method === "System.SpaceListing").length;
+  const folderReads = calls.filter(method => method === "Storage.SpaceListing").length;
   move.resolve({ ...summary, largest: [] });
   await moving;
   trashResponse = undefined;
   expect(spaceStore.get().summary).toBeNull();
   expect(spaceStore.get().notice?.kind).toBe("trashed");
-  expect(calls.filter(method => method === "System.SpaceListing").length).toBe(folderReads);
+  expect(calls.filter(method => method === "Storage.SpaceListing").length).toBe(folderReads);
 
   await scanSpace();
   const purge = Promise.withResolvers<SpaceTrashOutcome>();
@@ -284,7 +284,7 @@ test("the disk scan cannot be stopped after the result arrives while the root fo
     await loading.promise;
     const start = calls.length;
     await stopScan();
-    expect(calls.slice(start)).not.toContain("System.CancelScan");
+    expect(calls.slice(start)).not.toContain("Storage.CancelScan");
     expect(spaceStore.get().scanning).toBe(false);
   } finally {
     folder.resolve({ entry: root, ancestors: [], children: [users, other] });

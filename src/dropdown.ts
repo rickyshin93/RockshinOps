@@ -19,7 +19,6 @@ export function installDropdown(id: string, onSelect: (value: string) => void) {
   function open() {
     const m = menu(); if (!m) return;
     m.hidden = false; trigger()?.setAttribute("aria-expanded", "true");
-    if (id === "battery-style") m.scrollIntoView({ block: "nearest" });
     (options().find(o => o.getAttribute("aria-selected") === "true") || options()[0])?.focus();
   }
   document.addEventListener("click", event => {

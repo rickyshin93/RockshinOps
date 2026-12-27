@@ -68,3 +68,40 @@ func TestScoreTextMatchesPinyin(t *testing.T) {
 		t.Errorf("direct %d should beat pinyin %d", a, b)
 	}
 }
+
+func TestInOrderFastPathEquivalence(t *testing.T) {
+	queries := []string{
+		"a", "z", "0", "-", ".", "report-00123", "r013", "txt", "abc", "cba",
+		"readme", "status", "vsc", "foo_bar", "第一", "a-z", "zzz", "1234567890",
+	}
+	names := []string{
+		"", "a", "A", "report-00123.txt", "REPORT-00123.TXT", "report-45678.txt",
+		"README.md", "Status-Archive.md", "Visual Studio Code", "foo_bar_baz",
+		"第一题复核成绩.xlsx", "ab", "ba", "a@b[c]`{|}~", "0123456789", "short",
+	}
+	for _, q := range queries {
+		qb := []byte(q)
+		for _, name := range names {
+			low := []byte(strings.ToLower(name))
+			raw := []byte(name)
+			if got, want := inOrderLowerNoSpace(qb, low), inOrderLower(qb, low); got != want {
+				t.Fatalf("inOrderLowerNoSpace(%q, %q) = %v, want %v", q, low, got, want)
+			}
+			if got, want := inOrderFoldNoSpace(qb, raw), inOrderFold(qb, raw); got != want {
+				t.Fatalf("inOrderFoldNoSpace(%q, %q) = %v, want %v", q, raw, got, want)
+			}
+			for _, minRaw := range []int{0, 250, 300, 450, 500, 650, 700, 850, 900} {
+				if got, want := scoreLower(qb, low, raw, minRaw, true), scoreLower(qb, low, raw, minRaw, false); got != want {
+					t.Fatalf("scoreLower(%q, %q, minRaw=%d) = %d, want %d", q, name, minRaw, got, want)
+				}
+				if got, want := scoreASCII(qb, raw, raw, minRaw, true, true), scoreASCII(qb, raw, raw, minRaw, true, false); got != want {
+					t.Fatalf("scoreASCII(%q, %q, minRaw=%d) = %d, want %d", q, name, minRaw, got, want)
+				}
+			}
+		}
+	}
+	// Queries containing spaces must still skip spaces when scored directly.
+	if s := Score([]byte("act mon"), []byte("activity monitor"), []byte("Activity Monitor")); s <= 0 {
+		t.Fatalf("space-containing direct query failed to match: %d", s)
+	}
+}

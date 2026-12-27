@@ -278,3 +278,36 @@ test("connection subtitle names a failed first read, and flags subsequent stale 
   expect(connectionSubtitle(cached)).toContain(t("更新中断 · 上次数据"));
   expect(connectionSubtitle({ ...cached, connectionMode: "ports" })).toContain(t("更新中断 · 上次数据"));
 });
+
+test("cached connection rows stay accurate across scroll shifts, query changes and language switches", async () => {
+  const previousDocument = globalThis.document;
+  const previousLanguage = i18n.language;
+  globalThis.document = { createElementNS: () => ({ setAttribute() {}, appendChild() {}, outerHTML: "<svg></svg>" }) } as unknown as Document;
+  try {
+    const items = [
+      { ...connection, pid: 1, process: "Alpha", state: "ESTABLISHED" },
+      { ...connection, pid: 2, process: "Beta", state: "LISTEN" },
+    ];
+    const base = {
+      page: "connections",
+      connections: { items, updatedAt: "2026-12-13T00:00:00Z", warning: "" },
+      processes: { items: [] },
+      info: { machine: { platform: "darwin" } },
+      snapshot: {},
+      query: "",
+      connectionSort: { key: "process", direction: "ascending" },
+      tableWindow: { start: 0, count: 1, rowHeight: 34 },
+    } as unknown as ViewState;
+    expect(renderBody(base)).toContain("Alpha");
+    expect(renderBody({ ...base, tableWindow: { start: 1, count: 1, rowHeight: 34 } })).toContain("Beta");
+    await i18n.changeLanguage("zh");
+    const zhQuery = { ...base, query: t("监听中"), tableWindow: { start: 0, count: 10, rowHeight: 34 } };
+    expect(connectionSubtitle(zhQuery)).toContain("1 / 2");
+    expect(renderBody(zhQuery)).toContain("Beta");
+    await i18n.changeLanguage("en");
+    expect(connectionSubtitle(zhQuery)).toContain("0 / 2");
+  } finally {
+    await i18n.changeLanguage(previousLanguage);
+    globalThis.document = previousDocument;
+  }
+});

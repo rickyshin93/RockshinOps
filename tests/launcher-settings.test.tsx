@@ -1,23 +1,19 @@
-import { defaultBatteryIcon } from "../rockshinops.json";
 import { afterEach, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { LauncherSettingsView } from "../src/launcher-settings-view";
 import { defaultLauncherAppearance } from "../src/launcher-appearance";
 import { i18n } from "../src/i18n";
 import type { LauncherAppearance } from "../src/mygo";
-import type { SettingsState } from "../src/settings";
+import { createPreferencesStore, type PreferencesPort } from "../src/preferences-store";
 
 afterEach(async () => { await i18n.changeLanguage("en"); });
 
 function render(files: boolean, weChat = false, isMacOS = true, busy = false, appearance: LauncherAppearance = defaultLauncherAppearance) {
-  const state: SettingsState = {
+  const store = createPreferencesStore({} as PreferencesPort, {
     launcher: { enabled: true, files, weChat, shortcut: "Alt+Space", appearance, spotlightConflict: false, indexing: false, fileCount: 2, error: "" },
-    launcherBusy: busy, launcherError: "", startup: null, startupBusy: false, startupError: "",
-    preferences: null, batteryIconDraft: defaultBatteryIcon, menuBarDraft: [], trayPreview: null, languageDraft: "en", updateProxyDraft: false,
-    alertDraft: { cpu: false, disk: false, power: false }, alertError: "", displayKeysDraft: false,
-    sidebarToolsDraft: { calculator: true, clipboard: true }, preferencesBusy: false, preferencesError: "",
-  };
-  return renderToStaticMarkup(<LauncherSettingsView state={state} isMacOS={isMacOS} onLauncherShortcut={() => {}} onLauncherAppearance={() => {}} />);
+    launcherBusy: busy,
+  });
+  return renderToStaticMarkup(<LauncherSettingsView store={store} isMacOS={isMacOS} />);
 }
 
 test("WeChat search explains the session limit and requires ordinary file search", async () => {

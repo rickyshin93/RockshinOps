@@ -100,6 +100,7 @@ type Process struct {
 	CPU        float64 `json:"cpu"`
 	CPUReady   bool    `json:"cpuReady"`
 	IOReady    bool    `json:"ioReady"`
+	Own        bool    `json:"own"`
 	IOError    string  `json:"ioError"`
 	Memory     uint64  `json:"memory"`
 	ReadBytes  uint64  `json:"readBytes"`
@@ -108,7 +109,6 @@ type Process struct {
 	WriteRate  float64 `json:"writeRate"`
 	Threads    int     `json:"threads"`
 	UserID     int64   `json:"userId"` // -1 when the OS does not supply a numeric UID.
-	Own        bool    `json:"own"`
 }
 
 type ProcessList struct {

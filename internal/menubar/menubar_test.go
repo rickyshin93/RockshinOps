@@ -44,6 +44,25 @@ func TestSettingsRoundTripAndUpgrade(t *testing.T) {
 	}
 }
 
+func TestStagedSaveSurvivesAnotherMenuBarCommit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "menu-bar.json")
+	first := testSettings()
+	first.Enabled = true
+	tmp, err := stageSave(path, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(path, testSettings()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load(path, testSettings()); err != nil || !got.Enabled {
+		t.Fatalf("staged menu settings overwritten: %+v, %v", got, err)
+	}
+}
+
 func TestCaptureTimeoutBounds(t *testing.T) {
 	for _, value := range []float64{0, -1, math.NaN(), math.Inf(1)} {
 		s := testSettings()

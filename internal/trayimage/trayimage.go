@@ -25,26 +25,47 @@ type Item struct {
 
 var rendered imageCache
 
-// Render reuses the last PNG when its symbols and displayed values
-// have not changed. The cache is bounded to one image and shared with previews.
+// Render reuses cached PNG bytes when symbols and displayed values have not
+// changed. A small bounded LRU avoids thrashing between the primary status
+// item, companion battery item, and Settings previews.
 func Render(items []Item) ([]byte, error) { return rendered.get(items, renderNative) }
 
-type imageCache struct {
-	mu    sync.Mutex
+const imageCacheSlots = 8
+
+type imageCacheEntry struct {
 	items []Item
 	image []byte
+}
+
+type imageCache struct {
+	mu      sync.Mutex
+	entries [imageCacheSlots]imageCacheEntry
+	count   int
 }
 
 func (c *imageCache) get(items []Item, draw func([]Item) ([]byte, error)) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.image != nil && slices.Equal(c.items, items) {
-		return c.image, nil
+	for i := 0; i < c.count; i++ {
+		if slices.Equal(c.entries[i].items, items) {
+			hit := c.entries[i]
+			if i > 0 {
+				copy(c.entries[1:i+1], c.entries[0:i])
+				c.entries[0] = hit
+			}
+			return hit.image, nil
+		}
 	}
 	image, err := draw(items)
 	if err != nil {
 		return nil, err
 	}
-	c.items, c.image = slices.Clone(items), image
+	if c.count < imageCacheSlots {
+		c.count++
+	}
+	if c.count > 1 {
+		copy(c.entries[1:c.count], c.entries[0:c.count-1])
+	}
+	c.entries[0] = imageCacheEntry{items: slices.Clone(items), image: image}
 	return image, nil
 }

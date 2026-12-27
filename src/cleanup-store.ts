@@ -1,4 +1,4 @@
-import { System, type CleanupOutcome, type CleanupProgress, type CleanupScan } from "./mygo";
+import { Storage, type CleanupOutcome, type CleanupProgress, type CleanupScan } from "./mygo";
 import { invalidateSpace } from "./space-store";
 
 type CleanupState = {
@@ -62,7 +62,7 @@ export async function scanCleanup() {
     if (polling) return;
     polling = true;
     try {
-      const progress = await System.cleanupProgress();
+      const progress = await Storage.cleanupProgress();
       if (active && progress.total > 0 && (state.progressFailed || progress.category !== state.progress?.category || progress.completed !== state.progress?.completed)) {
         set({ progress, progressFailed: false });
       }
@@ -71,7 +71,7 @@ export async function scanCleanup() {
     } finally { polling = false; }
   }, 250);
   try {
-    const scan = await System.scanCleanup();
+    const scan = await Storage.scanCleanup();
     set({ scan, selected: recommended(scan), error: "" });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -87,7 +87,7 @@ export async function stopCleanup() {
   if (!state.scanning || state.stopping || (!state.progress && !state.progressFailed)) return;
   const request = scanRequest;
   set({ stopping: true });
-  try { await System.cancelCleanupScan(); }
+  try { await Storage.cancelCleanupScan(); }
   catch (error) { if (state.scanning && request === scanRequest) set({ stopping: false, error: String(error) }); }
 }
 
@@ -96,7 +96,7 @@ export async function trashSelectedCleanup() {
   if (!scan || !selected.size || state.moving || state.scanning) return;
   set({ moving: true, error: "", outcome: null });
   try {
-    const outcome = await System.trashCleanup(scan.id, [...selected]);
+    const outcome = await Storage.trashCleanup(scan.id, [...selected]);
     const removed = new Set([...outcome.moved.map(item => item.path), ...outcome.failed.filter(item => item.changed).map(item => item.path)]);
     if (outcome.moved.length) invalidateSpace();
     set({
@@ -110,6 +110,6 @@ export async function trashSelectedCleanup() {
 export async function revealCleanup(path: string) {
   const scan = state.scan;
   if (!scan) return;
-  try { await System.revealCleanupItem(scan.id, path); }
+  try { await Storage.revealCleanupItem(scan.id, path); }
   catch (error) { if (state.scan === scan && !state.scanning) set({ error: String(error) }); }
 }

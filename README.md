@@ -120,8 +120,8 @@ Use `bun run verify` for the daily UI checks with Node.js 24 and Google Chrome i
 
 - `bun run check:ui` checks coverage against navigation and HTML entries, generated MyGo binding usage, layout, selectors and translations. These tests also run under `bun run test:web`.
 - `bun run verify:browser` exercises the main window at 900×600 in English and 1250×820 in Chinese, plus both standalone panels in each language.
-- `bun run verify:browser cpu settings launcher-panel` runs selected entries. Each run saves screenshots and `report.json` in a new `.logs/browser-*/` directory. See the [project verification skill](.agents/skills/rockshinops-verify/SKILL.md) for reproduction and native checks.
-- `bun run verify:native` requires a logged-in macOS session and the native build tools. It checks the AppKit menu, live sampling while hidden, window reuse and recreation, Launcher and Carbon shortcut conflicts. Each run writes `.logs/native-*/verification.log`. On other platforms the combined command reports a skip.
+- `bun run verify:browser cpu settings launcher-panel` runs selected entries. See the [project verification skill](.agents/skills/rockshinops-verify/SKILL.md) for reproduction and native checks.
+- `bun run verify:native` requires a logged-in macOS session and the native build tools. It checks the AppKit menu, live sampling while hidden, window reuse and recovery after a canceled quit, Launcher, Carbon shortcut conflicts, and the update progress window and its Cancel button. Other platforms skip these macOS checks. `bun run test:go:race` runs `-race` when CGO race detection is supported on the host and otherwise reports a skip and falls back to standard Go checks.
 
 Native tests use temporary home directories, a hidden status item, and transparent windows that ignore clicks and stay unfocused. They briefly register Control–Option–Shift–F18 and F19. Carbon events target only the test process. The test invokes the idle timer callback directly. Use the separate foreground checks below for system-wide event delivery and the installed app.
 
@@ -130,7 +130,7 @@ Native tests use temporary home directories, a hidden status item, and transpare
 - `bun run verify:installed --check` checks the signature and identity of `/Applications/RockshinOps.app`, Accessibility and event-posting permissions, and the configured Launcher shortcut without sending input. Complete first launch and enable Launcher before testing that shortcut.
 - `bun run verify:installed` uses the installed process or starts the configured app. The driver dispatches the saved shortcut through Core Graphics, checks the Launcher input role, confirms Escape returns keyboard input to its control window and verifies main-window activation. It restores the original foreground and window visibility. A newly started installation remains running in the menu bar.
 - Select `--launcher` for shortcut and Escape, `--focus` for reactivating an already visible main window while Launcher owns the keyboard, or `--dock` for minimize, close and reopen. The driver resolves the Dock application tile by URL and performs its Accessibility press action. If an unpinned tile disappears after close, the log marks that press as skipped and reports Launch Services reopen separately.
-- For a before/after comparison, use `bun run verify:installed --candidate build/darwin-arm64/RockshinOps.app` with an optional scenario flag. Each run stages an ad-hoc signed copy in its own directory with a separate bundle ID, temporary profile and Control–Option–Space shortcut. Only the staged app receives Quit. Logs live in `.logs/installed-*/verification.log`.
+- For a before/after comparison, use `bun run verify:installed --candidate build/darwin-arm64/RockshinOps.app` with an optional scenario flag. Each run stages an ad-hoc signed copy in its own directory with a separate bundle ID, temporary profile and Control–Option–Space shortcut. Only the staged app receives Quit.
 
 ```sh
 bun run test:go
@@ -181,6 +181,7 @@ Data is read locally. There is no analytics, remote upload or HTTP IPC server. T
 - `internal/metrics/`, `internal/storage/`: native collection, rates, history and read-only inspection.
 - `internal/localization/`: shared English/Chinese catalogs and native translations.
 - `main.go`, `preferences.go`, and `tray_publisher.go` handle the desktop lifecycle, preferences, ordered tray updates and typed IPC.
+- `update_manager.go` handles update checks and installation. The progress window uses AppKit on macOS and MyGo UI on Windows and Linux.
 - `file_operations.go` owns review versions, serialized file operations and shared per-item outcomes for Quick Cleanup, Space Analysis and app uninstall.
 - `src/`: TypeScript views and React Settings using react-i18next. `src/mygo.ts` is generated.
 - `scripts/`, `.github/`: development, packaging and release automation.

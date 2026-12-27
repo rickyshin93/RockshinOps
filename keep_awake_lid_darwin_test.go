@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -66,7 +67,7 @@ func TestLidPowerScript(t *testing.T) {
 			defer cancel()
 			var ready bool
 			var trace []byte
-			err := runLidSession(ctx, func() { ready = true; cancel() }, os.Getuid(), func(path string) error {
+			err := runLidSession(ctx, nil, func() { ready = true; cancel() }, os.Getuid(), func(path string) error {
 				var err error
 				trace, err = exec.Command("/bin/sh", "-c", script, "test", path).CombinedOutput()
 				return err
@@ -95,10 +96,16 @@ func TestLidPowerRestoresOnOwnerDisconnect(t *testing.T) {
 	var trace strings.Builder
 	cmd.Stdout = &trace
 	requireAwakeOK(t, cmd.Start())
-	conn, err := listener.AcceptUnix()
+	// Phase 1 pre-pmset handshake.
+	conn1, err := listener.AcceptUnix()
 	requireAwakeOK(t, err)
-	// Closing the owner socket sends EOF without an explicit stop message.
-	requireAwakeOK(t, conn.Close())
+	_, err = conn1.Write([]byte("go\n"))
+	requireAwakeOK(t, err)
+	requireAwakeOK(t, conn1.Close())
+	// Phase 2 hold connection: closing the owner socket sends EOF without an explicit stop message.
+	conn2, err := listener.AcceptUnix()
+	requireAwakeOK(t, err)
+	requireAwakeOK(t, conn2.Close())
 	requireAwakeOK(t, cmd.Wait())
 	if trace.String() != "set 1\nset 0\n" {
 		t.Fatalf("unexpected trace %q", trace.String())
@@ -129,7 +136,10 @@ func TestLidManualScopeAndExpiry(t *testing.T) {
 	}
 	requireAwakeOK(t, a.start(time.Minute))
 	a.dispatch = func(fn func()) { queue <- fn }
-	a.requestLid(func(ctx context.Context, ready func()) error {
+	a.requestLid(func(ctx context.Context, engage func() bool, ready func()) error {
+		if !engage() {
+			return nil
+		}
 		ready()
 		<-ctx.Done()
 		return nil
@@ -163,8 +173,11 @@ func TestLidLateApprovalCannotRestartEndedSession(t *testing.T) {
 	requireAwakeOK(t, a.start(0))
 	queue := make(chan func(), 2)
 	a.dispatch = func(fn func()) { queue <- fn }
-	a.requestLid(func(ctx context.Context, ready func()) error {
+	a.requestLid(func(ctx context.Context, engage func() bool, ready func()) error {
 		<-ctx.Done()
+		if engage() {
+			t.Error("late engage succeeded after endSession")
+		}
 		ready()
 		return nil
 	})
@@ -194,7 +207,7 @@ func TestLidAuthorizationTransportWithoutPrivileges(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	ready := false
-	err := runLidSession(ctx, func() { ready = true; cancel() }, os.Getuid(), func(path string) error {
+	err := runLidSession(ctx, nil, func() { ready = true; cancel() }, os.Getuid(), func(path string) error {
 		out, err := exec.Command("/usr/bin/osascript", "-e", script, path).CombinedOutput()
 		if err != nil {
 			return fmt.Errorf("%w: %s", err, out)
@@ -215,7 +228,7 @@ func TestLidCancelledBeforeAuthorization(t *testing.T) {
 	continueAuth := make(chan struct{})
 	script := fakeLidPower(t, "0", "")
 	go func() {
-		done <- runLidSession(ctx, func() { t.Error("late activation") }, os.Getuid(), func(path string) error {
+		done <- runLidSession(ctx, nil, func() { t.Error("late activation") }, os.Getuid(), func(path string) error {
 			started <- path
 			<-continueAuth
 			out, err := exec.Command("/bin/sh", "-c", script, "test", path).CombinedOutput()
@@ -250,14 +263,17 @@ func TestLidCancelAndManualStop(t *testing.T) {
 	a.hasLid = true
 	queue := make(chan func(), 2)
 	a.dispatch = func(fn func()) { queue <- fn }
-	a.requestLid(func(context.Context, func()) error { return lidPowerResult("cancel") })
+	a.requestLid(func(context.Context, func() bool, func()) error { return lidPowerResult("cancel") })
 	(<-queue)()
 	if a.lid != nil || a.lidItem.IsChecked() || !a.lidItem.IsEnabled() || a.assertion == 0 {
 		t.Fatal("cancelling authorization should preserve the ordinary session")
 	}
 	for _, action := range []*mygo.MenuItem{a.lidItem, a.endItem, a.stopItem} {
 		requireAwakeOK(t, a.start(0))
-		a.requestLid(func(ctx context.Context, ready func()) error {
+		a.requestLid(func(ctx context.Context, engage func() bool, ready func()) error {
+			if !engage() {
+				return nil
+			}
 			ready()
 			<-ctx.Done()
 			return nil
@@ -272,4 +288,240 @@ func TestLidCancelAndManualStop(t *testing.T) {
 			t.Fatalf("unexpected session state after %q", action.Label)
 		}
 	}
+}
+
+// TestLidR18PreReadyWindowAndSyncDispatch verifies Codex Round 18/19 regressions:
+//  1. R18-P1-2: Quit arriving AFTER `pmset -a disablesleep 1` succeeds and BEFORE Phase 2 / ready()
+//     still waits for sleep restoration, captures exit 44, and blocks Quit.
+//  2. R18-P1-2 / R19-P2-2: releaseLid arriving before Phase 1 handshake returns immediately without
+//     waiting and denies "go", so the helper exits 0 with zero `pmset -a disablesleep` writes.
+//  3. R19-P2-1: An unexpected Phase 1 `nc` failure while the socket still exists exits 45 instead
+//     of silently succeeding with exit 0.
+//  4. R18-P1-1: Synchronous RunOnMain dispatch inside ready() (both Quit racing ready() and
+//     a.refresh() expiring the timed session inside ready()) NEVER deadlocks against <-lid.done.
+func TestLidR18PreReadyWindowAndSyncDispatch(t *testing.T) {
+	t.Run("quit between pmset disablesleep 1 and ready catches restore failure", func(t *testing.T) {
+		a := newKeepAwake([]int{30}, 15)
+		a.hasLid = true
+		requireAwakeOK(t, a.start(0))
+		t.Cleanup(func() { _ = a.stop() })
+
+		syncQueue := make(chan func(), 4)
+		a.dispatch = func(fn func()) {
+			done := make(chan struct{})
+			syncQueue <- func() {
+				defer close(done)
+				fn()
+			}
+			<-done // true synchronous mygo.RunOnMain semantics
+		}
+
+		dir := t.TempDir()
+		afterEnable := filepath.Join(dir, "after-enable")
+		releaseGate := filepath.Join(dir, "release-gate")
+		// Inject barrier right AFTER fake_pmset -a disablesleep 1 succeeds and BEFORE Phase 2 nc.
+		base := fakeLidPower(t, "0", "0")
+		marker := `[ "$(state)" = 1 ] || exit 43`
+		barrier := marker + fmt.Sprintf(`
+: > %q
+while [ ! -f %q ]; do sleep 0.01; done`, afterEnable, releaseGate)
+		script := strings.Replace(base, marker, barrier, 1)
+		if script == base {
+			t.Fatal("failed to inject post-pmset barrier")
+		}
+
+		var trace string
+		var readyCalled atomic.Bool
+		a.requestLid(func(ctx context.Context, engage func() bool, ready func()) error {
+			return runLidSession(ctx, engage, func() {
+				readyCalled.Store(true)
+				ready()
+			}, os.Getuid(), func(path string) error {
+				out, err := exec.Command("/bin/sh", "-c", script, "test", path).CombinedOutput()
+				trace = string(out)
+				var exit *exec.ExitError
+				if errors.As(err, &exit) {
+					return lidPowerResult(strconv.Itoa(exit.ExitCode()))
+				}
+				return err
+			})
+		})
+
+		// Wait until fake_pmset -a disablesleep 1 has ALREADY succeeded while Phase 2 / ready() has NOT run!
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(afterEnable); err == nil {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if _, err := os.Stat(afterEnable); err != nil {
+			t.Fatal("helper did not reach post-pmset barrier")
+		}
+		if readyCalled.Load() {
+			t.Fatal("expected ready() not yet called at post-pmset barrier")
+		}
+
+		// Trigger Quit (releaseLidForQuit) in this exact window, then release the helper barrier.
+		quitDone := make(chan error, 1)
+		go func() {
+			// Run releaseLidForQuit while barrier releases shortly after so releaseLid blocks on <-lid.done.
+			quitDone <- a.releaseLidForQuit()
+		}()
+		time.Sleep(20 * time.Millisecond)
+		requireAwakeOK(t, os.WriteFile(releaseGate, []byte("go"), 0o600))
+
+		select {
+		case err := <-quitDone:
+			if err == nil || !strings.Contains(err.Error(), "pmset -a disablesleep 0") {
+				t.Fatalf("R18-P1-2: expected restore failure (exit 44) during pre-ready Quit, got err=%v trace=%q", err, trace)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("R18-P1-2: releaseLidForQuit deadlocked or timed out")
+		}
+		if trace != "set 1\nset 0\n" {
+			t.Fatalf("expected pmset enable+restore attempt, got trace=%q", trace)
+		}
+		// Drain final cleanup callback from synchronous queue cleanly.
+		select {
+		case fn := <-syncQueue:
+			fn()
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing final cleanup dispatch")
+		}
+	})
+
+	t.Run("releaseLid before Phase 1 handshake aborts with zero pmset writes", func(t *testing.T) {
+		a := newKeepAwake([]int{30}, 15)
+		a.hasLid = true
+		requireAwakeOK(t, a.start(0))
+		t.Cleanup(func() { _ = a.stop() })
+		queue := make(chan func(), 4)
+		a.dispatch = func(fn func()) { queue <- fn }
+
+		dir := t.TempDir()
+		beforePhase1 := filepath.Join(dir, "before-p1")
+		releaseGate := filepath.Join(dir, "release-p1")
+		base := fakeLidPower(t, "0", "")
+		p1 := `cmd=$(/usr/bin/nc -d -U "$1") || { [ ! -S "$1" ] && exit 0; exit 45; }`
+		script := strings.Replace(base, p1, fmt.Sprintf(`: > %q
+while [ ! -f %q ]; do sleep 0.01; done
+`, beforePhase1, releaseGate)+p1, 1)
+		if script == base {
+			t.Fatal("failed to inject pre-phase1 barrier")
+		}
+
+		var trace string
+		a.requestLid(func(ctx context.Context, engage func() bool, ready func()) error {
+			return runLidSession(ctx, engage, ready, os.Getuid(), func(path string) error {
+				out, err := exec.Command("/bin/sh", "-c", script, "test", path).CombinedOutput()
+				trace = string(out)
+				return err
+			})
+		})
+
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(beforePhase1); err == nil {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if _, err := os.Stat(beforePhase1); err != nil {
+			t.Fatal("helper did not reach pre-phase1 barrier")
+		}
+
+		// releaseLid MUST return immediately without waiting for the blocked helper.
+		requireAwakeOK(t, a.releaseLid())
+		// Now let the helper proceed: it must exit 0 with zero `pmset -a disablesleep` writes.
+		requireAwakeOK(t, os.WriteFile(releaseGate, []byte("go"), 0o600))
+		select {
+		case fn := <-queue:
+			fn()
+		case <-time.After(4 * time.Second):
+			t.Fatal("helper did not exit after pre-phase1 cancellation")
+		}
+		if trace != "" {
+			t.Fatalf("canceled pre-phase1 helper must not write pmset disablesleep, got trace=%q", trace)
+		}
+	})
+
+	t.Run("Phase 1 nc failure while socket exists surfaces exit 45 instead of silent ok", func(t *testing.T) {
+		sockPath := filepath.Join(os.TempDir(), fmt.Sprintf("rockshin-p1fail-%d.sock", os.Getpid()))
+		_ = os.Remove(sockPath)
+		listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: sockPath, Net: "unix"})
+		requireAwakeOK(t, err)
+		defer listener.Close()
+
+		// Replace only the Phase 1 nc invocation with a failing stub while the socket remains open.
+		base := fakeLidPower(t, "0", "")
+		script := strings.Replace(base, `cmd=$(/usr/bin/nc -d -U "$1")`, `cmd=$(false)`, 1)
+		if script == base {
+			t.Fatal("failed to stub Phase 1 nc")
+		}
+		out, err := exec.Command("/bin/sh", "-c", script, "test", sockPath).CombinedOutput()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 45 {
+			t.Fatalf("R19-P2-1: expected exit 45 on Phase 1 nc failure while socket exists, got err=%v out=%q", err, out)
+		}
+		if string(out) != "" {
+			t.Fatalf("expected zero pmset writes on Phase 1 nc failure, got %q", out)
+		}
+		if resErr := lidPowerResult(strconv.Itoa(exit.ExitCode())); resErr == nil {
+			t.Fatal("expected non-nil user error for exit 45")
+		}
+	})
+
+	t.Run("timer expiry inside ready callback with synchronous RunOnMain does not deadlock", func(t *testing.T) {
+		a := newKeepAwake([]int{30}, 15)
+		a.hasLid = true
+		requireAwakeOK(t, a.start(time.Minute))
+		t.Cleanup(func() { _ = a.stop() })
+
+		syncQueue := make(chan func(), 4)
+		a.dispatch = func(fn func()) {
+			done := make(chan struct{})
+			syncQueue <- func() {
+				defer close(done)
+				fn()
+			}
+			<-done // true synchronous mygo.RunOnMain semantics
+		}
+
+		a.requestLid(func(ctx context.Context, engage func() bool, ready func()) error {
+			if !engage() {
+				return nil
+			}
+			ready()
+			<-ctx.Done()
+			return nil
+		})
+
+		// Force the timed session to be already expired when ready()'s main-thread callback runs a.refresh()!
+		a.deadline = awakeClock() - time.Second
+
+		// Execute ready()'s callback on the "main thread": a.refresh() -> a.stop() -> a.releaseLid() -> <-lid.done.
+		// Previously this deadlocked because ready() synchronously awaited RunOnMain!
+		cbDone := make(chan struct{})
+		go func() {
+			defer close(cbDone)
+			fn := <-syncQueue
+			fn()
+		}()
+		select {
+		case <-cbDone:
+		case <-time.After(4 * time.Second):
+			t.Fatal("R18-P1-1: deadlocked when a.refresh() expired timed session inside ready() under synchronous RunOnMain")
+		}
+		// Drain the final post-done dispatch callback.
+		select {
+		case fn := <-syncQueue:
+			fn()
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing post-done dispatch callback")
+		}
+		if a.lid != nil || a.assertion != 0 {
+			t.Fatalf("expected clean teardown after expiry in ready(), got lid=%v assertion=%d", a.lid, a.assertion)
+		}
+	})
 }

@@ -1,6 +1,6 @@
 import { locale, onLocaleChange } from "mygo-runtime";
 import { ArrowLeftRight, Bluetooth, Calculator, ClipboardList, Coffee, LockKeyhole, Moon, Activity, createElement } from "lucide";
-import { System, events, type LauncherAppearance, type LauncherResult, type PasteTarget } from "./mygo";
+import { Clipboard, Launcher, MenuBar, events, type LauncherAppearance, type LauncherResult, type PasteTarget } from "./mygo";
 import { isDarkLauncherTheme, normalizeLauncherAppearance } from "./launcher-appearance";
 import { processIntent } from "./launcher-intent";
 import { launcherCatalogs } from "./launcher-catalogs";
@@ -299,7 +299,7 @@ function render() {
     const height = Math.ceil(card.getBoundingClientRect().height + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom));
     if (height === lastHeight) return;
     lastHeight = height;
-    void System.launcherResize(height);
+    void Launcher.launcherResize(height);
   });
 }
 
@@ -315,7 +315,7 @@ function search(preserveSelection = false, openFailure = "") {
   const initialSelection = selected;
   const next = operation.then(async () => {
     if (next !== request) return;
-    const found = await (clipboard ? System.launcherClipboardQuery(query) : System.launcherQuery(query));
+    const found = await (clipboard ? Launcher.launcherClipboardQuery(query) : Launcher.launcherQuery(query));
     if (next !== request) return;
     const keepSelection = displayedQuery === query && (preserveSelection || selected !== initialSelection);
     const selectedId = keepSelection ? results[selected]?.id : undefined;
@@ -380,8 +380,8 @@ async function open(action: "open" | "reveal" | "copy", intended: string | undef
   opening = pending;
   const paste = resultAction === "paste" || resultAction === "plain";
   const actionPromise = paste
-    ? System.pasteClipboardHistory(r.id, resultAction === "plain", pasteTarget?.version ?? 0)
-    : System.launcherOpen(r.id, resultAction);
+    ? Clipboard.pasteClipboardHistory(r.id, resultAction === "plain", pasteTarget?.version ?? 0)
+    : Launcher.launcherOpen(r.id, resultAction);
   if (!pending.workspaceLaunch) operation = actionPromise.catch(() => {});
   try { await actionPromise; }
   catch (reason) {
@@ -438,7 +438,7 @@ async function clearClipboard() {
   clipboardBusy = true;
   render();
   const shown = presentation;
-  const change = operation.then(() => System.clearClipboardHistory());
+  const change = operation.then(() => Clipboard.clearClipboardHistory());
   operation = change.catch(() => {});
   try {
     await change;
@@ -449,7 +449,7 @@ async function clearClipboard() {
   } finally { clipboardBusy = false; render(); }
 }
 permission.addEventListener("click", async () => {
-  try { await System.menuBarPermission("accessibility"); }
+  try { await MenuBar.menuBarPermission("accessibility"); }
   catch { feedback = "请允许辅助功能权限后再粘贴。"; render(); }
 });
 clearButton.addEventListener("click", () => { void clearClipboard(); });
@@ -481,7 +481,7 @@ input.addEventListener("keydown", event => {
     event.preventDefault();
     if (confirming) { confirming = ""; render(); }
     else if (input.value) { input.value = ""; search(); }
-    else void System.launcherHide();
+    else void Launcher.launcherHide();
   }
 });
 
@@ -521,13 +521,27 @@ function refreshSearch() {
   }));
 }
 events.launcherAppsChanged.on(refreshSearch);
-events.launcherFilesChanged.on(refreshSearch);
+events.launcherFilesChanged.on(indexReady => {
+  if (indexReady) { refreshSearch(); return; }
+  if (clipboardMode) return;
+  // Retire an in-flight response from the previous index before the panel can reopen.
+  const pending = displayed !== request;
+  if (pending) request = Promise.resolve();
+  const kept = results.filter(item => item.kind !== "file" && item.kind !== "folder");
+  if (kept.length !== results.length) {
+    const selectedId = results[selected]?.id;
+    results = kept;
+    selected = Math.max(0, results.findIndex(item => item.id === selectedId));
+    render();
+  }
+  if (pending && canRefreshSearch()) search(true);
+});
 events.launcherAppearanceChanged.on(appearance => { applyAppearance(appearance); });
 onLocaleChange(applyLanguage);
 reduceMotion.addEventListener("change", () => positionHighlight());
 applyLanguage(locale());
 // A prewarmed page stays idle. A shortcut arriving during load owns the mode.
-void System.launcherPanelState().then(state => {
+void Launcher.launcherPanelState().then(state => {
   applyAppearance(state.appearance);
   if (!presentation && state.visible) show(state.clipboard);
 }).catch(reason => {

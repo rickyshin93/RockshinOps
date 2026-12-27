@@ -96,6 +96,30 @@ func TestPublishedMetricsRemainReadableDuringCollection(t *testing.T) {
 	}
 }
 
+func TestProcessSampleOwnsRowsAndRankings(t *testing.T) {
+	m := performanceMonitor()
+	rows := []rawProcess{
+		{Process: Process{PID: 7, App: "/A.app", Memory: 500, Own: true}, start: 1},
+		{Process: Process{PID: 8, App: "/B.app", Memory: 100}, start: 2},
+	}
+	m.readProcesses = func() ([]rawProcess, int, error) { return rows, len(rows), nil }
+	now := time.Unix(100, 0)
+	first := m.refreshAt(now, true)
+	earlier := m.Processes()
+	rows[0].Own = false
+	rows[1].Memory, rows[1].cpuTime = 800, 5e9
+	next := m.refreshAt(now.Add(5*time.Second), true)
+
+	if !earlier.Items[0].Own || earlier.Items[1].Memory != 100 || earlier.Items[1].CPUReady ||
+		first.TopCPU[0].PID != 7 || first.TopMemory[0].Name != "A" || first.TopMemory[0].Memory != 500 {
+		t.Fatal("a later process sample changed previously published rows or rankings")
+	}
+	if rows[1].CPUReady || rows[1].Identity != "" || next.TopCPU[0].PID != 8 ||
+		next.TopCPU[0].CPU != 100 || next.TopMemory[0].Name != "B" || next.TopMemory[0].Memory != 800 {
+		t.Fatal("process sampling changed the source rows or failed to rerank the new sample")
+	}
+}
+
 func BenchmarkMonitorBetweenProcessSamples(b *testing.B) {
 	m := performanceMonitor()
 	now := time.Now()

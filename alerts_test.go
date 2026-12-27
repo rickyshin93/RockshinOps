@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo"
 	"rockshinops/internal/localization"
 	"rockshinops/internal/metrics"
+	"rockshinops/internal/prefs"
 	"rockshinops/internal/storage"
 )
 
@@ -31,22 +32,23 @@ func TestAlertPreferencesAndConfig(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"menuBarItems":["cpu"]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	p, err := readPreferences(path, c.defaultPreferences())
-	if err != nil || p.Alerts != (AlertPreferences{}) {
+	p, err := prefs.Read(path, c.defaultPreferences())
+	if err != nil || p.Alerts != (prefs.AlertPreferences{}) {
 		t.Fatalf("unexpected opt-in after upgrade: %+v, %v", p, err)
 	}
-	s := System{config: c, preferences: p, preferencesPath: path, monitor: metrics.NewMonitor(metrics.Options{})}
-	p.Alerts = AlertPreferences{CPU: true, Power: true}
-	if _, err := s.SavePreferences(p); err != nil {
+	s := System{config: c, monitor: metrics.NewMonitor(metrics.Options{})}
+	s.initPrefsStore(path, p, nil)
+	p.Alerts = prefs.AlertPreferences{CPU: true, Power: true}
+	if _, err := s.prefs.Save(p); err != nil {
 		t.Fatal(err)
 	}
 	s.alerts.cpu = map[alertProcess]alertWindow{{1, "23"}: {active: true}}
 	s.alerts.power.active = true
 	p.Alerts.CPU = false
-	if _, err := s.SavePreferences(p); err != nil {
+	if _, err := s.prefs.Save(p); err != nil {
 		t.Fatal(err)
 	}
-	saved, err := readPreferences(path, c.defaultPreferences())
+	saved, err := prefs.Read(path, c.defaultPreferences())
 	if err != nil || saved.Alerts != p.Alerts || saved.MenuBarItems[0] != "cpu" || len(s.alerts.cpu) != 0 || !s.alerts.power.active {
 		t.Fatalf("unrelated preference or alert lost: %+v, %v", saved, err)
 	}
@@ -76,7 +78,7 @@ func TestCPUAlertsUseFreshProcessIdentityAndCoalesce(t *testing.T) {
 	other := metrics.Process{PID: 44, Identity: "111", Name: "Compiler", CPU: 90, CPUReady: true}
 	check := func(sec int, items ...metrics.Process) []mygo.NotificationOptions {
 		at := time.Unix(int64(sec), 0)
-		return a.check(AlertPreferences{CPU: true}, &c, metrics.Snapshot{UpdatedAt: at}, metrics.ProcessList{UpdatedAt: at, Items: items})
+		return a.check(prefs.AlertPreferences{CPU: true}, &c, metrics.Snapshot{UpdatedAt: at}, metrics.ProcessList{UpdatedAt: at, Items: items})
 	}
 	for sec := 0; sec <= 150; sec += 5 {
 		if sec == 30 {
@@ -106,7 +108,7 @@ func TestCPUAlertsUseFreshProcessIdentityAndCoalesce(t *testing.T) {
 		t.Fatal("exited process retained")
 	}
 	stale := metrics.ProcessList{UpdatedAt: time.Unix(160, 0), Items: []metrics.Process{p}}
-	a.check(AlertPreferences{CPU: true}, &c, metrics.Snapshot{UpdatedAt: time.Unix(162, 0)}, stale)
+	a.check(prefs.AlertPreferences{CPU: true}, &c, metrics.Snapshot{UpdatedAt: time.Unix(162, 0)}, stale)
 	if len(a.cpu) != 0 {
 		t.Fatal("cached process counted as live")
 	}
@@ -151,7 +153,7 @@ func TestDiskAlertsRequireFreshReadingsAndSustainedRecovery(t *testing.T) {
 		if tc.failed {
 			d.CapacityError = "unavailable"
 		}
-		got := a.check(AlertPreferences{Disk: true}, &c, metrics.Snapshot{UpdatedAt: time.Unix(tc.sec, 0), Disk: d}, metrics.ProcessList{})
+		got := a.check(prefs.AlertPreferences{Disk: true}, &c, metrics.Snapshot{UpdatedAt: time.Unix(tc.sec, 0), Disk: d}, metrics.ProcessList{})
 		if len(got) > 1 || (len(got) == 1) != tc.want || tc.want && (!got[0].Silent || got[0].Title != "磁盘可用空间不足" || !strings.Contains(got[0].Body, "20 GB")) {
 			t.Fatalf("disk at %d: %+v", tc.sec, got)
 		}
@@ -176,7 +178,7 @@ func TestPowerAlertsRequireMeasuredDischargeAndContinuity(t *testing.T) {
 		case sec > 500 && sec < 530:
 			continue
 		}
-		got := a.check(AlertPreferences{Power: true}, &c, metrics.Snapshot{UpdatedAt: time.Unix(int64(sec), 0), Battery: b}, metrics.ProcessList{})
+		got := a.check(prefs.AlertPreferences{Power: true}, &c, metrics.Snapshot{UpdatedAt: time.Unix(int64(sec), 0), Battery: b}, metrics.ProcessList{})
 		if sec == 650 {
 			if len(got) != 1 || !got[0].Silent || got[0].ID != "rockshinops-power" || !strings.Contains(got[0].Body, "25.0 W") {
 				t.Fatalf("wrong battery notice: %+v", got)
@@ -242,12 +244,13 @@ func TestCPUAlertPartialSampleIsNotRecovery(t *testing.T) {
 func TestDisabledAlertIgnoresLatePermissionError(t *testing.T) {
 	c := alertConfig(t)
 	p := c.defaultPreferences()
-	p.Alerts = AlertPreferences{Disk: true, CPU: true}
-	s := System{preferences: p, preferencesPath: filepath.Join(t.TempDir(), "prefs.json"), monitor: metrics.NewMonitor(metrics.Options{})}
+	p.Alerts = prefs.AlertPreferences{Disk: true, CPU: true}
+	s := System{monitor: metrics.NewMonitor(metrics.Options{})}
+	s.initPrefsStore(filepath.Join(t.TempDir(), "prefs.json"), p, nil)
 	disk := s.alerts.begin(t.Context(), diskAlert)
 	cpu := s.alerts.begin(t.Context(), cpuAlert)
 	p.Alerts.Disk = false
-	if _, err := s.SavePreferences(p); err != nil {
+	if _, err := s.prefs.Save(p); err != nil {
 		t.Fatal(err)
 	}
 	if disk.Err() != context.Canceled || cpu.Err() != nil {
@@ -277,7 +280,7 @@ func TestAlertsRespectSlowerMetricsTicker(t *testing.T) {
 	disk := metrics.Disk{CapacityFresh: true, Volume: storage.Volume{Total: 100e9, Available: 1e9}}
 	for _, second := range []int64{0, 10, 20, 30} {
 		at := time.Unix(second, 0)
-		got := a.check(AlertPreferences{CPU: true, Disk: true}, &c, metrics.Snapshot{UpdatedAt: at, Disk: disk}, metrics.ProcessList{UpdatedAt: at, Items: []metrics.Process{p}})
+		got := a.check(prefs.AlertPreferences{CPU: true, Disk: true}, &c, metrics.Snapshot{UpdatedAt: at, Disk: disk}, metrics.ProcessList{UpdatedAt: at, Items: []metrics.Process{p}})
 		if (second == 20 && len(got) != 2) || (second != 20 && len(got) != 0) {
 			t.Errorf("at %d: expected both alerts once at 20s, got %v", second, got)
 		}

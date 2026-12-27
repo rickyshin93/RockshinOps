@@ -205,6 +205,7 @@ export function installMyGo({ language, defaults }) {
       source: "Fixture",
     },
   };
+  const displays = { items: [], access: false, listening: false, error: "" };
   const appearance = { tint: "none", color: "#3478ef", shadow: false, border: false, shape: "none" };
   const settings = {
     enabled: true,
@@ -260,6 +261,12 @@ export function installMyGo({ language, defaults }) {
     holdLauncherQuery() {
       this.launcherGate = new Promise(resolve => { this.releaseLauncherQuery = resolve; });
     },
+    holdAppReview() {
+      this.reviewGate = new Promise(resolve => { this.releaseAppReview = resolve; });
+    },
+    holdDeviceRefresh() {
+      this.deviceGate = new Promise(resolve => { this.releaseDeviceRefresh = resolve; });
+    },
     setChargeManagement(enabled) {
       preferences.chargeManagement = enabled;
       this.emit("chargePolicyChanged", true);
@@ -268,12 +275,8 @@ export function installMyGo({ language, defaults }) {
       care.limit = limit;
       this.emit("chargePolicyChanged", true);
     },
-    failChargeHelper() {
-      care.helper = "offline";
-      this.emit("chargePolicyChanged", true);
-    },
-    disableChargeHelper() {
-      care.helper = "off";
+    setChargeHelper(status) {
+      care.helper = status;
       this.emit("chargePolicyChanged", true);
     },
     pendingTopUp(helper) {
@@ -348,7 +351,10 @@ export function installMyGo({ language, defaults }) {
     SaveFavoritePorts: ports => ports,
     Devices: () => devices,
     RefreshDevices: () => devices,
-    DisplayControls: () => ({ items: [], access: false, listening: false, error: "" }),
+    DisplayControls(force) {
+      if (force) displays.items = [{ id: "lcd", name: "Studio Monitor", brightness: 70, volume: 42 }];
+      return displays;
+    },
     ScanWiFi: () => [{ ssid: "Guest WiFi", signal: -65, channel: 6, band: "2.4 GHz", secure: true }],
     BatteryCare: () => preferences.chargeManagement
       ? { ...care, managementEnabled: true }
@@ -400,6 +406,16 @@ export function installMyGo({ language, defaults }) {
       return state;
     },
     InstalledApps: () => items.map(({ name, app }) => ({ name, path: app })),
+    ReviewAppQuick: path => ({
+      app: handlers.InstalledApps().find(app => app.path === path), bundleId: "fixture.example",
+      files: [{ path, reason: "应用包" }], scanIssues: [], reviewId: 1,
+    }),
+    ReviewApp(path, id) {
+      const review = handlers.ReviewAppQuick(path);
+      if (id !== review.reviewId) throw new Error("Unexpected app review ID");
+      review.files.push({ path: "/demo/fixture.example", reason: "缓存" });
+      return review;
+    },
     ScanCleanup: () => ({
       id: 1,
       idleDays: 30,
@@ -433,6 +449,22 @@ export function installMyGo({ language, defaults }) {
     }),
     CalculatorSheet: () => ({ format: { grouping: "none", decimalPlaces: 2 }, history: [], maxDecimalPlaces: 12 }),
   };
+  const namespaces = {
+    Initialize: "System", History: "System", HistorySince: "System", Refresh: "System",
+    SetActivePage: "System", AlertError: "System", Processes: "System", Connections: "System",
+    FavoritePorts: "System", SaveFavoritePorts: "System",
+    Preferences: "Preferences", SavePreferences: "Preferences", StartupSettings: "Preferences", MenuBarPreview: "Preferences",
+    Devices: "Devices", RefreshDevices: "Devices", DisplayControls: "Devices", ScanWiFi: "Devices",
+    BatteryCare: "Battery", ChargePanel: "Battery", SetBatteryLowPower: "Battery", ConfigureChargeHelper: "Battery",
+    ControlCharge: "Battery", PresentChargePanel: "Battery", OpenChargeSettings: "Battery", OpenBatterySettings: "Battery",
+    MenuBarConfiguration: "MenuBar", SaveMenuBarSettings: "MenuBar", MenuBarAction: "MenuBar", MoveMenuBarItem: "MenuBar",
+    InstalledApps: "Storage", ReviewAppQuick: "Storage", ReviewApp: "Storage", ScanCleanup: "Storage", CleanupProgress: "Storage",
+    ClipboardHistory: "Clipboard",
+    LauncherSettings: "Launcher", SetLauncherAppearance: "Launcher", LauncherResize: "Launcher",
+    LauncherPanelState: "Launcher", LauncherHide: "Launcher", LauncherOpen: "Launcher",
+    LauncherClipboardQuery: "Launcher", LauncherQuery: "Launcher",
+    CalculatorSheet: "Calculator", SetCalculatorInputActive: "Calculator",
+  };
   window.mygo = {
     locale: language,
     dir: "ltr",
@@ -442,8 +474,10 @@ export function installMyGo({ language, defaults }) {
       return () => listeners.get(event).delete(listener);
     },
     async callWith(method, args) {
-      const name = method.slice("System.".length);
-      if (!method.startsWith("System.") || !Object.hasOwn(handlers, name)) {
+      const dot = method.indexOf(".");
+      const ns = dot >= 0 ? method.slice(0, dot) : "";
+      const name = dot >= 0 ? method.slice(dot + 1) : "";
+      if (!Object.hasOwn(handlers, name) || namespaces[name] !== ns) {
         unexpected.push(method);
         throw new Error("Unmodeled MyGo call: " + method);
       }
@@ -456,6 +490,15 @@ export function installMyGo({ language, defaults }) {
       if (name === "LauncherQuery" && window.fixture.launcherGate) {
         await window.fixture.launcherGate;
         window.fixture.launcherGate = null;
+      }
+      if (name === "ReviewApp" && window.fixture.reviewGate) {
+        await window.fixture.reviewGate;
+        window.fixture.reviewGate = null;
+      }
+      if (name === "RefreshDevices" && window.fixture.deviceGate) {
+        devices.sequence++;
+        await window.fixture.deviceGate;
+        window.fixture.deviceGate = null;
       }
       return structuredClone(handlers[name](...args));
     },

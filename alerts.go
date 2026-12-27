@@ -11,16 +11,9 @@ import (
 	"github.com/egoist/mygo"
 	"rockshinops/internal/localization"
 	"rockshinops/internal/metrics"
+	"rockshinops/internal/prefs"
 	"rockshinops/internal/storage"
 )
-
-type AlertPreferences struct {
-	CPU         bool `json:"cpu"`
-	Disk        bool `json:"disk"`
-	Power       bool `json:"power"`
-	BatteryHeat bool `json:"batteryHeat"`
-	Charged     bool `json:"charged"`
-}
 
 type AlertRules struct {
 	CPUPercent      int    `json:"cpuPercent"`
@@ -104,7 +97,7 @@ func (a *alertMonitor) begin(parent context.Context, id string) context.Context 
 	return ctx
 }
 
-func (a *alertMonitor) resetDisabled(p AlertPreferences) {
+func (a *alertMonitor) resetDisabled(p prefs.AlertPreferences) {
 	if !p.BatteryHeat {
 		a.cancel(heatAlert)
 		a.heat = alertWindow{}
@@ -127,7 +120,7 @@ func (a *alertMonitor) resetDisabled(p AlertPreferences) {
 	}
 }
 
-func (a *alertMonitor) check(p AlertPreferences, c *Config, s metrics.Snapshot, processes metrics.ProcessList) []mygo.NotificationOptions {
+func (a *alertMonitor) check(p prefs.AlertPreferences, c *Config, s metrics.Snapshot, processes metrics.ProcessList) []mygo.NotificationOptions {
 	var notices []mygo.NotificationOptions
 	add := func(id, title, body string) {
 		notices = append(notices, mygo.NotificationOptions{ID: id, Title: title, Body: body, Silent: true})

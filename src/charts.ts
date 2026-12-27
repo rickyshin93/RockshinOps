@@ -10,55 +10,80 @@ export interface LineChartOptions {
   compact?: boolean;
 }
 
-export function bucketHistory(history: Trend[], keys: TrendKey[], end: number, seconds: number, count: number): (number[] | null)[] {
-  const start = end - seconds * 1000;
+const overviewGrid = { columns: 36, rows: 5, radius: 2.75 };
+
+function chartWindow(history: Trend[], end: number, seconds: number) {
   const span = seconds * 1000;
-  const keyCount = keys.length;
-  const sums = new Float64Array(count * keyCount);
-  const counts = new Int32Array(count);
+  const start = end - span;
   const [lo, hi] = historyRange(history, start, end);
-  if (keyCount === 1) {
-    const k0 = keys[0]!;
-    for (let i = lo; i < hi; i++) {
-      const point = history[i]!;
-      const at = trendTime(point);
-      if (at < start || at > end) continue;
-      const v0 = point[k0];
-      if (v0 == null) continue;
-      const bin = Math.min(count - 1, Math.floor((at - start) / span * count));
-      sums[bin] = sums[bin]! + v0;
-      counts[bin] = counts[bin]! + 1;
-    }
-  } else if (keyCount === 2) {
-    const k0 = keys[0]!, k1 = keys[1]!;
-    for (let i = lo; i < hi; i++) {
-      const point = history[i]!;
-      const at = trendTime(point);
-      if (at < start || at > end) continue;
-      const v0 = point[k0], v1 = point[k1];
-      if (v0 == null || v1 == null) continue;
-      const bin = Math.min(count - 1, Math.floor((at - start) / span * count));
-      const base = bin * 2;
-      sums[base] = sums[base]! + v0;
-      sums[base + 1] = sums[base + 1]! + v1;
-      counts[bin] = counts[bin]! + 1;
-    }
-  } else {
-    for (let i = lo; i < hi; i++) {
-      const point = history[i]!;
-      const at = trendTime(point);
-      if (at < start || at > end) continue;
-      let missing = false;
-      for (let k = 0; k < keyCount; k++) {
-        if (point[keys[k]!] == null) { missing = true; break; }
+  return { lo, hi, start, span };
+}
+
+function buckets(keyCount = 1, columns = overviewGrid.columns) {
+  return { sums: new Float64Array(columns * keyCount), counts: new Int32Array(columns), keyCount };
+}
+
+type DotBuckets = ReturnType<typeof buckets>;
+
+function addSample({ sums, counts, keyCount }: DotBuckets, bin: number, first: number | null, second?: number | null) {
+  if (first == null) return;
+  const base = bin * keyCount;
+  if (keyCount === 2) {
+    if (second == null) return;
+    sums[base + 1] = sums[base + 1]! + second;
+  }
+  sums[base] = sums[base]! + first;
+  counts[bin] = counts[bin]! + 1;
+}
+
+// Overview cards share one time axis. Missing values only affect their own series.
+export function overviewBuckets(history: Trend[], end: number, seconds: number) {
+  const cpu = buckets(), memory = buckets(), gpu = buckets(), battery = buckets();
+  const disk = buckets(2), network = buckets(2);
+  const { lo, hi, start, span } = chartWindow(history, end, seconds);
+  const { columns } = overviewGrid;
+  for (let i = lo; i < hi; i++) {
+    const p = history[i]!;
+    const at = trendTime(p);
+    if (at < start || at > end) continue;
+    const bin = Math.min(columns - 1, Math.floor((at - start) / span * columns));
+    addSample(cpu, bin, p.cpu);
+    addSample(memory, bin, p.memory);
+    addSample(gpu, bin, p.gpu);
+    addSample(battery, bin, p.battery);
+    addSample(disk, bin, p.diskRead, p.diskWrite);
+    addSample(network, bin, p.download, p.upload);
+  }
+  return { cpu, memory, gpu, disk, network, energy: battery };
+}
+
+function bucketHistoryTyped(history: Trend[], keys: TrendKey[], end: number, seconds: number, columns: number) {
+  const { lo, hi, start, span } = chartWindow(history, end, seconds);
+  const result = buckets(keys.length, columns);
+  const { sums, counts } = result;
+  const first = keys[0]!, second = keys[1]!;
+  for (let i = lo; i < hi; i++) {
+    const point = history[i]!;
+    const at = trendTime(point);
+    if (at < start || at > end) continue;
+    const bin = Math.min(columns - 1, Math.floor((at - start) / span * columns));
+    if (keys.length === 1) addSample(result, bin, point[first]);
+    else if (keys.length === 2) addSample(result, bin, point[first], point[second]);
+    else {
+      if (keys.some(key => point[key] == null)) continue;
+      for (let k = 0; k < keys.length; k++) {
+        const idx = bin * keys.length + k;
+        sums[idx] = sums[idx]! + point[keys[k]!]!;
       }
-      if (missing) continue;
-      const bin = Math.min(count - 1, Math.floor((at - start) / span * count));
-      const base = bin * keyCount;
-      for (let k = 0; k < keyCount; k++) sums[base + k] = sums[base + k]! + point[keys[k]!]!;
       counts[bin] = counts[bin]! + 1;
     }
   }
+  return result;
+}
+
+export function bucketHistory(history: Trend[], keys: TrendKey[], end: number, seconds: number, count: number): (number[] | null)[] {
+  const keyCount = keys.length;
+  const { sums, counts } = bucketHistoryTyped(history, keys, end, seconds, count);
   const result: (number[] | null)[] = new Array(count);
   for (let b = 0; b < count; b++) {
     const c = counts[b]!;
@@ -100,17 +125,22 @@ function getDotGrid(columns: number, rows: number, radius: number): DotGridCache
   return grid;
 }
 
-export function dots(history: Trend[], keys: TrendKey[], end: number, seconds: number, label: string, max = 100, geometry = { columns: 36, rows: 5, radius: 2.75 }): string {
-  const { columns, rows, radius } = geometry;
-  const data = bucketHistory(history, keys, end, seconds, columns);
+export function dots(history: Trend[], keys: TrendKey[], end: number, seconds: number, label: string, max = 100, geometry = overviewGrid): string {
+  return renderDots(bucketHistoryTyped(history, keys, end, seconds, geometry.columns), label, max, geometry);
+}
+
+export function renderDots({ sums, counts, keyCount }: DotBuckets, label: string, max = 100, geometry = overviewGrid): string {
+  const { rows, radius } = geometry;
+  const columns = counts.length;
   const totals = new Float64Array(columns);
   // A process can use more than one full CPU core.
   let ceiling = Math.max(1, max);
   for (let x = 0; x < columns; x++) {
-    const values = data[x];
-    if (!values) continue;
+    const c = counts[x]!;
+    if (!c) continue;
+    const base = x * keyCount;
     let total = 0;
-    for (let k = 0; k < values.length; k++) total += values[k]!;
+    for (let k = 0; k < keyCount; k++) total += sums[base + k]! / c;
     totals[x] = total;
     if (total > ceiling) ceiling = total;
   }
@@ -119,29 +149,30 @@ export function dots(history: Trend[], keys: TrendKey[], end: number, seconds: n
   // Round caps turn zero-length segments into circles. Group by tone to patch
   // at most four paths per chart without rebuilding hundreds of SVG nodes.
   let active = "", secondary = "", idle = "", empty = "";
+  const hasSecondary = keyCount > 1;
   for (let x = 0; x < columns; x++) {
-    const values = data[x];
+    const c = counts[x]!;
     const total = totals[x]!;
-    const base = x * rows;
-    if (!values) {
-      for (let y = 0; y < rows; y++) empty += cells[base + y]!;
+    const cellBase = x * rows;
+    if (!c) {
+      for (let y = 0; y < rows; y++) empty += cells[cellBase + y]!;
       continue;
     }
     if (total <= 0) {
-      for (let y = 0; y < rows; y++) idle += cells[base + y]!;
+      for (let y = 0; y < rows; y++) idle += cells[cellBase + y]!;
       continue;
     }
     const threshold = Math.max(minLevel, total / ceiling);
-    const hasSecondary = values.length > 1;
-    const primaryZero = hasSecondary && values[0] === 0;
-    const secondaryThreshold = hasSecondary ? values[1]! / ceiling : -1;
+    const valBase = x * keyCount;
+    const primaryZero = hasSecondary && sums[valBase]! === 0;
+    const secondaryThreshold = hasSecondary ? (sums[valBase + 1]! / c) / ceiling : -1;
     for (let y = 0; y < rows; y++) {
       const level = levels[y]!;
       if (level <= threshold) {
-        if (hasSecondary && (primaryZero || level <= secondaryThreshold)) secondary += cells[base + y]!;
-        else active += cells[base + y]!;
+        if (hasSecondary && (primaryZero || level <= secondaryThreshold)) secondary += cells[cellBase + y]!;
+        else active += cells[cellBase + y]!;
       } else {
-        idle += cells[base + y]!;
+        idle += cells[cellBase + y]!;
       }
     }
   }
@@ -191,16 +222,21 @@ export function lineChart(history: Trend[], key: TrendKey, end: number, seconds:
   let ceiling = max || 1;
   let lastDataPoint: Trend | undefined;
   let validCount = 0;
-  for (let p = lo; p < hi; p++) {
-    const point = history[p]!;
-    const at = trendTime(point);
-    if (at < start || at > end) continue;
-    validCount++;
-    lastDataPoint = point;
-    if (!max) {
-      for (let k = 0; k < keys.length; k++) {
-        const v = point[keys[k]!];
-        if (v != null && v > ceiling) ceiling = v;
+  if (max > 0 && history.length > 16) {
+    validCount = hi - lo;
+    lastDataPoint = hi > lo ? history[hi - 1] : undefined;
+  } else {
+    for (let p = lo; p < hi; p++) {
+      const point = history[p]!;
+      const at = trendTime(point);
+      if (at < start || at > end) continue;
+      validCount++;
+      lastDataPoint = point;
+      if (!max) {
+        for (let k = 0; k < keys.length; k++) {
+          const v = point[keys[k]!];
+          if (v != null && v > ceiling) ceiling = v;
+        }
       }
     }
   }

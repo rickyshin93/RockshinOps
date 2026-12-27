@@ -1,6 +1,7 @@
 #pragma once
 typedef enum {
-    ROCInvalid = 0, ROCSaved, ROCChanged, ROCConflict, ROCUnsupported, ROCFailed, ROCOffline, ROCReady
+    ROCInvalid = 0, ROCSaved, ROCChanged, ROCConflict, ROCUnsupported, ROCFailed, ROCOffline, ROCReady,
+    ROCPreconditionFailed, ROCPartialWrite
 } ROCChargeResult;
 
 typedef enum {

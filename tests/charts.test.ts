@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { bucketHistory, dots, lineChart } from "../src/charts";
+import { bucketHistory, dots, lineChart, overviewBuckets, renderDots, type TrendKey } from "../src/charts";
 import { inspectionText } from "../src/chart-inspection";
 import { temperatureColorThresholds } from "../rockshinops.json";
 import type { Trend } from "../src/mygo";
@@ -8,6 +8,28 @@ function point(secondsAgo: number, cpu: number | null): Trend {
   return { at: new Date(end - secondsAgo * 1000).toISOString(), cpu, memory: null, gpu: null, diskRead: null, diskWrite: null, download: null, upload: null, battery: null, power: null, cpuTemperature: null, gpuTemperature: null, ssdTemperature: null, batteryTemperature: null };
 }
 describe("real history rendering", () => {
+  test("overview shares time bins while each card keeps its own complete samples", () => {
+    const samples = [
+      point(61, 99),
+      { ...point(60, 0), gpu: 70, diskRead: 200, diskWrite: 0, download: 3 },
+      { ...point(1, null), memory: 35, diskRead: 500, download: 0, upload: 12 },
+      { ...point(0, 25), battery: 50, diskWrite: 40, download: 10, upload: 8 },
+      point(-1, 100),
+    ];
+    const cards = overviewBuckets(samples, end, 60);
+    const keys: Record<keyof typeof cards, TrendKey[]> = {
+      cpu: ["cpu"], memory: ["memory"], gpu: ["gpu"], energy: ["battery"],
+      disk: ["diskRead", "diskWrite"], network: ["download", "upload"],
+    };
+    for (const page of Object.keys(keys) as (keyof typeof cards)[]) {
+      const max = keys[page].length === 2 ? 0 : 100;
+      expect(renderDots(cards[page], page, max)).toBe(dots(samples, keys[page], end, 60, page, max));
+    }
+    expect(cards.cpu.counts[0]).toBe(1);
+    expect(cards.cpu.sums[0]).toBe(0);
+    expect(cards.disk.counts.at(-1)).toBe(0);
+    expect(cards.network.counts.at(-1)).toBe(2);
+  });
   test("compact process dots leave unrecorded time empty and use only measured samples", () => {
     const geometry = { columns: 42, rows: 6, radius: 1.7 };
     const count = (html: string, tone: string) => html.match(new RegExp(`class="dot-${tone}" d="([^"]+)"`))?.[1]?.match(/h0/g)?.length ?? 0;

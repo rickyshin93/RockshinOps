@@ -12,6 +12,7 @@ export interface AlertPreferences {
   charged: boolean;
 }
 
+/** AppEnergyReport is the cached SystemStats energy ranking snapshot. */
 export interface AppEnergyReport {
   source: string;
   apps: EnergyApp[];
@@ -101,24 +102,6 @@ export interface Battery {
   error: string;
 }
 
-export interface BatteryCare {
-  managementEnabled: boolean;
-  energy: AppEnergyReport | null;
-  maximumCapacity: number;
-  backend?: string;
-  limit: number;
-  levels: number[];
-  customMin: number;
-  helper: string;
-  pending: boolean;
-  optimizedLimit?: number;
-  original: number;
-  topUpFrom: number;
-  temporary: boolean;
-  conflict: boolean;
-  error: string;
-}
-
 export interface BatteryIconPreferences {
   style: string;
   showPercent: boolean;
@@ -185,9 +168,29 @@ export interface CalculatorSheet {
   maxDecimalPlaces: number;
 }
 
+/** Care is the user-facing battery care and charging policy snapshot. */
+export interface Care {
+  managementEnabled: boolean;
+  energy: AppEnergyReport | null;
+  maximumCapacity: number;
+  backend?: string;
+  limit: number;
+  levels: number[];
+  customMin: number;
+  helper: string;
+  pending: boolean;
+  optimizedLimit?: number;
+  original: number;
+  topUpFrom: number;
+  temporary: boolean;
+  conflict: boolean;
+  error: string;
+}
+
+/** ChargePanelSnapshot is the data model for the macOS battery tray flyout. */
 export interface ChargePanelSnapshot {
   battery: Battery;
-  care: BatteryCare;
+  care: Care;
   lowPower: boolean | null;
 }
 
@@ -230,6 +233,17 @@ export interface CleanupScan {
   id: number;
   idleDays: number;
   categories: CleanupCategory[];
+}
+
+export interface ClipboardItem {
+  id: string;
+  kind: string;
+  title: string;
+  subtitle: string;
+  path: string;
+  clipboardImageText?: boolean;
+  clipboardImage?: boolean;
+  clipboardPinned?: boolean;
 }
 
 export interface Connection {
@@ -302,6 +316,7 @@ export interface ElectricalReading {
   source: string;
 }
 
+/** EnergyApp describes a running application's recent energy impact. */
 export interface EnergyApp {
   name: string;
   path: string;
@@ -341,10 +356,23 @@ export interface GPU {
   error: string;
 }
 
+export interface History {
+  items: ClipboardItem[];
+  pasteTarget?: PasteTarget;
+  clipboardStatus?: string;
+  clipboardWarning?: string;
+  clipboardCount?: number;
+  clipboardPinnedCount?: number;
+  clipboardSnippets?: ClipboardItem[];
+  clipboardBytes?: number;
+  clipboardLimit?: number;
+}
+
 export interface ImageUpdate {
   id: number;
   pid: number;
   image: string;
+  version?: number;
 }
 
 export interface InstalledApp {
@@ -364,6 +392,7 @@ export interface Item {
   movable: boolean;
   own?: boolean;
   toggle?: boolean;
+  live?: boolean;
 }
 
 export interface LauncherAppearance {
@@ -456,6 +485,7 @@ export interface Memory {
   error: string;
 }
 
+/** MenuBarConfiguration bundles persisted menu bar settings with live runtime state. */
 export interface MenuBarConfiguration {
   settings: Settings;
   state: State;
@@ -532,6 +562,7 @@ export interface Process {
   cpu: number;
   cpuReady: boolean;
   ioReady: boolean;
+  own: boolean;
   ioError: string;
   memory: number;
   readBytes: number;
@@ -540,7 +571,6 @@ export interface Process {
   writeRate: number;
   threads: number;
   userId: number;
-  own: boolean;
 }
 
 export interface ProcessList {
@@ -695,6 +725,7 @@ export interface State {
   iceRunning: boolean;
   barDark: boolean;
   agentLayout: boolean;
+  imageVersion?: number;
   items: Item[];
   error: string;
 }
@@ -787,117 +818,144 @@ export interface WiFiState {
 // ---- Services ----
 
 export const System = {
-  activateMenuBarItem: bind<[number, number], State>("System.ActivateMenuBarItem", (id: number, pid: number) => [id, pid]),
   alertError: bind<[], string>("System.AlertError", () => []),
-  batteryCare: bind<[], BatteryCare>("System.BatteryCare", () => []),
-  calculatorClearHistory: bind<[], void>("System.CalculatorClearHistory", () => []),
-  calculatorCommit: bind<[string], CalculationEntry>("System.CalculatorCommit", (expression: string) => [expression]),
-  calculatorCopy: bind<[string], void>("System.CalculatorCopy", (value: string) => [value]),
-  calculatorDeleteEquality: bind<[string, ...string[]], CalculatorSheet>("System.CalculatorDeleteEquality", (createdAt: string, ...displayed: string[]) => [createdAt, ...displayed]),
-  calculatorDeleteResult: bind<[string], CalculatorSheet>("System.CalculatorDeleteResult", (createdAt: string) => [createdAt]),
-  calculatorDeleteRow: bind<[string], CalculatorSheet>("System.CalculatorDeleteRow", (createdAt: string) => [createdAt]),
-  calculatorHistory: bind<[], CalculationEntry[]>("System.CalculatorHistory", () => []),
-  calculatorPreview: bind<[string, string | null], CalculationValue | null>("System.CalculatorPreview", (expression: string, before: string | null) => [expression, before]),
-  /**
-   * CalculatorPreviewEdit returns the edited row and all newer rows, newest first.
-   * Invalid drafts have no result and invalidate only rows that depend on them.
-   */
-  calculatorPreviewEdit: bind<[string, string, ...Record<string, string>[]], CalculationEntry[]>("System.CalculatorPreviewEdit", (createdAt: string, expression: string, ...bindings: Record<string, string>[]) => [createdAt, expression, ...bindings]),
-  calculatorSave: bind<[string, string | null, ...Record<string, string>[]], CalculatorSaveResult>("System.CalculatorSave", (expression: string, row: string | null, ...bindings: Record<string, string>[]) => [expression, row, ...bindings]),
-  calculatorSaveWithAnswer: bind<[string, string | null, Channel<CalculationValue>, ...Record<string, string>[]], CalculatorSaveResult>("System.CalculatorSaveWithAnswer", (expression: string, row: string | null, answer: Channel<CalculationValue>, ...bindings: Record<string, string>[]) => [expression, row, answer, ...bindings]),
-  calculatorSheet: bind<[], CalculatorSheet>("System.CalculatorSheet", () => []),
-  calculatorUpdate: bind<[string, string], CalculationEntry>("System.CalculatorUpdate", (createdAt: string, expression: string) => [createdAt, expression]),
-  cancelAppReview: bind<[number], void>("System.CancelAppReview", (id: number) => [id]),
-  cancelCleanupScan: bind<[], void>("System.CancelCleanupScan", () => []),
-  cancelScan: bind<[], void>("System.CancelScan", () => []),
-  chargePanel: bind<[], ChargePanelSnapshot>("System.ChargePanel", () => []),
   checkForUpdates: bind<[], void>("System.CheckForUpdates", () => []),
-  cleanupProgress: bind<[], CleanupProgress>("System.CleanupProgress", () => []),
-  clearClipboardHistory: bind<[], void>("System.ClearClipboardHistory", () => []),
-  clipboardHistory: bind<[string], LauncherSearch>("System.ClipboardHistory", (query: string) => [query]),
-  configureChargeHelper: bind<[boolean], void>("System.ConfigureChargeHelper", (enable: boolean) => [enable]),
   connections: bind<[], Connections>("System.Connections", () => []),
-  controlCharge: bind<[string, number, number], void>("System.ControlCharge", (action: string, limit: number, expected: number) => [action, limit, expected]),
-  copyClipboardHistory: bind<[string], void>("System.CopyClipboardHistory", (id: string) => [id]),
   copyPortAddress: bind<[string], void>("System.CopyPortAddress", (address: string) => [address]),
-  deviceAction: bind<[string, string, number], DeviceState>("System.DeviceAction", (action: string, id: string, value: number) => [action, id, value]),
-  devices: bind<[], DeviceState>("System.Devices", () => []),
-  discardTrashReview: bind<[number], void>("System.DiscardTrashReview", (reviewID: number) => [reviewID]),
-  displayControls: bind<[boolean], DisplayControls>("System.DisplayControls", (force: boolean) => [force]),
-  emptySpaceTrash: bind<[number], SpaceTrashOutcome>("System.EmptySpaceTrash", (reviewID: number) => [reviewID]),
   /** An absent file means no favorites, including on upgrades. */
   favoritePorts: bind<[], number[]>("System.FavoritePorts", () => []),
   hideWindow: bind<[], void>("System.HideWindow", () => []),
   history: bind<[], Trend[]>("System.History", () => []),
   historySince: bind<[string], Trend[]>("System.HistorySince", (after: string) => [after]),
   initialize: bind<[], Bootstrap>("System.Initialize", () => []),
-  installedApps: bind<[], InstalledApp[]>("System.InstalledApps", () => []),
-  launcherClipboardQuery: bind<[string], LauncherSearch>("System.LauncherClipboardQuery", (query: string) => [query]),
-  launcherHide: bind<[], void>("System.LauncherHide", () => []),
-  /** LauncherOpen opens, reveals or copies a result, or opens the calculator. */
-  launcherOpen: bind<[string, string], void>("System.LauncherOpen", (id: string, action: string) => [id, action]),
-  launcherPanelState: bind<[], LauncherPanelState>("System.LauncherPanelState", () => []),
-  launcherQuery: bind<[string], LauncherSearch>("System.LauncherQuery", (query: string) => [query]),
-  /** LauncherResize fits the panel to the page's card, growing downwards. */
-  launcherResize: bind<[number], void>("System.LauncherResize", (height: number) => [height]),
-  launcherSettings: bind<[], LauncherSettings>("System.LauncherSettings", () => []),
-  menuBarAction: bind<[string], State>("System.MenuBarAction", (action: string) => [action]),
-  menuBarConfiguration: bind<[], MenuBarConfiguration>("System.MenuBarConfiguration", () => []),
-  menuBarPermission: bind<[string], State>("System.MenuBarPermission", (permission: string) => [permission]),
-  /** MenuBarPreview renders items against the latest snapshot without saving them. */
-  menuBarPreview: bind<[string[], BatteryIconPreferences], MenuBarPreview>("System.MenuBarPreview", (items: string[], battery: BatteryIconPreferences) => [items, battery]),
-  moveMenuBarItem: bind<[number, number, string, number, number, boolean], State>("System.MoveMenuBarItem", (id: number, pid: number, section: string, before: number, beforePID: number, atEnd: boolean) => [id, pid, section, before, beforePID, atEnd]),
-  openBatterySettings: bind<[], void>("System.OpenBatterySettings", () => []),
-  openChargeSettings: bind<[], void>("System.OpenChargeSettings", () => []),
-  openDeviceSettings: bind<[string], void>("System.OpenDeviceSettings", (section: string) => [section]),
   openFullDiskAccessSettings: bind<[], void>("System.OpenFullDiskAccessSettings", () => []),
-  /** OpenShortcutSettings opens the Keyboard settings, where Spotlight's shortcut is turned off. */
-  openShortcutSettings: bind<[], void>("System.OpenShortcutSettings", () => []),
-  pasteClipboardHistory: bind<[string, boolean, number], void>("System.PasteClipboardHistory", (id: string, plain: boolean, version: number) => [id, plain, version]),
-  preferences: bind<[], Preferences>("System.Preferences", () => []),
-  prepareSpaceTrash: bind<[number], TrashReview>("System.PrepareSpaceTrash", (id: number) => [id]),
+  processes: bind<[], ProcessList>("System.Processes", () => []),
+  refresh: bind<[], Snapshot>("System.Refresh", () => []),
+  saveFavoritePorts: bind<[number[]], number[]>("System.SaveFavoritePorts", (ports: number[]) => [ports]),
+  setActivePage: bind<[string], void>("System.SetActivePage", (page: string) => [page]),
+  terminatePortProcess: bind<[number, string, number], void>("System.TerminatePortProcess", (pid: number, identity: string, port: number) => [pid, identity, port]),
+  terminateProcess: bind<[number, string, boolean], void>("System.TerminateProcess", (pid: number, identity: string, force: boolean) => [pid, identity, force]),
+} as const;
+
+/** Service is the MyGo IPC adapter for application preferences and startup settings. */
+export const Preferences = {
+  menuBarPreview: bind<[string[], BatteryIconPreferences], MenuBarPreview>("Preferences.MenuBarPreview", (items: string[], battery: BatteryIconPreferences) => [items, battery]),
+  preferences: bind<[], Preferences>("Preferences.Preferences", () => []),
+  savePreferences: bind<[Preferences], Preferences>("Preferences.SavePreferences", (p: Preferences) => [p]),
+  setOpenAtLogin: bind<[boolean], StartupSettings>("Preferences.SetOpenAtLogin", (enabled: boolean) => [enabled]),
+  startupSettings: bind<[], StartupSettings>("Preferences.StartupSettings", () => []),
+} as const;
+
+/** Service exposes the Battery MyGo IPC namespace. */
+export const Battery = {
+  batteryCare: bind<[], Care>("Battery.BatteryCare", () => []),
+  chargePanel: bind<[], ChargePanelSnapshot>("Battery.ChargePanel", () => []),
+  configureChargeHelper: bind<[boolean], void>("Battery.ConfigureChargeHelper", (enable: boolean) => [enable]),
+  controlCharge: bind<[string, number, number], void>("Battery.ControlCharge", (action: string, limit: number, expected: number) => [action, limit, expected]),
+  openBatterySettings: bind<[], void>("Battery.OpenBatterySettings", () => []),
+  openChargeSettings: bind<[], void>("Battery.OpenChargeSettings", () => []),
   /**
    * DOM ready precedes the first battery reading. Size the calling flyout to
    * its first populated layout before showing it. FitContent follows edits.
    */
-  presentChargePanel: bind<[number], void>("System.PresentChargePanel", (height: number) => [height]),
-  processes: bind<[], ProcessList>("System.Processes", () => []),
-  refresh: bind<[], Snapshot>("System.Refresh", () => []),
-  refreshDevices: bind<[], DeviceState>("System.RefreshDevices", () => []),
-  removeAppFiles: bind<[number, string[]], FileOutcome>("System.RemoveAppFiles", (id: number, paths: string[]) => [id, paths]),
-  revealCleanupItem: bind<[number, string], void>("System.RevealCleanupItem", (id: number, path: string) => [id, path]),
-  reviewApp: bind<[string, number], AppReview>("System.ReviewApp", (path: string, id: number) => [path, id]),
-  reviewAppQuick: bind<[string], AppReview>("System.ReviewAppQuick", (path: string) => [path]),
-  saveCalculatorFormat: bind<[CalculatorFormat], void>("System.SaveCalculatorFormat", (format: CalculatorFormat) => [format]),
-  saveClipboardSnippet: bind<[string, string], void>("System.SaveClipboardSnippet", (id: string, name: string) => [id, name]),
-  saveFavoritePorts: bind<[number[]], number[]>("System.SaveFavoritePorts", (ports: number[]) => [ports]),
-  saveMenuBarSettings: bind<[Settings], void>("System.SaveMenuBarSettings", (next: Settings) => [next]),
-  savePreferences: bind<[Preferences], Preferences>("System.SavePreferences", (p: Preferences) => [p]),
-  scanCleanup: bind<[], CleanupScan>("System.ScanCleanup", () => []),
+  presentChargePanel: bind<[number], void>("Battery.PresentChargePanel", (height: number) => [height]),
+  setBatteryLowPower: bind<[boolean], string>("Battery.SetBatteryLowPower", (enable: boolean) => [enable]),
+} as const;
+
+/** Service exposes the Devices & external Displays MyGo IPC namespace. */
+export const Devices = {
+  deviceAction: bind<[string, string, number], DeviceState>("Devices.DeviceAction", (action: string, id: string, value: number) => [action, id, value]),
+  devices: bind<[], DeviceState>("Devices.Devices", () => []),
+  displayControls: bind<[boolean], DisplayControls>("Devices.DisplayControls", (force: boolean) => [force]),
+  openDeviceSettings: bind<[string], void>("Devices.OpenDeviceSettings", (section: string) => [section]),
+  refreshDevices: bind<[], DeviceState>("Devices.RefreshDevices", () => []),
+  scanWiFi: bind<[], WiFiNetwork[]>("Devices.ScanWiFi", () => []),
+  setDisplayLevel: bind<[string, string, number], DisplayControls>("Devices.SetDisplayLevel", (id: string, control: string, percent: number) => [id, control, percent]),
+} as const;
+
+/** Service exposes the MenuBar MyGo IPC namespace. */
+export const MenuBar = {
+  activateMenuBarItem: bind<[number, number], State>("MenuBar.ActivateMenuBarItem", (id: number, pid: number) => [id, pid]),
+  menuBarAction: bind<[string], State>("MenuBar.MenuBarAction", (action: string) => [action]),
+  menuBarConfiguration: bind<[], MenuBarConfiguration>("MenuBar.MenuBarConfiguration", () => []),
+  menuBarPermission: bind<[string], State>("MenuBar.MenuBarPermission", (permission: string) => [permission]),
+  moveMenuBarItem: bind<[number, number, string, number, number, boolean], State>("MenuBar.MoveMenuBarItem", (id: number, pid: number, section: string, before: number, beforePID: number, atEnd: boolean) => [id, pid, section, before, beforePID, atEnd]),
+  saveMenuBarSettings: bind<[Settings], void>("MenuBar.SaveMenuBarSettings", (next: Settings) => [next]),
+} as const;
+
+/** Service is the MyGo IPC adapter for the calculator domain. */
+export const Calculator = {
+  calculatorClearHistory: bind<[], void>("Calculator.CalculatorClearHistory", () => []),
+  calculatorCommit: bind<[string], CalculationEntry>("Calculator.CalculatorCommit", (expression: string) => [expression]),
+  calculatorCopy: bind<[string], void>("Calculator.CalculatorCopy", (value: string) => [value]),
+  calculatorDeleteEquality: bind<[string, ...string[]], CalculatorSheet>("Calculator.CalculatorDeleteEquality", (createdAt: string, ...displayed: string[]) => [createdAt, ...displayed]),
+  calculatorDeleteResult: bind<[string], CalculatorSheet>("Calculator.CalculatorDeleteResult", (createdAt: string) => [createdAt]),
+  calculatorDeleteRow: bind<[string], CalculatorSheet>("Calculator.CalculatorDeleteRow", (createdAt: string) => [createdAt]),
+  calculatorHistory: bind<[], CalculationEntry[]>("Calculator.CalculatorHistory", () => []),
+  calculatorPreview: bind<[string, string | null], CalculationValue | null>("Calculator.CalculatorPreview", (expression: string, before: string | null) => [expression, before]),
+  calculatorPreviewEdit: bind<[string, string, ...Record<string, string>[]], CalculationEntry[]>("Calculator.CalculatorPreviewEdit", (createdAt: string, expression: string, ...bindings: Record<string, string>[]) => [createdAt, expression, ...bindings]),
+  calculatorSave: bind<[string, string | null, ...Record<string, string>[]], CalculatorSaveResult>("Calculator.CalculatorSave", (expression: string, row: string | null, ...bindings: Record<string, string>[]) => [expression, row, ...bindings]),
+  calculatorSaveWithAnswer: bind<[string, string | null, Channel<CalculationValue>, ...Record<string, string>[]], CalculatorSaveResult>("Calculator.CalculatorSaveWithAnswer", (expression: string, row: string | null, answer: Channel<CalculationValue>, ...bindings: Record<string, string>[]) => [expression, row, answer, ...bindings]),
+  calculatorSheet: bind<[], CalculatorSheet>("Calculator.CalculatorSheet", () => []),
+  calculatorUpdate: bind<[string, string], CalculationEntry>("Calculator.CalculatorUpdate", (createdAt: string, expression: string) => [createdAt, expression]),
+  saveCalculatorFormat: bind<[CalculatorFormat], void>("Calculator.SaveCalculatorFormat", (format: CalculatorFormat) => [format]),
+  setCalculatorInputActive: bind<[boolean], void>("Calculator.SetCalculatorInputActive", (active: boolean) => [active]),
+} as const;
+
+/**
+ * Service owns space analysis, quick cleanup, verified trash emptying, and
+ * macOS app uninstallation behind a single write-serialized deep module.
+ */
+export const Storage = {
+  cancelAppReview: bind<[number], void>("Storage.CancelAppReview", (id: number) => [id]),
+  cancelCleanupScan: bind<[], void>("Storage.CancelCleanupScan", () => []),
+  cancelScan: bind<[], void>("Storage.CancelScan", () => []),
+  cleanupProgress: bind<[], CleanupProgress>("Storage.CleanupProgress", () => []),
+  discardTrashReview: bind<[number], void>("Storage.DiscardTrashReview", (reviewID: number) => [reviewID]),
+  emptySpaceTrash: bind<[number], SpaceTrashOutcome>("Storage.EmptySpaceTrash", (reviewID: number) => [reviewID]),
+  installedApps: bind<[], InstalledApp[]>("Storage.InstalledApps", () => []),
+  prepareSpaceTrash: bind<[number], TrashReview>("Storage.PrepareSpaceTrash", (id: number) => [id]),
+  removeAppFiles: bind<[number, string[]], FileOutcome>("Storage.RemoveAppFiles", (id: number, paths: string[]) => [id, paths]),
+  revealCleanupItem: bind<[number, string], void>("Storage.RevealCleanupItem", (id: number, path: string) => [id, path]),
+  reviewApp: bind<[string, number], AppReview>("Storage.ReviewApp", (path: string, id: number) => [path, id]),
+  reviewAppQuick: bind<[string], AppReview>("Storage.ReviewAppQuick", (path: string) => [path]),
+  scanCleanup: bind<[], CleanupScan>("Storage.ScanCleanup", () => []),
   /**
    * ScanSpace measures the volume holding the home directory once; browsing and
    * cleanup then use the in-memory result until the next scan.
    */
-  scanSpace: bind<[], SpaceSummary>("System.ScanSpace", () => []),
-  scanWiFi: bind<[], WiFiNetwork[]>("System.ScanWiFi", () => []),
-  setActivePage: bind<[string], void>("System.SetActivePage", (page: string) => [page]),
-  setBatteryLowPower: bind<[boolean], string>("System.SetBatteryLowPower", (enable: boolean) => [enable]),
-  setCalculatorInputActive: bind<[boolean], void>("System.SetCalculatorInputActive", (active: boolean) => [active]),
-  setClipboardPinned: bind<[string, boolean], void>("System.SetClipboardPinned", (id: string, pinned: boolean) => [id, pinned]),
-  setDisplayLevel: bind<[string, string, number], DisplayControls>("System.SetDisplayLevel", (id: string, control: string, percent: number) => [id, control, percent]),
-  setLauncher: bind<[boolean, boolean, string], LauncherSettings>("System.SetLauncher", (enabled: boolean, files: boolean, shortcut: string) => [enabled, files, shortcut]),
-  setLauncherAppearance: bind<[LauncherAppearance], LauncherSettings>("System.SetLauncherAppearance", (appearance: LauncherAppearance) => [appearance]),
-  setLauncherWeChat: bind<[boolean], LauncherSettings>("System.SetLauncherWeChat", (enabled: boolean) => [enabled]),
-  setOpenAtLogin: bind<[boolean], StartupSettings>("System.SetOpenAtLogin", (enabled: boolean) => [enabled]),
+  scanSpace: bind<[], SpaceSummary>("Storage.ScanSpace", () => []),
   /** SpaceListing returns a scanned folder; an empty path means the volume root. */
-  spaceListing: bind<[string], SpaceListing>("System.SpaceListing", (path: string) => [path]),
-  spaceProgress: bind<[], SpaceProgress>("System.SpaceProgress", () => []),
-  startupSettings: bind<[], StartupSettings>("System.StartupSettings", () => []),
-  terminatePortProcess: bind<[number, string, number], void>("System.TerminatePortProcess", (pid: number, identity: string, port: number) => [pid, identity, port]),
-  terminateProcess: bind<[number, string, boolean], void>("System.TerminateProcess", (pid: number, identity: string, force: boolean) => [pid, identity, force]),
-  trashCleanup: bind<[number, string[]], CleanupOutcome>("System.TrashCleanup", (id: number, paths: string[]) => [id, paths]),
-  trashReviewItems: bind<[number, number], TrashReviewItem[]>("System.TrashReviewItems", (reviewID: number, offset: number) => [reviewID, offset]),
-  trashSpaceItem: bind<[number, string], SpaceSummary>("System.TrashSpaceItem", (id: number, path: string) => [id, path]),
+  spaceListing: bind<[string], SpaceListing>("Storage.SpaceListing", (path: string) => [path]),
+  spaceProgress: bind<[], SpaceProgress>("Storage.SpaceProgress", () => []),
+  trashCleanup: bind<[number, string[]], CleanupOutcome>("Storage.TrashCleanup", (id: number, paths: string[]) => [id, paths]),
+  trashReviewItems: bind<[number, number], TrashReviewItem[]>("Storage.TrashReviewItems", (reviewID: number, offset: number) => [reviewID, offset]),
+  trashSpaceItem: bind<[number, string], SpaceSummary>("Storage.TrashSpaceItem", (id: number, path: string) => [id, path]),
+} as const;
+
+/** IPC exposes only the frontend RPC surface for mygo.BindAs("Clipboard", ...). */
+export const Clipboard = {
+  clearClipboardHistory: bind<[], void>("Clipboard.ClearClipboardHistory", () => []),
+  clipboardHistory: bind<[string], History>("Clipboard.ClipboardHistory", (query: string) => [query]),
+  copyClipboardHistory: bind<[string], void>("Clipboard.CopyClipboardHistory", (id: string) => [id]),
+  pasteClipboardHistory: bind<[string, boolean, number], void>("Clipboard.PasteClipboardHistory", (id: string, plain: boolean, version: number) => [id, plain, version]),
+  saveClipboardSnippet: bind<[string, string], void>("Clipboard.SaveClipboardSnippet", (id: string, name: string) => [id, name]),
+  setClipboardPinned: bind<[string, boolean], void>("Clipboard.SetClipboardPinned", (id: string, pinned: boolean) => [id, pinned]),
+} as const;
+
+/** IPC exposes only the frontend RPC surface for mygo.BindAs("Launcher", ...). */
+export const Launcher = {
+  launcherClipboardQuery: bind<[string], LauncherSearch>("Launcher.LauncherClipboardQuery", (query: string) => [query]),
+  launcherHide: bind<[], void>("Launcher.LauncherHide", () => []),
+  launcherOpen: bind<[string, string], void>("Launcher.LauncherOpen", (id: string, action: string) => [id, action]),
+  launcherPanelState: bind<[], LauncherPanelState>("Launcher.LauncherPanelState", () => []),
+  launcherQuery: bind<[string], LauncherSearch>("Launcher.LauncherQuery", (query: string) => [query]),
+  launcherResize: bind<[number], void>("Launcher.LauncherResize", (height: number) => [height]),
+  launcherSettings: bind<[], LauncherSettings>("Launcher.LauncherSettings", () => []),
+  openShortcutSettings: bind<[], void>("Launcher.OpenShortcutSettings", () => []),
+  setLauncher: bind<[boolean, boolean, string], LauncherSettings>("Launcher.SetLauncher", (enabled: boolean, files: boolean, shortcut: string) => [enabled, files, shortcut]),
+  setLauncherAppearance: bind<[LauncherAppearance], LauncherSettings>("Launcher.SetLauncherAppearance", (appearance: LauncherAppearance) => [appearance]),
+  setLauncherWeChat: bind<[boolean], LauncherSettings>("Launcher.SetLauncherWeChat", (enabled: boolean) => [enabled]),
 } as const;
 
 // ---- Events ----
@@ -919,10 +977,11 @@ export const events = {
   launcherFilesChanged: event<boolean>("launcherFilesChanged"),
   launcherAppsChanged: event<boolean>("launcherAppsChanged"),
   launcherAppearanceChanged: event<LauncherAppearance>("launcherAppearanceChanged"),
+  /** ImageChanged notifies WebViews when an asynchronous menu-bar item capture finishes. */
+  menuBarImageChanged: event<ImageUpdate>("menuBarImageChanged"),
   metricsChanged: event<Snapshot>("metricsChanged"),
   alertErrorChanged: event<string>("alertErrorChanged"),
   settingsOpened: event<boolean>("settingsOpened"),
   chargeSettingsOpened: event<boolean>("chargeSettingsOpened"),
   menuBarSettingsOpened: event<boolean>("menuBarSettingsOpened"),
-  menuBarImageChanged: event<ImageUpdate>("menuBarImageChanged"),
 } as const;

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"rockshinops/internal/localjson"
 	"rockshinops/internal/metrics"
 )
 
@@ -51,7 +52,7 @@ func TestAwakeRulesPersistence(t *testing.T) {
 		t.Fatalf("first run = %+v, %v", got, err)
 	}
 	want := awakeRules{Daily: true, From: 1380, To: 0, WhileApp: true, BundleID: "dev.example", AppName: "Example", RequireAll: true}
-	if err := writeLocalJSON(path, want); err != nil {
+	if err := localjson.Write(path, want); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := readAwakeRules(path, defaults); err != nil || got != want {

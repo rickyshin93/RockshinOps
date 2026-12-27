@@ -5,8 +5,61 @@ async function waitForCall(page, name) {
   return page.evaluate(key => window.fixture.calls.findLast(call => call.name === key).args, name);
 }
 
+// Separate WebViews exercise startup orders without resetting the main scenario's IPC log.
+async function checkSettingsStartup(page) {
+  const modes = ["early", "charge", "retry"];
+  await page.addInitScript(names => {
+    if (!names.includes(window.name)) return;
+    document.addEventListener("readystatechange", () => {
+      if (document.readyState !== "interactive") return;
+      window.fixture.setChargeManagement(true);
+      window.fixture.setChargeLimit(89);
+      const call = window.mygo.callWith;
+      let reads = 0;
+      window.mygo.callWith = async (method, ...args) => {
+        if (window.name !== "retry" && method === "System.Initialize") {
+          // A later native Settings command must win while bootstrap is pending.
+          window.fixture.emit("chargeSettingsOpened", true);
+          if (window.name === "early") window.fixture.emit("settingsOpened", true);
+          await new Promise(resolve => { window.fixture.releaseInitialize = resolve; });
+        }
+        if (window.name === "retry" && method === "Preferences.Preferences" && ++reads <= 2) throw new Error("Fixture read rejected");
+        return call(method, ...args);
+      };
+    });
+  }, modes);
+  for (const mode of modes) {
+    await page.evaluate(name => {
+      const frame = document.createElement("iframe");
+      frame.name = name;
+      frame.src = location.href;
+      frame.style.cssText = "position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1000";
+      document.body.append(frame);
+    }, mode);
+    const frame = page.frameLocator(`iframe[name="${mode}"]`);
+    if (mode !== "retry") {
+      await frame.locator(mode === "early" ? ".settings-page" : '#navigation [data-page="energy"][aria-current="page"]').waitFor();
+      await page.frame(mode).evaluate(() => window.fixture.releaseInitialize());
+    } else {
+      await frame.locator('.metric-card[data-page="cpu"]').waitFor();
+      await frame.locator('#navigation [data-page="settings"]').click();
+      await frame.locator('[data-action="load-settings"]').click();
+    }
+    if (mode === "charge") {
+      await frame.locator("#charge-management:focus").waitFor();
+      assert.equal(await frame.locator('[data-charge-input="slider"]').inputValue(), "89");
+    } else {
+      await frame.locator('[data-action="open-charge-settings"]').filter({ hasText: "89%" }).waitFor();
+      await frame.locator(".tray-preview").filter({ hasText: "120 GB" }).waitFor();
+      await frame.locator('#navigation [data-page="settings"][aria-current="page"]').waitFor();
+    }
+    assert.deepEqual(await page.frame(mode).evaluate(() => window.fixture.unexpected), []);
+    await page.locator(`iframe[name="${mode}"]`).evaluate(node => node.remove());
+  }
+}
+
 async function repairChargeHelper(page, editLimit) {
-  await page.evaluate(() => window.fixture.failChargeHelper());
+  await page.evaluate(() => window.fixture.setChargeHelper("offline"));
   const repair = page.locator('[data-action="enable-charge-helper"]');
   await repair.waitFor();
   assert.match(await repair.innerText(), /Repair helper|修复助手/);
@@ -90,6 +143,21 @@ async function checkBatteryMode(page) {
   assert.equal(await page.getByRole("alert").count(), 0);
   const changes = await page.evaluate(() => window.fixture.calls.filter(c => c.name === "SetBatteryLowPower"));
   assert.deepEqual(changes.map(c => c.args), [[true], [false], [false]]);
+
+  // Approval can finish in System Settings while the panel is still open.
+  await page.evaluate(() => {
+    window.fixture.setChargeHelper("approval");
+    window.fixture.powerSource(false, false);
+  });
+  await mode.click();
+  const approval = page.locator('[data-action="enable-power-helper"]');
+  await approval.waitFor();
+  await page.evaluate(() => window.fixture.setChargeHelper("enabled"));
+  await approval.waitFor({ state: "detached" });
+  assert.equal(await mode.getAttribute("aria-checked"), "false");
+  assert.equal(await page.evaluate(() => window.fixture.calls.filter(c => c.name === "SetBatteryLowPower").length), changes.length + 1);
+  await page.evaluate(() => window.fixture.powerSource(true, false));
+  await topUp.waitFor();
 }
 
 async function history(page, key) {
@@ -198,12 +266,41 @@ export const pages = {
     assert.ok(await disclosure.evaluate(el => el.open));
     await disclosure.locator('[data-device-action="scan"]').click();
     await disclosure.getByText("Guest WiFi", { exact: true }).waitFor();
+    await page.evaluate(() => window.fixture.holdDeviceRefresh());
+    await page.locator('#page-actions [data-action="refresh"]').click();
+    await waitForCall(page, "RefreshDevices");
+    const before = await page.evaluate(() => window.fixture.calls.length);
+    await page.evaluate(() => window.fixture.sampleCPU(20));
+    await page.waitForFunction(offset => window.fixture.calls.slice(offset).some(c => c.name === "DisplayControls" && !c.args[0]), before);
+    await page.evaluate(() => window.fixture.releaseDeviceRefresh());
+    assert.equal(await page.locator("#display-lcd-brightness").inputValue(), "70");
   },
   apps: async page => {
     await page.locator('[data-action="installed-apps"]').click();
     await waitForCall(page, "InstalledApps");
     await page.locator("#page-body").getByText("Atlas", { exact: true }).first().waitFor();
     await page.locator('[data-action="installed-apps"][aria-pressed=true]').waitFor();
+    await page.evaluate(() => window.fixture.holdAppReview());
+    await page.locator('[data-review-app="/Applications/Atlas.app"]').click();
+    await waitForCall(page, "ReviewApp");
+    await page.locator('[data-app-file="/Applications/Atlas.app"]').check();
+    await page.locator('#navigation [data-page="processes"]').click();
+    await page.locator('[data-select-process="102"]').first().waitFor();
+    const search = page.locator("#search");
+    await search.fill("At");
+    await page.evaluate(async () => {
+      window.fixture.releaseAppReview();
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    assert.deepEqual(await search.evaluate(el => [document.activeElement === el, el.selectionStart, el.value]), [true, 2, "At"]);
+    await page.locator('#navigation [data-page="apps"]').click();
+    await page.locator('[data-app-file="/demo/fixture.example"]').waitFor();
+    await page.locator('[data-action="remove-app-files"]').click();
+    const dialog = page.locator(".uninstall-confirm[open]");
+    await dialog.waitFor();
+    assert.deepEqual(await dialog.locator("li").allTextContents(), ["/Applications/Atlas.app"]);
+    await dialog.locator(".secondary-button").click();
+    await dialog.waitFor({ state: "hidden" });
   },
   cleanup: async page => {
     await page.locator(".cleanup-start .primary-button").click();
@@ -333,6 +430,8 @@ export const pages = {
     await body.locator(".machine-icon").waitFor();
   },
   settings: async page => {
+    await page.locator(".tray-preview").filter({ hasText: "120 GB" }).waitFor();
+    await checkSettingsStartup(page);
     const toggle = page.locator('[data-action="toggle-alert-cpu"]');
     await page.evaluate(() => {
       window.fixture.rejectPreferences = true;
@@ -424,6 +523,9 @@ export const panels = {
       });
       await page.locator('#launcher-results [data-kind="file"]').filter({ hasText: "atlas.pdf" }).waitFor({ timeout: 2000 });
       assert.match(await selected.innerText(), /Beacon/);
+      await page.evaluate(() => window.fixture.emit("launcherFilesChanged", false));
+      assert.equal(await page.locator('#launcher-results [data-kind="file"]').count(), 0);
+      assert.match(await selected.innerText(), /Beacon/, "Revoking file access keeps the selected app");
       await page.evaluate(() => {
         window.fixture.launcherItems = undefined;
         window.fixture.emit("launcherFilesChanged", true);
@@ -526,12 +628,32 @@ export const panels = {
       assert.equal(await page.locator("#launcher-empty").isVisible(), true, "Keep the failed open message");
       assert.equal((await opens()).at(-1), "file:/a.part", "Never open the renamed file automatically");
       await page.evaluate(() => {
+        window.fixture.holdLauncherQuery();
+        window.fixture.emit("launcherFilesChanged", true);
+      });
+      await page.evaluate(() => {
+        window.fixture.emit("launcherHidden", true);
+        window.fixture.emit("launcherFilesChanged", false);
+        window.fixture.releaseLauncherQuery();
+      });
+      await page.waitForFunction(() => !window.fixture.launcherGate);
+      const reopened = await page.evaluate(() => {
+        window.fixture.launcherItems = [];
+        window.fixture.holdLauncherQuery();
+        window.fixture.emit("launcherShown", false);
+        return document.querySelector("#launcher-results").textContent;
+      });
+      assert.equal(reopened, "", "An old file query cannot restore a revoked filename before the new query resolves");
+      await page.evaluate(() => window.fixture.releaseLauncherQuery());
+      await page.evaluate(() => {
         window.fixture.failLauncherOpen = false;
         window.fixture.launcherItems = undefined;
         window.fixture.emit("launcherHidden", true);
         window.fixture.emit("launcherShown", true);
       });
       await selected.filter({ hasText: "Fixture note" }).waitFor();
+      await page.evaluate(() => window.fixture.emit("launcherFilesChanged", false));
+      assert.match(await selected.innerText(), /Fixture note/, "File revocation leaves Clipboard alone");
       await page.evaluate(() => window.fixture.emit("launcherHidden", true));
       assert.equal(await page.locator("#launcher-results li").count(), 0);
       await page.evaluate(() => window.fixture.emit("launcherShown", false));
@@ -563,7 +685,7 @@ export const panels = {
       await checkChargeTransition(page);
       await page.evaluate(() => {
         window.fixture.rejectRepair = true;
-        window.fixture.failChargeHelper();
+        window.fixture.setChargeHelper("offline");
       });
       const repair = page.locator('[data-action="enable-charge-helper"]');
       await repair.waitFor();
@@ -584,7 +706,7 @@ export const panels = {
       assert.equal(await page.locator("[data-charge], [data-action=charge-options]").count(), 0);
       await page.locator(".charge-activity").waitFor();
       await page.evaluate(() => {
-        window.fixture.disableChargeHelper();
+        window.fixture.setChargeHelper("off");
         window.fixture.powerSource(false, false);
       });
       const mode = page.getByRole("switch");

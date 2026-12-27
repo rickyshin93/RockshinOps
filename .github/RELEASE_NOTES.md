@@ -1,18 +1,16 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.5.20
+### Changes in v0.5.21
 
-- On macOS 27, adjacent icons are less likely to be mistaken for icons outside the menu bar. RockshinOps waits for positions to settle, makes room by collapsing expanded groups when needed, and checks the order after each move.
-- Releasing outside a section cancels the drag. If a move fails, RockshinOps tries to restore the previous layout and keeps the error visible. Icons moved into a hidden section keep the order shown in the preview.
-- Search keeps the selected icon as results change. If it disappears, pressing Return no longer opens another app. Fixed missing or incorrect previews on vertically stacked displays.
-- Fixed early dismissal of Control Center popovers, stale menu bar readings after changing settings and lost color changes during a save.
+- Fixed recovery of charging limits, window reopening after a canceled quit, and repeated process actions during tab changes.
+- Fixed app uninstall review when files change, concurrent settings writes, stale device and Launcher results, and clipboard history reappearing after being cleared.
+- Improved overview charts, large tables, Launcher searches, network sampling and menu bar updates. Reduced the macOS app size.
 
 ### 中文
 
-- 修复了 macOS 27 上相邻图标被误判为超出菜单栏、导致拖不动的问题。移动前会等图标位置稳定，必要时先收起已展开的分区腾出空间，移动后再核对实际顺序。
-- 在分区外松手会取消拖动。移动失败时会尝试恢复原布局，错误提示不会再被后台刷新清掉。移入隐藏分区的图标顺序与预览一致。
-- 搜索结果刷新后仍选中原来的图标。若图标消失，按回车不会误开其他应用。修复了显示器上下排列时预览缺失或截错屏幕的问题。
-- 修复了控制中心弹窗提前收起、更改设置后菜单栏仍显示旧读数，以及连续选色时最后一次修改未保存的问题。
+- 修复充电上限恢复、取消退出后窗口重开，以及切换标签时进程操作可能重复执行的问题。
+- 修复卸载审查期间文件变化、设置并发写入、设备和启动器结果过期，以及清空后的剪贴板记录重新出现的问题。
+- 优化概览图表、大型列表、启动器搜索、网络采样和菜单栏更新，缩小 macOS 应用体积。
 
 ### Upgrade notice / 升级说明
 
@@ -32,7 +30,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.5.20-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.5.21-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

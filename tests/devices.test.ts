@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { defaultPreferencesDraft, initialPreferencesState } from "../src/preferences-store";
 import { devicesView } from "../src/devices-view";
 import type { DeviceState } from "../src/mygo";
 import { t } from "../src/i18n";
@@ -69,7 +70,8 @@ const display = { id: "lcd-a", name: "<Office>", brightness: 0, brightnessError:
 const displays = { access: false, listening: false, error: "", items: [display] };
 test("display sliders keep their own identity and drafts without Accessibility access", () => withIcons(() => {
   const drafts = new Map([["display-lcd-b-brightness", 32]]);
-  const html = devicesView({ devices: data, displayKeysDraft: true, displayDrafts: drafts,
+  const prefs = initialPreferencesState({ preferences: { ...defaultPreferencesDraft(), displayKeys: true } });
+  const html = devicesView({ devices: data, prefs, displayDrafts: drafts,
     displays: { ...displays, items: [display, { ...display, id: "lcd-b", volume: null, volumeError: "unsupported" }] } });
   expect(html).toContain('data-device-settings="accessibility"');
   expect(html).toContain("&lt;Office&gt;");

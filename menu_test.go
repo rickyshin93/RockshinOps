@@ -1,10 +1,28 @@
 package main
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo"
 )
+
+func TestPendingNavigationKeepsCalculatorImportsAndLastPage(t *testing.T) {
+	var s System
+	s.queueOrBroadcastPage("energy")
+	for _, expression := range []string{"3+4", "7*8"} {
+		if err := s.sendCalculatorOpened(expression); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s.pendingPage != "" {
+		t.Errorf("calculator left an older navigation to %q queued", s.pendingPage)
+	}
+	s.queueOrBroadcastPage("settings")
+	if s.pendingPage != "settings" || !slices.Equal(s.pendingCalculator, []string{"3+4", "7*8"}) {
+		t.Fatalf("pending page %q, imports %q", s.pendingPage, s.pendingCalculator)
+	}
+}
 
 func TestViewMenuBuildMode(t *testing.T) {
 	for _, dev := range []bool{false, true} {
