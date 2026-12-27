@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 // Write atomically persists compact JSON with a final newline.
@@ -43,8 +44,13 @@ func Stage(path string, data []byte) (string, error) {
 	return tmp.Name(), nil
 }
 
+// Windows can reject simultaneous replacements of the same destination.
+var commitMu sync.Mutex
+
 // Commit publishes a staged file and discards it on failure.
 func Commit(tmp, path string) error {
+	commitMu.Lock()
+	defer commitMu.Unlock()
 	if err := os.Rename(tmp, path); err != nil {
 		return errors.Join(err, os.Remove(tmp))
 	}

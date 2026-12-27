@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.21
+## 0.5.22
 
 - Fixed recovery of charging limits, window reopening after a canceled quit, and repeated process actions during tab changes.
 - Fixed app uninstall review when files change, concurrent settings writes, stale device and Launcher results, and clipboard history reappearing after being cleared.
