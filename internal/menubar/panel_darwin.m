@@ -2058,18 +2058,18 @@ char *rockshin_mb_capabilities(void) {
             MBUIHost *host = [MBUIHost shared];
             return @{
                 @"supported": @YES,
-                @"agentLayout": @(MBUsesMenuBarAgent()),
-                @"macOS26": @(MBIsMacOS26()),
-                @"accessibility": @(AXIsProcessTrusted()),
-                @"screenRecording": @(CGPreflightScreenCaptureAccess()),
-                @"iceRunning": @(MBIceRunning()),
-                @"barDark": @(host.panelIsDark),
-                @"panelVisible": @(host.panelPresented),
-                @"controlActive": @(host.control != nil),
-                @"alwaysDividerActive": @(host.always != nil),
+                @"agentLayout": MBJSONBool(MBUsesMenuBarAgent()),
+                @"macOS26": MBJSONBool(MBIsMacOS26()),
+                @"accessibility": MBJSONBool(AXIsProcessTrusted()),
+                @"screenRecording": MBJSONBool(CGPreflightScreenCaptureAccess()),
+                @"iceRunning": MBJSONBool(MBIceRunning()),
+                @"barDark": MBJSONBool(host.panelIsDark),
+                @"panelVisible": MBJSONBool(host.panelPresented),
+                @"controlActive": MBJSONBool(host.control != nil),
+                @"alwaysDividerActive": MBJSONBool(host.always != nil),
                 @"ownPID": @(getpid()),
                 @"ownBundleID": NSBundle.mainBundle.bundleIdentifier ?: @"",
-                @"duplicateCopyConflict": @(MBDuplicateCopyConflict()),
+                @"duplicateCopyConflict": MBJSONBool(MBDuplicateCopyConflict()),
                 @"togglePNG": MBControlPNG(),
             };
         });

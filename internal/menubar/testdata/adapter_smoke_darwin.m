@@ -218,6 +218,8 @@ static void smokeFakeInvalidator(id assertion) {
 
 @interface MBStubControlItem : NSObject
 @property MBStubControlButton *button;
+@property NSString *autosaveName;
+@property(getter=isVisible) BOOL visible;
 @end
 @implementation MBStubControlItem
 - (instancetype)init { self = [super init]; _button = [MBStubControlButton new]; return self; }
@@ -305,7 +307,8 @@ int main(void) {
 
         // 3. Agent blank-area hit-test contract.
         NSArray *slots = @[
-            @{@"x": @100, @"y": @0, @"width": @24, @"height": @24, @"bounds": [NSValue valueWithRect:NSMakeRect(98, 0, 28, 24)]}
+            @{@"x": @100, @"y": @0, @"width": @24, @"height": @24, @"bounds": [NSValue valueWithRect:NSMakeRect(98, 0, 28, 24)],
+              @"pid": @123456, @"bundle": @"com.example.fixture", @"title": @"Fixture"}
         ];
         if (MBAgentPointIsBlank(CGPointMake(110, 12), slots)) fail(@"expected point inside slot NOT blank");
         if (!MBAgentPointIsBlank(CGPointMake(50, 12), slots)) fail(@"expected point outside slots blank");
@@ -353,6 +356,20 @@ int main(void) {
         // Active-control positive & negative lifecycle/action generation guards (zero NSStatusBar side effects).
         MBStubControlItem *stubControl = [MBStubControlItem new];
         host.control = stubControl;
+        // Exercise production encoders without touching real status items or reading other apps' AX trees.
+        stubControl.visible = YES;
+        char *active = rockshin_mb_capabilities();
+        char *agent = MBAgentSnapshotJSON(slots);
+        char *ws = MBWindowServerSnapshotJSON(@[@{
+            (__bridge NSString *)kCGWindowBounds: CFBridgingRelease(CGRectCreateDictionaryRepresentation(CGRectMake(100, 0, 24, 24))),
+            (__bridge NSString *)kCGWindowName: @"Fixture",
+            (__bridge NSString *)kCGWindowIsOnscreen: @YES,
+        }]);
+        if (!active || !agent || !ws) fail(@"missing menu bar snapshot");
+        printf("{\"caps\":%s,\"agent\":%s,\"ws\":%s}\n", active, agent, ws);
+        free(active);
+        free(agent);
+        free(ws);
         host.lifecycleGen = 20;
         host.uiGeneration = 1;
         host.settings = @{@"rehideDelay": @5.0};

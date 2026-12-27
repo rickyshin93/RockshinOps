@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.23
+
+- Fixed menu bar management failing to enable and incorrectly reporting missing Accessibility permission on macOS after upgrading to 0.5.22.
+
+### 中文
+
+- 修复升级至 0.5.22 后，macOS 菜单栏管理无法启用及辅助功能权限状态显示错误的问题。
+
 ## 0.5.22
 
 - Fixed recovery of charging limits, window reopening after a canceled quit, and repeated process actions during tab changes.

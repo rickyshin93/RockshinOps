@@ -66,7 +66,12 @@ static CGEventRef MBMoveEvent(CGEventSourceRef source, CGEventType type, CGPoint
 char *rockshin_mb_ws_scan(void) {
     @autoreleasepool {
         NSArray *windows = MBRegisteredWindows();
-        if (!windows) return NULL;
+        return windows ? MBWindowServerSnapshotJSON(windows) : NULL;
+    }
+}
+
+char *MBWindowServerSnapshotJSON(NSArray<NSDictionary *> *windows) {
+    @autoreleasepool {
         NSDictionary *snap = MBMain(^id {
             MBUIHost *host = [MBUIHost shared];
             NSArray<NSScreen *> *screens = NSScreen.screens;
@@ -92,8 +97,8 @@ char *rockshin_mb_ws_scan(void) {
                     @"id": w[(__bridge NSString *)kCGWindowNumber] ?: @0,
                     @"pid": @(pid),
                     @"layer": w[(__bridge NSString *)kCGWindowLayer] ?: @0,
-                    @"onScreen": @([w[(__bridge NSString *)kCGWindowIsOnscreen] boolValue]),
-                    @"hasRawName": @(rawName != nil),
+                    @"onScreen": MBJSONBool([w[(__bridge NSString *)kCGWindowIsOnscreen] boolValue]),
+                    @"hasRawName": MBJSONBool(rawName != nil),
                     @"rawName": rawName ?: @"",
                     @"ownerName": owner,
                     @"bundleID": bundle,
@@ -110,9 +115,9 @@ char *rockshin_mb_ws_scan(void) {
                 @"toggleWindowID": @(host.control.button.window.windowNumber),
                 @"dividerScreenIndex": @(dividerScreenIndex),
                 @"ownPID": @(getpid()),
-                @"hasControl": @(host.control != nil),
-                @"hasAlways": @(host.always != nil),
-                @"isMacOS26": @(MBIsMacOS26()),
+                @"hasControl": MBJSONBool(host.control != nil),
+                @"hasAlways": MBJSONBool(host.always != nil),
+                @"isMacOS26": MBJSONBool(MBIsMacOS26()),
                 @"statusWindowLevel": @(NSStatusWindowLevel),
             };
         });

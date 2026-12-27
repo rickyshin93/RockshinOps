@@ -554,8 +554,12 @@ static void MBInvalidateAssessment(id assertion) {
 char *rockshin_mb_agent_scan(void) {
     @autoreleasepool {
         NSArray<NSDictionary *> *rawSlots = AXIsProcessTrusted() ? MBScanAgentSlots() : @[];
-        if (!rawSlots) return NULL;
+        return rawSlots ? MBAgentSnapshotJSON(rawSlots) : NULL;
+    }
+}
 
+char *MBAgentSnapshotJSON(NSArray<NSDictionary *> *rawSlots) {
+    @autoreleasepool {
         NSMutableArray *slotJSON = [NSMutableArray arrayWithCapacity:rawSlots.count];
         NSMutableArray<NSDictionary *> *nextKeys = [NSMutableArray arrayWithCapacity:rawSlots.count];
         NSMutableSet<NSNumber *> *currentHandles = [NSMutableSet setWithCapacity:rawSlots.count];
@@ -599,7 +603,7 @@ char *rockshin_mb_agent_scan(void) {
                 @"desc": slot[@"desc"] ?: @"",
                 @"rect": @{@"x": @(r.origin.x), @"y": @(r.origin.y), @"width": @(r.size.width), @"height": @(r.size.height)},
                 @"slotBounds": @{@"x": @(b.origin.x), @"y": @(b.origin.y), @"width": @(b.size.width), @"height": @(b.size.height)},
-                @"hasSlotBounds": @(hasBounds),
+                @"hasSlotBounds": MBJSONBool(hasBounds),
                 @"elementHandle": @(handle),
                 @"elementKey": elKey,
             }];
@@ -648,8 +652,8 @@ char *rockshin_mb_agent_scan(void) {
                     @"autosaveName": item.autosaveName ?: @"",
                     @"toolTip": button.toolTip ?: @"",
                     @"frame": @{@"x": @(frame.origin.x), @"y": @(frame.origin.y), @"width": @(frame.size.width), @"height": @(frame.size.height)},
-                    @"visible": @(item.visible),
-                    @"toggle": @(toggle),
+                    @"visible": MBJSONBool(item.visible),
+                    @"toggle": MBJSONBool(toggle),
                     @"imagePNG": imgPNG,
                 }];
             }
@@ -673,9 +677,9 @@ char *rockshin_mb_agent_scan(void) {
                 @"ownPID": @(getpid()),
                 @"ownBundleID": NSBundle.mainBundle.bundleIdentifier ?: @"",
                 @"controlX": @(controlWin ? controlWin.frame.origin.x : -10000.0),
-                @"hasControlWindow": @(controlWin != nil),
+                @"hasControlWindow": MBJSONBool(controlWin != nil),
                 @"controlCenterOwner": ccApp.localizedName ?: @"",
-                @"barDark": @(host.panelIsDark),
+                @"barDark": MBJSONBool(host.panelIsDark),
             };
         });
         return MBJSONCString(snap);

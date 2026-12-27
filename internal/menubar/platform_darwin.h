@@ -105,8 +105,12 @@ typedef void (*MBAssessmentActivatorFn)(NSArray<NSString *> *sysIDs, NSArray<NSS
 typedef void (*MBAssessmentInvalidatorFn)(id assertion);
 void rockshin_mb_agent_set_test_activator(MBAssessmentActivatorFn activator, MBAssessmentInvalidatorFn invalidator);
 NSString *MBText(NSDictionary *strings, NSString *key);
+// Boxing C comparisons or AX Boolean values directly can produce JSON numbers instead of Go bools.
+static inline NSNumber *MBJSONBool(BOOL value) { return value ? @YES : @NO; }
 char *MBJSONCString(id obj);
 id MBParseJSONCString(const char *raw);
+char *MBAgentSnapshotJSON(NSArray<NSDictionary *> *rawSlots);
+char *MBWindowServerSnapshotJSON(NSArray<NSDictionary *> *windows);
 
 CGRect MBRect(NSDictionary *window);
 NSArray *MBWindows(void);
