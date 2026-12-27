@@ -24,6 +24,7 @@
 - Windows/Linux interactive desktop acceptance beyond CI native collector smoke tests.
 
 ## Done
+- 2026-12-27 — Published [v0.5.24](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.24) for charge-helper upgrade and recovery. [Four-target release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/52074502920) passed, including both macOS installer identity checks. All 12 checksum entries match GitHub asset digests and four updater signatures match those digests. Signed in-place upgrade and physical charge cutoff remain unverified.
 
 - 2026-12-27 — Published [v0.5.23](https://github.com/rickyshin93/RockshinOps/releases/tag/v0.5.23) to fix menu bar enable and Accessibility status on macOS. Four-target [release CI](https://github.com/rickyshin93/RockshinOps/actions/runs/52067592797) passed, including both macOS installer identity checks. All 12 checksum entries match published asset digests and four updater signatures match their archives. Actual installed enable and live filtering remain unverified.
 - 2026-12-27 — Published v0.5.22 with the architecture refactor, review fixes and performance improvements. Four-platform release CI passed, including the Windows concurrent settings write regression. The 13 public assets were listed, all 12 checksum entries matched GitHub asset digests, and four update signatures matched those digests. The CI checked both macOS installer identities. Full local download of the public packages was not completed because the asset download connection was slow.
