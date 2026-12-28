@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.28
+
+- On Macs with two independent charging switches, RockshinOps now detects when another tool keeps charging paused after it quits. The Energy page and battery panel explain how to release the hold. RockshinOps keeps your chosen limit and resumes managing it when the hold ends.
+- Fixed missing connection traffic on macOS 15 when `nettop` reports a UDP socket without addresses. Other connections keep their transfer rates.
+
+### 中文
+
+- 部分 Mac 有两组独立的充电开关。其他工具退出后仍暂停充电时，能耗页和电池浮窗会提示如何解除。RockshinOps 保留原上限，冲突解除后自动恢复限充。
+- 修复 macOS 15 上 `nettop` 返回无地址 UDP 记录导致整轮流量采集失败的问题，其他连接可正常显示传输速率。
+
 ## 0.5.27
 
 - Fixed menu bar collapse, right-click behavior, missing panel items, saved icon positions and layout recovery on macOS.

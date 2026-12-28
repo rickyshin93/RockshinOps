@@ -400,10 +400,18 @@ func (c *Controller) chargePolicyLocked(b metrics.Battery) Care {
 	}
 	st.ManagementEnabled = true
 	st.HelperRecovery = c.helperWritePendingLocked()
+	if st.ExternalInhibit {
+		st.Conflict = true
+		st.Error = externalInhibitMessage()
+	}
 	if err != nil {
 		st.Error = err.Error()
 	}
 	return st
+}
+
+func externalInhibitMessage() string {
+	return localization.T("检测到其他工具暂停了充电。如使用 AlDente，请关闭「应用程序关闭时停止充电」后退出。")
 }
 
 // ObserveLowPower reads live Low Power Mode from the adapter and updates restore ownership.
@@ -431,6 +439,9 @@ func (c *Controller) ControlCharge(action string, limit, expected int, b metrics
 	st, err := c.readForChangeLocked(0)
 	if err != nil {
 		return err
+	}
+	if st.ExternalInhibit {
+		return errors.New(externalInhibitMessage())
 	}
 	if st.Limit != expected || (st.Temporary && c.topUpFrom == 0) {
 		return errors.New(localization.T("系统充电策略已变化，请核对后重试。"))
@@ -576,6 +587,10 @@ func (c *Controller) Sample(b metrics.Battery, notify bool) int {
 	}
 	st, err := c.readLocked(0)
 	if err == nil && c.resumePending {
+		// Defer startup replay during an external hold, but still reconcile interrupted writes.
+		if st.ExternalInhibit && !c.recoveringHelperWriteLocked() {
+			return 0
+		}
 		if err := c.resumeLimitLocked(st, &b); err != nil {
 			c.restoreError = err.Error()
 			log.Printf("resume battery charge limit: %v", err)
@@ -618,6 +633,9 @@ func (c *Controller) Sample(b metrics.Battery, notify bool) int {
 				}
 			}
 		}
+	} else if err == nil && st.ExternalInhibit {
+		// Neither maintain the limit nor announce it as reached while another switch holds charging.
+		return 0
 	} else if err == nil && st.Backend == BackendSMCInhibit && c.applied > 0 && c.applied < 100 && c.topUpFrom == 0 {
 		resumeAt := max(1, c.applied-smcInhibitHysteresis)
 		want := st.Inhibited

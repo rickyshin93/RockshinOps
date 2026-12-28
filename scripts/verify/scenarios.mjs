@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import en from "../../internal/localization/en.json" with { type: "json" };
 
 async function waitForCall(page, name) {
   await page.waitForFunction(key => window.fixture.calls.some(call => call.name === key), name);
@@ -88,7 +89,25 @@ async function repairChargeHelper(page, editLimit) {
 async function checkChargeTransition(page) {
   const field = page.locator('[data-charge-input="text"]');
   const hint = page.locator('.charge-controls .charge-hint[role="status"]');
-  await page.evaluate(() => window.fixture.sampleBattery(73, -21.29, 0.20, 24));
+  const limit = await field.inputValue();
+  const zh = "检测到其他工具暂停了充电。如使用 AlDente，请关闭「应用程序关闭时停止充电」后退出。";
+  const message = await page.locator("html").getAttribute("lang") === "zh" ? zh : en[zh];
+  await page.evaluate(error => {
+    window.fixture.sampleBattery(70, 0, 20, 18.57);
+    window.fixture.setChargeBackend("smc-inhibit", error);
+  }, message);
+  const conflict = page.getByRole("alert").filter({ hasText: message });
+  await conflict.waitFor();
+  assert.ok(await field.isDisabled());
+  assert.ok(await page.locator('[data-charge="topUp"]').isDisabled());
+  await page.evaluate(() => window.fixture.setChargeBackend("smc-inhibit"));
+  await conflict.waitFor({ state: "detached" });
+  assert.ok(await field.isEnabled());
+  assert.equal(await field.inputValue(), limit);
+  await page.evaluate(() => {
+    window.fixture.setChargeBackend("powerui");
+    window.fixture.sampleBattery(73, -21.29, 0.20, 24);
+  });
   await field.fill("89");
   await hint.filter({ hasText: /等待系统恢复充电|Waiting for macOS to resume charging/ }).waitFor();
   await page.locator(".power-flow.flow-merge").waitFor();

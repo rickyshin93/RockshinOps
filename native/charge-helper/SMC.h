@@ -135,9 +135,10 @@ static inline ROCSMCBackend rocSMCDetect(ROCSMCOps ops) {
         ops.read(ops.ctx, rocSMCKey("bfE0"), 4, b4) == ROC_SMC_OK) {
         return ROCSMCFirmware;
     }
-    if (ops.read(ops.ctx, rocSMCKey("CHTE"), 4, b4) == ROC_SMC_OK) {
-        return ROCSMCInhibitCHTE;
-    }
+    int rc = ops.read(ops.ctx, rocSMCKey("CHTE"), 4, b4);
+    if (rc == ROC_SMC_OK) return ROCSMCInhibitCHTE;
+    // A transient failure must not redirect a CHTE write to another controller's keys.
+    if (rc != ROC_SMC_UNSUPPORTED) return ROCSMCNone;
     if (ops.read(ops.ctx, rocSMCKey("CH0B"), 1, b1) == ROC_SMC_OK ||
         ops.read(ops.ctx, rocSMCKey("CH0C"), 1, b1) == ROC_SMC_OK) {
         return ROCSMCInhibitCH0B;
@@ -160,29 +161,30 @@ static inline bool rocSMCReadFirmware(ROCSMCOps ops, int *limit) {
     return true;
 }
 
-static inline bool rocSMCReadInhibit(ROCSMCOps ops, ROCSMCBackend backend, int *inhibited) {
+static inline bool rocSMCReadSwitches(ROCSMCOps ops, ROCSMCBackend backend, int *inhibited, int *external) {
+    if (external) *external = 0;
     if (backend == ROCSMCInhibitCHTE) {
         uint8_t raw[4] = {0};
         if (ops.read(ops.ctx, rocSMCKey("CHTE"), 4, raw) != ROC_SMC_OK) return false;
         *inhibited = (raw[0] | raw[1] | raw[2] | raw[3]) != 0 ? 1 : 0;
-        return true;
+        // CH0B/CH0C may independently stop charging. Never fold them into CHTE ownership.
+        if (!external) return true;
+    } else if (backend != ROCSMCInhibitCH0B) {
+        return false;
     }
-    if (backend == ROCSMCInhibitCH0B) {
-        uint8_t b = 0, c = 0;
-        int rcB = ops.read(ops.ctx, rocSMCKey("CH0B"), 1, &b);
-        int rcC = ops.read(ops.ctx, rocSMCKey("CH0C"), 1, &c);
-        // N-P1-05: Distinguish non-existent register (ROC_SMC_UNSUPPORTED) from actual read errors (ROC_SMC_ERROR).
-        if ((rcB != ROC_SMC_OK && rcB != ROC_SMC_UNSUPPORTED) ||
-            (rcC != ROC_SMC_OK && rcC != ROC_SMC_UNSUPPORTED)) {
-            return false;
-        }
-        bool hasB = (rcB == ROC_SMC_OK);
-        bool hasC = (rcC == ROC_SMC_OK);
-        if (!hasB && !hasC) return false;
-        *inhibited = ((hasB && b != 0) || (hasC && c != 0)) ? 1 : 0;
-        return true;
-    }
-    return false;
+    uint8_t b = 0, c = 0;
+    int rcB = ops.read(ops.ctx, rocSMCKey("CH0B"), 1, &b);
+    int rcC = ops.read(ops.ctx, rocSMCKey("CH0C"), 1, &c);
+    if ((rcB != ROC_SMC_OK && rcB != ROC_SMC_UNSUPPORTED) ||
+        (rcC != ROC_SMC_OK && rcC != ROC_SMC_UNSUPPORTED)) return false;
+    if (rcB != ROC_SMC_OK && rcC != ROC_SMC_OK) return backend == ROCSMCInhibitCHTE;
+    int *legacy = backend == ROCSMCInhibitCHTE ? external : inhibited;
+    *legacy = (rcB == ROC_SMC_OK && b != 0) || (rcC == ROC_SMC_OK && c != 0);
+    return true;
+}
+
+static inline bool rocSMCReadInhibit(ROCSMCOps ops, ROCSMCBackend backend, int *inhibited) {
+    return rocSMCReadSwitches(ops, backend, inhibited, NULL);
 }
 
 static inline ROCChargeResult rocSMCWriteFirmware(ROCSMCOps ops, int target, int expected, int minCharge) {

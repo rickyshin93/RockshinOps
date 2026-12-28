@@ -18,7 +18,7 @@ static char *chargeError(NSError *error) {
     return strdup((error.localizedDescription ?: @"PowerUI").UTF8String);
 }
 
-int roc_smc_probe(int *limit, int *inhibited) {
+int roc_smc_probe(int *limit, int *inhibited, int *external) {
     io_connect_t conn = 0;
     if (!rocSMCOpen(&conn)) return ROCSMCNone;
     ROCSMCOps ops = rocSMCIOKitOps(&conn);
@@ -26,7 +26,7 @@ int roc_smc_probe(int *limit, int *inhibited) {
     if (backend == ROCSMCFirmware) {
         if (!rocSMCReadFirmware(ops, limit)) backend = ROCSMCNone;
     } else if (backend == ROCSMCInhibitCHTE || backend == ROCSMCInhibitCH0B) {
-        if (!rocSMCReadInhibit(ops, backend, inhibited)) backend = ROCSMCNone;
+        if (!rocSMCReadSwitches(ops, backend, inhibited, external)) backend = ROCSMCNone;
     }
     rocSMCClose(conn);
     return (int)backend;

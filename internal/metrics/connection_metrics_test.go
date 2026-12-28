@@ -78,6 +78,27 @@ func TestConnectionMetricsSkipsQUICFlowRows(t *testing.T) {
 	}
 }
 
+func TestConnectionMetricsSkipsUnresolvedUDPPlaceholder(t *testing.T) {
+	frame := func(at, counters string) string {
+		return trafficHeader + at + ",App.42,,,,\n" +
+			at + ",udp? ?<->?,,,,\n" +
+			at + ",udp4 *:5353<->*:*," + counters + ",,\n"
+	}
+	input := frame("12:00:00.0", "100,50") + frame("12:00:01.0", "300,100")
+	samples, err := parseConnectionMetrics(strings.NewReader(input), 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := samples.frame1[connectionKey{42, "UDP", "*:5353", ""}]
+	if len(samples.frame1) != 1 || m.Download == nil || *m.Download != 200 || m.Upload == nil || *m.Upload != 50 {
+		t.Fatalf("lost UDP ownership or counters: %+v", samples.frame1)
+	}
+	bad := strings.ReplaceAll(input, "udp? ?<->?", "udp? malformed")
+	if _, err := parseConnectionMetrics(strings.NewReader(bad), 10*time.Second); err == nil {
+		t.Fatal("accepted a malformed label as a placeholder")
+	}
+}
+
 func TestConnectionMetricsRatesAndOwnership(t *testing.T) {
 	input := trafficHeader + "12:00:00.0,App.Helper.42,9999999,8888888,,\n" +
 		"12:00:00.0,tcp4 127.0.0.1:5010<->127.0.0.1:80,100,50,5.25 ms,\n" +
