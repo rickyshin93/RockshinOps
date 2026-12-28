@@ -251,7 +251,8 @@ func TestRunBeforeQuitDefersUntilWindowServerTempRestoreAndHandlesSessionEnding(
 		retriggered := make(chan struct{}, 2)
 		coord := &quitCoordinator{}
 		hooks := beforeQuitHooks{
-			stopMenuBar: eng.StopForQuit,
+			menuBarStopTimeout: time.Hour,
+			stopMenuBar:        eng.StopForQuit,
 			retriggerQuit: func() {
 				retriggered <- struct{}{}
 			},
@@ -355,9 +356,10 @@ func TestRunBeforeQuitDefersUntilWindowServerTempRestoreAndHandlesSessionEnding(
 		shutdowns := 0
 		retriggered := make(chan struct{}, 2)
 		hooks := beforeQuitHooks{
-			stopMenuBar:    eng.StopForQuit,
-			retriggerQuit:  func() { retriggered <- struct{}{} },
-			finishShutdown: func() { shutdowns++ },
+			menuBarStopTimeout: time.Hour,
+			stopMenuBar:        eng.StopForQuit,
+			retriggerQuit:      func() { retriggered <- struct{}{} },
+			finishShutdown:     func() { shutdowns++ },
 		}
 		runBeforeQuit(coord, hooks, false, func() { prevented++ })
 		close(releaseConfirm)
@@ -391,18 +393,15 @@ func TestRunBeforeQuitDefersUntilWindowServerTempRestoreAndHandlesSessionEnding(
 		ws.mu.Unlock()
 		ws.moveFn = origMove
 		pendingPath := filepath.Join(dir, "menu-bar-pending-restore.json")
-		if err := os.WriteFile(pendingPath, []byte(`{"ID":101,"PID":10,"Section":"hidden"}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		eng2, _, ws2 := newQuitWindowServerFixture(t, settingsPath)
+		eng2, drv2, ws2 := newQuitWindowServerFixture(t, settingsPath)
 		ws2.mu.Lock()
 		ws2.snap.Windows[0].Bounds.X = 950
 		ws2.mu.Unlock()
-		// Re-write pending file before Start on eng3 so Start() itself executes recovery!
+		eng2.Stop()
+		// Write only after eng2 stops, so its startup cannot consume eng3's recovery file.
 		if err := os.WriteFile(pendingPath, []byte(`{"ID":101,"PID":10,"Section":"hidden"}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		eng2.Stop()
 		defaults := menubar.Settings{
 			Enabled:                true,
 			RehideDelay:            5,
@@ -413,7 +412,7 @@ func TestRunBeforeQuitDefersUntilWindowServerTempRestoreAndHandlesSessionEnding(
 			Light:                  menubar.Appearance{Tint: "none", Color: "#000000", Shape: "none"},
 			Dark:                   menubar.Appearance{Tint: "none", Color: "#ffffff", Shape: "none"},
 		}
-		eng3 := menubar.NewEngine(defaults, settingsPath, &quitTestDriver{ws: ws2}, quitTestLayoutStore{}, quitTestHotkeys{},
+		eng3 := menubar.NewEngine(defaults, settingsPath, drv2, quitTestLayoutStore{}, quitTestHotkeys{},
 			menubar.WithTimings(250*time.Millisecond, time.Millisecond, 10*time.Millisecond, 0))
 		eng3.Start(defaults)
 		defer eng3.Stop()
@@ -484,10 +483,11 @@ func TestRunBeforeQuitDefersUntilWindowServerTempRestoreAndHandlesSessionEnding(
 				confirmCalls++
 				return true // user confirms quitting despite battery restore error
 			},
-			stopMenuBar:       eng.StopForQuit,
-			retriggerQuit:     func() { quitCalls++ },
-			retriggerRelaunch: func() { relaunchCh <- struct{}{} },
-			finishShutdown:    func() { shutdowns++ },
+			menuBarStopTimeout: time.Hour,
+			stopMenuBar:        eng.StopForQuit,
+			retriggerQuit:      func() { quitCalls++ },
+			retriggerRelaunch:  func() { relaunchCh <- struct{}{} },
+			finishShutdown:     func() { shutdowns++ },
 		}
 
 		// Update manager triggers Relaunch -> enters OnBeforeQuit!
@@ -544,9 +544,10 @@ func TestRunBeforeQuitDefersUntilWindowServerTempRestoreAndHandlesSessionEnding(
 		shutdowns := 0
 		retriggered := make(chan struct{}, 1)
 		hooks := beforeQuitHooks{
-			stopMenuBar:    eng.StopForQuit,
-			retriggerQuit:  func() { retriggered <- struct{}{} },
-			finishShutdown: func() { shutdowns++ },
+			menuBarStopTimeout: time.Hour,
+			stopMenuBar:        eng.StopForQuit,
+			retriggerQuit:      func() { retriggered <- struct{}{} },
+			finishShutdown:     func() { shutdowns++ },
 		}
 
 		runBeforeQuit(coord, hooks, false, func() { prevented++ })
@@ -613,6 +614,7 @@ func TestRunBeforeQuitDefersUntilWindowServerTempRestoreAndHandlesSessionEnding(
 		runBeforeQuit(&quitCoordinator{}, beforeQuitHooks{
 			finishCharge:         func() error { return os.ErrDeadlineExceeded },
 			persistPendingCharge: func() error { persistedCharge++; return nil },
+			menuBarStopTimeout:   time.Hour,
 			stopMenuBar:          eng.StopForQuit,
 			finishShutdown:       func() { shutdowns++ },
 		}, true, func() { prevented++ })
@@ -677,9 +679,10 @@ func TestRunBeforeQuitDefersUntilWindowServerTempRestoreAndHandlesSessionEnding(
 		shutdowns := 0
 		retriggered := make(chan struct{}, 2)
 		hooks := beforeQuitHooks{
-			stopMenuBar:    eng.StopForQuit,
-			retriggerQuit:  func() { retriggered <- struct{}{} },
-			finishShutdown: func() { shutdowns++ },
+			menuBarStopTimeout: time.Hour,
+			stopMenuBar:        eng.StopForQuit,
+			retriggerQuit:      func() { retriggered <- struct{}{} },
+			finishShutdown:     func() { shutdowns++ },
 		}
 		runBeforeQuit(coord, hooks, false, func() { prevented++ })
 		close(releaseConfirm)
@@ -869,7 +872,8 @@ func TestRunBeforeQuitDefersUntilWindowServerTempRestoreAndHandlesSessionEnding(
 		var finishStop func(string)
 		retriggeredRelaunch := 0
 		runBeforeQuit(coord, beforeQuitHooks{
-			finishCharge: func() error { return c.Finish(u.chargeHandoff()) },
+			finishCharge:       func() error { return c.Finish(u.chargeHandoff()) },
+			menuBarStopTimeout: time.Hour,
 			stopMenuBar: func(_ bool, done func(string)) (bool, string) {
 				finishStop = done
 				return true, ""
@@ -1068,8 +1072,9 @@ func TestRunBeforeQuitDefersUntilWindowServerTempRestoreAndHandlesSessionEnding(
 				}
 				return nil
 			},
-			confirmChargeQuit: func(error) bool { return false },
-			onQuitCanceled:    notifyAwake,
+			confirmChargeQuit:  func(error) bool { return false },
+			onQuitCanceled:     notifyAwake,
+			menuBarStopTimeout: time.Hour,
 			stopMenuBar: func(sessionEnding bool, onDone func(string)) (bool, string) {
 				if deferMenuBar && !sessionEnding {
 					menuBarDone = onDone
@@ -1190,6 +1195,7 @@ func TestRunBeforeQuitDefersUntilWindowServerTempRestoreAndHandlesSessionEnding(
 						notices2 = append(notices2, err)
 					}
 				},
+				menuBarStopTimeout: time.Hour,
 				stopMenuBar: func(sessionEnding bool, onDone func(string)) (bool, string) {
 					if deferMB && !sessionEnding {
 						mbDone2 = onDone
@@ -1324,7 +1330,8 @@ func TestDeferredQuitKeepsRelaunchWhenTeardownFinishesBeforeCancelNotification(t
 	var done func(string)
 	var relaunches, cancellations, finishes int
 	registerQuitLifecycle(app, coord, beforeQuitHooks{
-		finishCharge: func() error { finishes++; return nil },
+		finishCharge:       func() error { finishes++; return nil },
+		menuBarStopTimeout: time.Hour,
 		stopMenuBar: func(_ bool, onDone func(string)) (bool, string) {
 			if done != nil {
 				return false, ""
@@ -1354,7 +1361,8 @@ func TestDeferredQuitIgnoresTeardownFromCanceledAttempt(t *testing.T) {
 	var retriggers int
 	var lidError error
 	registerQuitLifecycle(app, &quitCoordinator{}, beforeQuitHooks{
-		endAwake: func() error { return lidError },
+		endAwake:           func() error { return lidError },
+		menuBarStopTimeout: time.Hour,
 		stopMenuBar: func(_ bool, done func(string)) (bool, string) {
 			callbacks = append(callbacks, done)
 			return true, ""
@@ -1376,6 +1384,31 @@ func TestDeferredQuitIgnoresTeardownFromCanceledAttempt(t *testing.T) {
 	callbacks[1]("")
 	if retriggers != 1 {
 		t.Fatalf("current attempt retriggered %d times", retriggers)
+	}
+}
+
+func TestDeferredQuitForcesMenuBarTeardownAfterTimeout(t *testing.T) {
+	app := &fakeQuitApp{}
+	var forced []bool
+	retriggered := make(chan struct{}, 1)
+	registerQuitLifecycle(app, &quitCoordinator{}, beforeQuitHooks{
+		stopMenuBar: func(force bool, _ func(string)) (bool, string) {
+			forced = append(forced, force)
+			return !force, ""
+		},
+		menuBarStopTimeout: 10 * time.Millisecond,
+		retriggerQuit:      func() { retriggered <- struct{}{} },
+	}, nil, nil)
+	if app.runQuit(false) {
+		t.Fatal("quit did not wait for asynchronous menu-bar teardown")
+	}
+	select {
+	case <-retriggered:
+	case <-time.After(time.Second):
+		t.Fatal("a menu-bar teardown that never completes blocked quit")
+	}
+	if !app.runQuit(false) || len(forced) != 2 || forced[0] || !forced[1] {
+		t.Fatalf("retriggered quit did not force menu-bar teardown: forced=%v", forced)
 	}
 }
 

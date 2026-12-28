@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -109,6 +110,9 @@ type Engine struct {
 	stringsFn    func() map[string]string
 	now          func() time.Time
 	moveTimeout  time.Duration
+	// assessmentTimeout bounds waiting for macOS to accept a MenuBarAgent assessment. It is longer
+	// than moveTimeout because a slow XPC reply is not a rejection.
+	assessmentTimeout time.Duration
 	pollInterval time.Duration
 	agentWait    time.Duration
 	expandDelay  time.Duration
@@ -121,6 +125,8 @@ type Engine struct {
 	lastError         string
 	assertionError    string
 	hotkeysRegistered bool
+	// layoutSaveMu orders layoutStore saves; it is never acquired while holding e.mu.
+	layoutSaveMu sync.Mutex
 
 	expanded             bool
 	showingAll           bool
@@ -216,6 +222,7 @@ func NewEngine(defaults Settings, settingsPath string, driver Driver, layoutStor
 		stringsFn:       menuBarStrings,
 		now:             time.Now,
 		moveTimeout:     250 * time.Millisecond,
+		assessmentTimeout: 2 * time.Second,
 		pollInterval:    time.Second / 60,
 		agentWait:       350 * time.Millisecond,
 		expandDelay:     450 * time.Millisecond,
@@ -472,11 +479,12 @@ func (e *Engine) Start(defaults Settings) {
 	e.pendingSettings = nil
 	e.mu.Unlock()
 
-	if err := e.registerHotkeys(saved); err != nil {
+	// A shortcut conflict is reported but must not skip restoring an icon left revealed last session.
+	hotkeyErr := e.registerHotkeys(saved)
+	if hotkeyErr != nil {
 		e.mu.Lock()
-		e.startupError = err.Error()
+		e.startupError = hotkeyErr.Error()
 		e.mu.Unlock()
-		return
 	}
 	var recoverToken uint64
 	var retryInterval time.Duration
@@ -486,10 +494,12 @@ func (e *Engine) Start(defaults Settings) {
 	e.mu.Lock()
 	if e.stopped {
 		e.mu.Unlock()
-		e.unregisterHotkeys(saved)
+		if hotkeyErr == nil {
+			e.unregisterHotkeys(saved)
+		}
 		return
 	}
-	e.hotkeysRegistered = saved.Enabled
+	e.hotkeysRegistered = saved.Enabled && hotkeyErr == nil
 	if pendingRestore != nil {
 		e.tempToken++
 		pendingRestore.Token = e.tempToken
@@ -2149,7 +2159,7 @@ func (e *Engine) scanItemsWithVersion() ([]Item, uint64, uint64, error) {
 			return latest, ver, snapVer, nil
 		}
 		eff := e.effectiveSettingsLocked()
-		items, pruned := ReconcileAgentCache(
+		items, pruned, droppedKeys := ReconcileAgentCache(
 			e.agentCache,
 			snap,
 			e.layout,
@@ -2231,8 +2241,16 @@ func (e *Engine) scanItemsWithVersion() ([]Item, uint64, uint64, error) {
 		e.lastItems = append([]Item(nil), items...)
 		e.lastItemsVersion = ver
 		e.lastItemsSnapVer = scanReqGen
+		if len(droppedKeys) > 0 {
+			e.layout.Order = slices.DeleteFunc(slices.Clone(e.layout.Order), func(key string) bool {
+				return slices.Contains(droppedKeys, key)
+			})
+		}
 		e.mu.Unlock()
 
+		if len(droppedKeys) > 0 {
+			e.persistLayout()
+		}
 		if len(pruned) > 0 {
 			e.driver.PruneCachedImages(pruned, pruneVer)
 		}
@@ -2762,7 +2780,7 @@ func (e *Engine) syncAgentAssessmentOpts(strict bool, wait bool, skipIfMoving bo
 		agent.ClearAssessment(gen)
 		return msg, true
 	}
-	timeout := e.moveTimeout
+	timeout := e.assessmentTimeout
 	e.mu.Unlock()
 
 	agent.SyncOwnItems(plan.OwnVisibility, ownGen)
@@ -3671,7 +3689,7 @@ func (e *Engine) executeAgentMove(req MoveRequest, opLifecycle uint64) (bool, st
 	}
 
 	e.mu.Lock()
-	var layoutToSave *LayoutData
+	saveLayout := false
 	if moveErr == "" {
 		if e.lifecycleActiveLocked(opLifecycle) {
 			if closing && e.layoutGeneration == layoutGen {
@@ -3684,10 +3702,7 @@ func (e *Engine) executeAgentMove(req MoveRequest, opLifecycle uint64) (bool, st
 			if newOrder != nil {
 				e.layout.Order = newOrder
 			}
-			if e.layoutStore != nil {
-				cp := cloneLayout(e.layout)
-				layoutToSave = &cp
-			}
+			saveLayout = true
 		} else {
 			// R6-P1-02: Ownership lost before durable commit; revert in-memory layout mutation and report failure.
 			if hadPrevious {
@@ -3700,10 +3715,24 @@ func (e *Engine) executeAgentMove(req MoveRequest, opLifecycle uint64) (bool, st
 	}
 	e.mu.Unlock()
 
-	if layoutToSave != nil {
-		e.layoutStore.Save(*layoutToSave)
+	if saveLayout {
+		e.persistLayout()
 	}
 	return true, moveErr
+}
+
+// persistLayout saves the current layout. Saves are serialized and each writes the latest
+// in-memory state, so concurrent scan and move commits cannot leave an older layout on disk.
+func (e *Engine) persistLayout() {
+	if e.layoutStore == nil {
+		return
+	}
+	e.layoutSaveMu.Lock()
+	defer e.layoutSaveMu.Unlock()
+	e.mu.Lock()
+	cp := cloneLayout(e.layout)
+	e.mu.Unlock()
+	e.layoutStore.Save(cp)
 }
 
 func (e *Engine) orderVisibleAgent(req *MoveRequest, neighbor *Item, original *AgentEntry, opLifecycle uint64) string {
@@ -4563,10 +4592,16 @@ func (e *Engine) HandleUIEvent(ev UIEvent) {
 		// R6-P2-01: Atomically check e.moving and allocate assertionGeneration under one e.mu lock.
 		_, _ = e.syncAgentAssessmentOpts(false, false, true, 0)
 	case "screen-changed":
+		panelVisible := e.driver.Capabilities().PanelVisible
 		e.mu.Lock()
 		clear(e.captureAttempts)
+		busy := e.moving || e.activating
+		open := e.expanded || e.showingAll || e.menusHidden || panelVisible
 		e.mu.Unlock()
-		_ = e.collapse()
+		// Item reveal owns its own collapse; an already collapsed bar needs no new assessment.
+		if !busy && open {
+			_ = e.collapse()
+		}
 	case "hover-open":
 		if e.driver.Capabilities().PanelVisible || e.driver.PressedMouseButtons() {
 			return

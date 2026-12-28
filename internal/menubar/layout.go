@@ -389,8 +389,13 @@ type priorKey struct {
 	elementKey string
 }
 
+// agentSiblingMissLimit is how many consecutive live-group scans may miss a saved sibling before it
+// is treated as removed by its app rather than as a partial AX scan.
+const agentSiblingMissLimit = 3
+
 // ReconcileAgentCache updates cache in place from a macOS 27 AgentSnapshot, prunes vanished items,
-// reconstructs concealed items from saved layout on restart, and returns sorted Items plus pruned identities.
+// reconstructs concealed items from saved layout on restart, and returns sorted Items, pruned identities
+// and the saved order keys of siblings their app no longer shows (the caller drops them from the layout).
 func ReconcileAgentCache(
 	cache map[string]*AgentEntry,
 	snap AgentSnapshot,
@@ -399,7 +404,7 @@ func ReconcileAgentCache(
 	images map[ItemIdentity]string,
 	togglePNG string,
 	stringsMap map[string]string,
-) ([]Item, []ItemIdentity) {
+) ([]Item, []ItemIdentity, []string) {
 	slots := FilterAndTagAgentSlots(snap.Slots)
 	ownBundle := snap.OwnBundleID
 	toggleLabel := text(stringsMap, "展开或收起隐藏图标")
@@ -606,6 +611,7 @@ func ReconcileAgentCache(
 		entry.Placeholder = false
 		entry.ElementHandle = slot.ElementHandle
 		entry.ElementKey = slot.ElementKey
+		entry.missedScans = 0
 	}
 
 	orderRank := make(map[string]int, len(layout.Order))
@@ -620,7 +626,7 @@ func ReconcileAgentCache(
 			}
 		}
 	}
-	var pruneKeys []string
+	var pruneKeys, droppedKeys []string
 	for itemKey, entry := range cache {
 		if seenKeys[itemKey] {
 			continue
@@ -632,6 +638,13 @@ func ReconcileAgentCache(
 		// Retain a missing saved sibling on a partial AX scan, but let a wholly
 		// new set of live keys replace stale placeholders after an app update.
 		partial := ordered && matchedGroups[entry.GroupKey]
+		if partial {
+			if entry.missedScans++; entry.missedScans >= agentSiblingMissLimit {
+				droppedKeys = append(droppedKeys, itemKey)
+				pruneKeys = append(pruneKeys, itemKey)
+				continue
+			}
+		}
 		if strings.HasPrefix(entry.GroupKey, "own:") || (liveGroups[entry.GroupKey] && !partial) {
 			pruneKeys = append(pruneKeys, itemKey)
 			continue
@@ -700,7 +713,7 @@ func ReconcileAgentCache(
 				keys = []string{groupKey + "::0"}
 			}
 			for _, key := range keys {
-				if cache[key] != nil {
+				if cache[key] != nil || slices.Contains(droppedKeys, key) {
 					continue
 				}
 				cache[key] = &AgentEntry{
@@ -789,7 +802,7 @@ func ReconcileAgentCache(
 			Live:    entry.Live,
 		})
 	}
-	return items, pruned
+	return items, pruned, droppedKeys
 }
 
 // BuildAssessmentPlan calculates the macOS 27 Assessment Mode allowlist and own-item visibility.

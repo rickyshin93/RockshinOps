@@ -1135,6 +1135,27 @@ func TestHelperRemovalAllowedWithoutChargeManagement(t *testing.T) {
 	}
 }
 
+func TestHelperRemovalBlockedWhileHelperOwnsChargeSession(t *testing.T) {
+	d := newFakeAdapter(100)
+	d.state.Backend = battery.BackendSMCInhibit
+	d.state.CustomMin = 50
+	d.state.Helper = "enabled"
+	removed := false
+	d.configureFn = func(enable, repair bool) error {
+		removed = !enable && !repair
+		return nil
+	}
+	c := battery.NewController(d, battery.Config{CustomMin: 50, HelperCheckSeconds: 10, MachineInfoTimeoutSeconds: 1}, true)
+	c.LoadLimit(filepath.Join(t.TempDir(), "charge-limit.json"))
+	b := metrics.Battery{Present: true, ExternalPower: true, Percent: 85}
+	if err := c.ControlCharge("limit", 80, 100, b); err != nil || !d.state.Inhibited {
+		t.Fatalf("set 80%%: inhibited=%v err=%v", d.state.Inhibited, err)
+	}
+	if err := c.ConfigureHelper(false, b); err == nil || removed {
+		t.Fatalf("helper removed while it alone can release the inhibit: removed=%v err=%v", removed, err)
+	}
+}
+
 func TestPanelTracksLowPowerApprovalWithoutChangingChargePolicy(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("only macOS exposes the low-power switch")
@@ -1230,6 +1251,81 @@ func TestLowPowerModeThroughControllerInterface(t *testing.T) {
 	// Plugged-in request is rejected.
 	if _, err := c3.SetLowPower(true, metrics.Battery{Present: true, ExternalPower: true}); err == nil {
 		t.Fatal("accepted low power toggle on AC power")
+	}
+}
+
+func TestLowPowerModeRecoversCorruptSavedRestoreTarget(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "battery-power-mode.json")
+	if err := os.WriteFile(path, []byte("garbage"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := metrics.Battery{Present: true, ExternalPower: false, Percent: 60}
+	d := newFakeAdapter(100)
+	d.batteryMode = battery.ModeAutomatic
+	c := battery.NewController(d, battery.Config{MachineInfoTimeoutSeconds: 1, HelperCheckSeconds: 10}, false)
+	c.LoadPowerMode(path)
+	if status, err := c.SetLowPower(true, b); err != nil || status != "" || d.batteryMode != battery.ModeLow {
+		t.Fatalf("corrupt saved mode blocked Low Power Mode: status=%q mode=%d err=%v", status, d.batteryMode, err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || strings.TrimSpace(string(raw)) != "0" {
+		t.Fatalf("restore target not repaired: %q err=%v", raw, err)
+	}
+}
+
+func TestTopUpEndRetriesAfterHelperOutage(t *testing.T) {
+	d := newFakeAdapter(100)
+	d.state.Backend = battery.BackendSMCInhibit
+	d.state.CustomMin = 50
+	d.state.Helper = "enabled"
+	c := battery.NewController(d, battery.Config{CustomMin: 50, HelperCheckSeconds: 10, MachineInfoTimeoutSeconds: 1}, true)
+	c.LoadLimit(filepath.Join(t.TempDir(), "charge-limit.json"))
+	plugged := metrics.Battery{Present: true, ExternalPower: true, Percent: 85}
+	unplugged := metrics.Battery{Present: true, ExternalPower: false, Percent: 85}
+	if err := c.ControlCharge("limit", 80, 100, plugged); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ControlCharge("topUp", 0, 80, plugged); err != nil || d.state.Inhibited {
+		t.Fatalf("start Top Up: inhibited=%v err=%v", d.state.Inhibited, err)
+	}
+	d.offlineOn = true
+	c.Sample(unplugged, false)
+	if d.state.Inhibited {
+		t.Fatal("Top Up ended while the helper was offline")
+	}
+	// A transient read failure must not cancel the pending retry.
+	d.readErr = errors.New("transient read failure")
+	c.Sample(unplugged, false)
+	d.readErr = nil
+	d.offlineOn = false
+	d.helperReachable = true
+	if err := c.ConfigureHelper(true, unplugged); err != nil {
+		t.Fatal(err)
+	}
+	c.Sample(unplugged, false)
+	if st := c.Policy(unplugged, 1, nil); !d.state.Inhibited || st.TopUpFrom != 0 || st.Error != "" {
+		t.Fatalf("Top Up did not end after the helper returned: inhibited=%v st=%+v", d.state.Inhibited, st)
+	}
+}
+
+func TestBackgroundSampleRetriesClearingReleasedSession(t *testing.T) {
+	limitPath := filepath.Join(t.TempDir(), "charge-limit.json")
+	d := newFakeAdapter(100)
+	d.state.Backend = battery.BackendSMCInhibit
+	d.state.CustomMin = 50
+	d.state.Helper = "enabled"
+	c := battery.NewController(d, battery.Config{CustomMin: 50}, true)
+	c.LoadLimit(limitPath)
+	below := metrics.Battery{Present: true, ExternalPower: true, Percent: 75}
+	if err := c.ControlCharge("limit", 80, 100, below); err != nil {
+		t.Fatal(err)
+	}
+	unblock := blockSavedLimit(t, limitPath)
+	d.state.Inhibited = true // an external tool takes over while the disk rejects writes
+	c.Sample(below, false)
+	unblock()
+	c.Sample(below, false)
+	if raw, err := os.ReadFile(limitPath); err == nil && strings.Contains(string(raw), `"limit":80`) {
+		t.Fatalf("released session stayed on disk after the disk recovered: %s", raw)
 	}
 }
 
@@ -3333,5 +3429,130 @@ func TestBatteryR8HardeningPartialWriteInFlightTimeoutSMCBaselineAndPersistence(
 				t.Fatalf("R15-P1-3: Restoring+InFlight Original=100 misclassified as Top Up instead of reapplying 80%%: st=%+v hw=%+v", st2, d2.state)
 			}
 		})
+	})
+}
+
+func TestSMCInhibitCrashRecoveryReclaimsOwnLimit(t *testing.T) {
+	below := metrics.Battery{Present: true, ExternalPower: true, Percent: 75}
+	atLimit := metrics.Battery{Present: true, ExternalPower: true, Percent: 85}
+	newSession := func(t *testing.T) (*fakePowerAdapter, string) {
+		d := newFakeAdapter(100)
+		d.state.Backend = battery.BackendSMCInhibit
+		d.state.CustomMin = 50
+		d.state.Helper = "enabled"
+		limitPath := filepath.Join(t.TempDir(), "charge-limit.json")
+		c := battery.NewController(d, battery.Config{CustomMin: 50}, true)
+		c.LoadLimit(limitPath)
+		if err := c.ControlCharge("limit", 80, 100, below); err != nil {
+			t.Fatal(err)
+		}
+		if d.state.Inhibited {
+			t.Fatal("expected charging allowed below the 80% limit")
+		}
+		return d, limitPath
+	}
+	relaunch := func(d *fakePowerAdapter, path string) battery.Care {
+		c := battery.NewController(d, battery.Config{CustomMin: 50}, true)
+		c.LoadLimit(path)
+		c.Sample(atLimit, false)
+		return c.Policy(atLimit, 1, nil)
+	}
+
+	t.Run("crash after automatic inhibit write before persisting it", func(t *testing.T) {
+		d, limitPath := newSession(t)
+		c := battery.NewController(d, battery.Config{CustomMin: 50}, true)
+		c.LoadLimit(limitPath)
+		c.Sample(below, false)
+		crashPath := filepath.Join(t.TempDir(), "crash.json")
+		d.inhibitFn = func(inhibit bool) error {
+			raw, err := os.ReadFile(limitPath)
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(crashPath, raw, 0o600); err != nil {
+				return err
+			}
+			d.state.Inhibited = inhibit
+			return nil
+		}
+		c.Sample(atLimit, false)
+		d.inhibitFn = nil
+		if !d.state.Inhibited {
+			t.Fatal("expected the automatic write to inhibit charging at 85%")
+		}
+		if st := relaunch(d, crashPath); st.Original != 100 || st.Limit != 80 || !d.state.Inhibited {
+			t.Fatalf("crash recovery dropped the app's own inhibit write: st=%+v inhibited=%v", st, d.state.Inhibited)
+		}
+	})
+
+	t.Run("external inhibit without a pending write still releases ownership", func(t *testing.T) {
+		d, limitPath := newSession(t)
+		d.state.Inhibited = true
+		if st := relaunch(d, limitPath); st.Original != 0 {
+			t.Fatalf("external inhibit was claimed as the app's session: %+v", st)
+		}
+	})
+
+	t.Run("inhibit released while crashed is kept and reported", func(t *testing.T) {
+		d, limitPath := newSession(t)
+		c := battery.NewController(d, battery.Config{CustomMin: 50}, true)
+		c.LoadLimit(limitPath)
+		c.Sample(below, false)
+		c.Sample(atLimit, false)
+		if !d.state.Inhibited {
+			t.Fatal("expected charging inhibited at 85%")
+		}
+		d.state.Inhibited = false
+		if st := relaunch(d, limitPath); st.Original != 0 || d.state.Inhibited || st.Error == "" {
+			t.Fatalf("external release was overridden or not reported: st=%+v inhibited=%v", st, d.state.Inhibited)
+		}
+	})
+
+	t.Run("uncertain automatic write that never landed drops the pending flip", func(t *testing.T) {
+		d, limitPath := newSession(t)
+		c := battery.NewController(d, battery.Config{CustomMin: 50}, true)
+		c.LoadLimit(limitPath)
+		c.Sample(below, false)
+		d.inhibitFn = func(bool) error { return battery.ErrWriteUncertain }
+		c.Sample(atLimit, false)
+		d.inhibitFn = nil
+		_ = c.Policy(atLimit, 1, nil) // reconciles: hardware is still at the pre-write state
+		raw, err := os.ReadFile(limitPath)
+		if err != nil || strings.Contains(string(raw), "inhibitPending") {
+			t.Fatalf("unlanded uncertain write left a pending flip: %q err=%v", raw, err)
+		}
+	})
+
+	t.Run("helper removal is blocked before a crashed session resumes", func(t *testing.T) {
+		d, limitPath := newSession(t)
+		removed := false
+		d.configureFn = func(enable, repair bool) error {
+			removed = !enable && !repair
+			return nil
+		}
+		c := battery.NewController(d, battery.Config{CustomMin: 50, HelperCheckSeconds: 10, MachineInfoTimeoutSeconds: 1}, true)
+		c.LoadLimit(limitPath)
+		if err := c.ConfigureHelper(false, below); err == nil || removed {
+			t.Fatalf("helper removed before the crashed session resumed: removed=%v err=%v", removed, err)
+		}
+	})
+
+	t.Run("rejected automatic write does not leave a pending flip on disk", func(t *testing.T) {
+		d, limitPath := newSession(t)
+		c := battery.NewController(d, battery.Config{CustomMin: 50}, true)
+		c.LoadLimit(limitPath)
+		c.Sample(below, false)
+		d.inhibitFn = func(bool) error { return errors.New("denied") }
+		c.Sample(atLimit, false)
+		d.inhibitFn = nil
+		raw, err := os.ReadFile(limitPath)
+		if err != nil || strings.Contains(string(raw), "inhibitPending") {
+			t.Fatalf("rejected write left a pending flip: %q err=%v", raw, err)
+		}
+		// An external inhibit after the rejected write must not be claimed as this app's write.
+		d.state.Inhibited = true
+		if st := relaunch(d, limitPath); st.Original != 0 {
+			t.Fatalf("external inhibit was claimed after a rejected write: %+v", st)
+		}
 	})
 }

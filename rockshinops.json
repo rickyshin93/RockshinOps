@@ -52,6 +52,7 @@
   "connectionTimeoutSeconds": 10,
   "connectionSampleIntervalSeconds": 1,
   "machineInfoTimeoutSeconds": 5,
+  "menuBarQuitTimeoutSeconds": 5,
   "powerAssertionIntervalSeconds": 10,
   "defaultAwakeRules": { "from": 540, "to": 1080, "daily": false, "onPower": false, "whileApp": false, "requireAll": false, "display": false },
   "keepAwakeMinutes": [15, 30, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720, 1440],

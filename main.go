@@ -669,10 +669,11 @@ func main() {
 				service.updates.cancelRelaunch()
 				notifyAwakeQuitCanceled()
 			},
-			stopMenuBar:       service.menuBar.StopForQuit,
-			retriggerQuit:     mygo.App.Quit,
-			retriggerRelaunch: func() { mygo.App.Relaunch(service.updates.relaunchArgs()...) },
-			finishShutdown:    desk.markQuitting,
+			stopMenuBar:        service.menuBar.StopForQuit,
+			menuBarStopTimeout: time.Duration(cfg.MenuBarQuitTimeoutSeconds) * time.Second,
+			retriggerQuit:      mygo.App.Quit,
+			retriggerRelaunch:  func() { mygo.App.Relaunch(service.updates.relaunchArgs()...) },
+			finishShutdown:     desk.markQuitting,
 		}, func() {
 			desk.cancelQuit()
 			service.updates.cancelRelaunch()
@@ -752,6 +753,9 @@ type quitCoordinator struct {
 	confirmed   bool
 	deferring   bool
 	retriggered bool
+	// forceMenuBarStop makes the retriggered quit tear the menu bar down synchronously after the
+	// asynchronous stop missed menuBarQuitTimeoutSeconds.
+	forceMenuBarStop bool
 }
 
 func (q *quitCoordinator) requestRelaunch(relaunchFn func()) {
@@ -811,37 +815,70 @@ func (q *quitCoordinator) cancel() {
 	q.confirmed = false
 	q.deferring = false
 	q.retriggered = false
+	q.forceMenuBarStop = false
 	q.mu.Unlock()
 }
 
-func (q *quitCoordinator) onMenuBarStopped(quitFn, relaunchFn func()) func(string) {
-	var attempt uint64
-	if q != nil {
-		q.mu.Lock()
-		attempt = q.attempt
-		q.mu.Unlock()
+func (q *quitCoordinator) currentAttempt() uint64 {
+	if q == nil {
+		return 0
 	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.attempt
+}
+
+func (q *quitCoordinator) consumeForceMenuBarStop() bool {
+	if q == nil {
+		return false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	force := q.forceMenuBarStop
+	q.forceMenuBarStop = false
+	return force
+}
+
+func (q *quitCoordinator) onMenuBarStopped(quitFn, relaunchFn func()) func(string) {
+	attempt := q.currentAttempt()
 	return func(restoreErr string) {
 		if restoreErr != "" {
 			log.Printf("restore menu bar temporary item on quit: %s", restoreErr)
 		}
-		retry := quitFn
-		if q != nil {
-			q.mu.Lock()
-			if q.attempt != attempt || q.retriggered {
-				q.mu.Unlock()
-				return
-			}
-			// Only MyGo's matching OnQuitCanceled consumes our PreventDefault.
-			q.retriggered = true
-			if q.relaunch && relaunchFn != nil {
-				retry = relaunchFn
-			}
+		q.retriggerAfterMenuBar(attempt, false, quitFn, relaunchFn)
+	}
+}
+
+// armMenuBarStopTimeout retriggers a deferred quit with forced menu-bar teardown when the
+// asynchronous stop has not completed within timeout.
+func (q *quitCoordinator) armMenuBarStopTimeout(timeout time.Duration, quitFn, relaunchFn func()) {
+	attempt := q.currentAttempt()
+	time.AfterFunc(timeout, func() {
+		q.retriggerAfterMenuBar(attempt, true, quitFn, relaunchFn)
+	})
+}
+
+func (q *quitCoordinator) retriggerAfterMenuBar(attempt uint64, force bool, quitFn, relaunchFn func()) {
+	retry := quitFn
+	if q != nil {
+		q.mu.Lock()
+		if q.attempt != attempt || q.retriggered {
 			q.mu.Unlock()
+			return
 		}
-		if retry != nil {
-			retry()
+		// Only MyGo's matching OnQuitCanceled consumes our PreventDefault.
+		q.retriggered = true
+		q.forceMenuBarStop = force
+		if q.relaunch && relaunchFn != nil {
+			retry = relaunchFn
 		}
+		q.mu.Unlock()
+	}
+	if force {
+		log.Printf("menu bar stop did not finish before quit timeout; forcing teardown")
+	}
+	if retry != nil {
+		retry()
 	}
 }
 
@@ -866,6 +903,7 @@ type beforeQuitHooks struct {
 	confirmChargeQuit    func(error) bool
 	onQuitCanceled       func()
 	stopMenuBar          func(sessionEnding bool, onDone func(restoreErr string)) (pending bool, restoreErr string)
+	menuBarStopTimeout   time.Duration
 	retriggerQuit        func()
 	retriggerRelaunch    func()
 	finishShutdown       func()
@@ -956,13 +994,16 @@ func runBeforeQuit(coord *quitCoordinator, h beforeQuitHooks, sessionEnding bool
 		coord.markConfirmed()
 	}
 	if h.stopMenuBar != nil {
-		pending, restoreErr := h.stopMenuBar(sessionEnding, coord.onMenuBarStopped(h.retriggerQuit, h.retriggerRelaunch))
+		// A forced stop uses the synchronous session-ending teardown, which persists unrecovered items.
+		forceStop := sessionEnding || coord.consumeForceMenuBarStop()
+		pending, restoreErr := h.stopMenuBar(forceStop, coord.onMenuBarStopped(h.retriggerQuit, h.retriggerRelaunch))
 		if restoreErr != "" {
 			log.Printf("restore menu bar temporary item on quit: %s", restoreErr)
 		}
-		if pending && !sessionEnding {
+		if pending && !forceStop {
 			coord.setDeferring(true)
 			preventDefault()
+			coord.armMenuBarStopTimeout(h.menuBarStopTimeout, h.retriggerQuit, h.retriggerRelaunch)
 			return
 		}
 		coord.setDeferring(false)

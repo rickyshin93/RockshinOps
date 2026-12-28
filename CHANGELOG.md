@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.27
+
+- Fixed menu bar collapse, right-click behavior, missing panel items, saved icon positions and layout recovery on macOS.
+- Improved battery charge-limit recovery after interruptions, helper outages and external changes, and protected active sessions when removing the helper.
+- Fixed Launcher Bluetooth refresh, external display slider drafts and app shutdown when menu bar cleanup stalls.
+
+### 中文
+
+- 修复 macOS 菜单栏收起、右键菜单、面板图标丢失、图标位置和布局恢复问题。
+- 改进限充中断、助手离线和外部修改后的恢复，并在移除助手时保护正在进行的限充会话。
+- 修复启动器蓝牙刷新、外接显示器滑块状态和菜单栏清理卡住时的退出问题。
+
 ## 0.5.26
 
 - Fixed missing input method icons and hidden sibling buttons on macOS 27. Input source previews update with the selected keyboard.

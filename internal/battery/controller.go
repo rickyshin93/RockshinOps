@@ -48,6 +48,9 @@ type savedLimit struct {
 	// restart and crash recovery so external SMC inhibit changes are never overwritten.
 	InhibitKnown  bool `json:"inhibitKnown,omitempty"`
 	LastInhibited bool `json:"lastInhibited,omitempty"`
+	// InhibitPending is written ahead of an automatic hysteresis write, so a crash before the new
+	// baseline is persisted still recognizes the opposite inhibit state as this app's own write.
+	InhibitPending bool `json:"inhibitPending,omitempty"`
 }
 
 type uncertainWrite struct {
@@ -96,10 +99,13 @@ type Controller struct {
 	enabled           bool
 	closed            bool
 	restoreError      string
-	checkedAt         time.Time
-	checkedLimit      int
-	registered        bool
-	optimizedLimit    int
+	// topUpEndError is the restoreError from an automatic Top Up end blocked by the helper; later
+	// samples retry while it is still the displayed error, so repairing the helper ends Top Up.
+	topUpEndError  string
+	checkedAt      time.Time
+	checkedLimit   int
+	registered     bool
+	optimizedLimit int
 
 	capacityMu    sync.Mutex
 	capacityAt    time.Time
@@ -492,6 +498,18 @@ func (c *Controller) ConfigureHelper(enable bool, b metrics.Battery) error {
 	if !enable && c.helperWritePendingLocked() {
 		return errors.New(localization.T("上次限充操作尚未确认，请先恢复助手连接。"))
 	}
+	if !enable && (c.original != 0 || c.applied != 0 || c.pendingSessionLocked()) {
+		// Removing the helper mid-session would strand hardware it alone can restore; reading first
+		// reclaims a crash-interrupted session that has not been resumed yet.
+		st, err := c.readForChangeLocked(c.cfg.MachineInfoTimeoutSeconds)
+		if err != nil {
+			return err
+		}
+		active := c.original != 0 && c.applied != 0 && (c.applied != c.original || c.topUpFrom != 0)
+		if active && (st.NeedsHelper(c.applied) || st.NeedsHelper(c.original)) {
+			return errors.New(localization.T("移除限充助手前，请先点击「恢复原值」。"))
+		}
+	}
 	if err := c.helper.set(enable, c.cfg.MachineInfoTimeoutSeconds); err != nil {
 		return formatHelperSetupError(err)
 	}
@@ -552,7 +570,8 @@ func (c *Controller) Sample(b metrics.Battery, notify bool) int {
 		return 0
 	}
 	endTopUp := c.topUpFrom != 0 && (!b.ExternalPower || b.Percent >= 100)
-	if !c.resumePending && !c.pendingSaveLimit && c.applied == 0 && c.uncertain == nil && !(notify && b.ExternalPower) {
+	// pendingClearSaved keeps sampling so readLocked retries clearing a released session record.
+	if !c.resumePending && !c.pendingSaveLimit && !c.pendingClearSaved && c.applied == 0 && c.uncertain == nil && !(notify && b.ExternalPower) {
 		return 0
 	}
 	st, err := c.readLocked(0)
@@ -582,12 +601,16 @@ func (c *Controller) Sample(b metrics.Battery, notify bool) int {
 			c.restoreError = ""
 		}
 	}
-	if err == nil && endTopUp && c.topUpFrom != 0 && c.restoreError == "" {
+	endAttempted, endRetryable := false, false
+	if err == nil && endTopUp && c.topUpFrom != 0 && (c.restoreError == "" || c.restoreError == c.topUpEndError) {
 		if st.NeedsHelper(c.topUpFrom) && st.Helper != "enabled" {
 			// macOS owns the temporary override. Never request authorization from a timer.
 			err = errors.New(localization.T("系统尚未恢复自定义上限，请点击「恢复限充」。"))
+			endAttempted, endRetryable = true, true
 		} else {
 			err = c.applyLocked(st, c.topUpFrom, 0, b.Percent)
+			// Only a helper outage is retried by later samples once the helper is back.
+			endAttempted, endRetryable = true, errors.Is(err, ErrHelperOffline)
 			if err == nil {
 				err = c.rememberLimitLocked(st.Backend)
 				if err != nil && c.original == 0 && c.applied == 0 {
@@ -619,6 +642,8 @@ func (c *Controller) Sample(b metrics.Battery, notify bool) int {
 					nextTopUpFrom: c.topUpFrom,
 					nextInhibited: want,
 				}
+				// Best-effort write-ahead: a save failure is retried and reported by rememberLimitLocked below.
+				_ = c.rememberInhibitIntentLocked(st.Backend)
 				writeErr := c.writeInhibitLocked(st, want)
 				if writeErr != nil {
 					if errors.Is(writeErr, ErrPolicyChanged) {
@@ -633,6 +658,9 @@ func (c *Controller) Sample(b metrics.Battery, notify bool) int {
 						uw.inFlight = errors.Is(writeErr, ErrWriteInFlight)
 						uw.partialWrite = errors.Is(writeErr, ErrPartialWrite)
 						c.uncertain = &uw
+					} else {
+						// Rejected write left hardware unchanged: drop the pending flip (save failures retry via pendingSaveLimit).
+						_ = c.rememberLimitLocked(st.Backend)
 					}
 				} else {
 					if got, readErr := c.readRawLocked(0); readErr != nil {
@@ -641,6 +669,7 @@ func (c *Controller) Sample(b metrics.Battery, notify bool) int {
 						writeErr = readErr
 					} else if got.Inhibited != want {
 						writeErr = errors.New(localization.T("系统未确认充电上限，请检查电池设置。"))
+						_ = c.rememberLimitLocked(st.Backend)
 					} else {
 						c.inhibitKnown = true
 						c.lastInhibited = want
@@ -659,9 +688,16 @@ func (c *Controller) Sample(b metrics.Battery, notify bool) int {
 		}
 	}
 	if err != nil {
-		if endTopUp && c.restoreError == "" {
+		// A read failure while a helper-blocked end is pending keeps that retryable error.
+		if endTopUp && (c.restoreError == "" || (endAttempted && c.restoreError == c.topUpEndError)) {
+			if c.restoreError != err.Error() {
+				log.Printf("restore battery charge limit: %v", err)
+			}
 			c.restoreError = err.Error()
-			log.Printf("restore battery charge limit: %v", err)
+			c.topUpEndError = ""
+			if endRetryable {
+				c.topUpEndError = c.restoreError
+			}
 		}
 		return 0
 	}
@@ -931,6 +967,10 @@ func (c *Controller) reconcileUncertainLocked(st Care) (Care, error) {
 				active.LastInhibited = st.Inhibited
 				return st, c.saveLimitLocked(active)
 			}
+			if c.savedLimit.InhibitPending {
+				// The automatic flip never landed: drop the write-ahead so a later crash cannot claim an external change.
+				return st, c.rememberLimitLocked(st.Backend)
+			}
 			return st, nil
 		}
 		if u.partialWrite && u.prevOriginal != 0 {
@@ -1156,6 +1196,7 @@ func (c *Controller) markSavedRestoredLocked() error {
 	next.Restoring = false
 	next.Restored = true
 	next.TopUpFrom = 0
+	next.InhibitPending = false
 	if next.Backend == BackendSMCInhibit {
 		next.InhibitKnown = true
 		next.LastInhibited = false
@@ -1198,6 +1239,20 @@ func (c *Controller) rememberLimitLocked(backend string) error {
 	})
 	c.pendingSaveLimit = err != nil
 	return err
+}
+
+// rememberInhibitIntentLocked persists the current session marked with a pending inhibit flip.
+func (c *Controller) rememberInhibitIntentLocked(backend string) error {
+	return c.saveLimitLocked(savedLimit{
+		Version:        savedLimitSchemaV2,
+		Backend:        backend,
+		Original:       c.original,
+		Limit:          c.applied,
+		InhibitKnown:   c.inhibitKnown,
+		Partial:        c.partialWrite,
+		LastInhibited:  c.lastInhibited,
+		InhibitPending: true,
+	})
 }
 
 func (c *Controller) resumeLimitLocked(st Care, sample *metrics.Battery) error {
@@ -1319,13 +1374,14 @@ func (c *Controller) resumeLimitLocked(st Care, sample *metrics.Battery) error {
 				return nil
 			}
 		} else if saved.Version >= savedLimitSchemaV2 && saved.InhibitKnown {
-			if st.Inhibited == saved.LastInhibited {
-				// Verified interrupted active session at exact last known inhibit state: reclaim cleanly.
+			if st.Inhibited == saved.LastInhibited || saved.InhibitPending {
+				// Verified interrupted active session at the last known inhibit state, or at the state
+				// our pending automatic write targeted before the crash: reclaim cleanly.
 				c.original = saved.Original
 				c.recordLocked(saved.Limit, 0)
 				c.inhibitKnown = true
 				c.lastInhibited = st.Inhibited
-				if saved.InFlight || saved.Restoring || saved.TopUpFrom != 0 {
+				if saved.InFlight || saved.Restoring || saved.TopUpFrom != 0 || saved.InhibitPending {
 					return c.rememberLimitLocked(st.Backend)
 				}
 				return nil
@@ -1333,11 +1389,13 @@ func (c *Controller) resumeLimitLocked(st Care, sample *metrics.Battery) error {
 			// Two-phase write-ahead: if we crashed AFTER restoring inhibit=false and BEFORE phase-3 mark,
 			// saved.Restoring is true and st.Inhibited is false -> safely reapply user target below.
 			if !(saved.Restoring && !st.Inhibited) {
-				// External tool changed SMC inhibit while we were crashed/closed: never overwrite it!
+				// External tool changed SMC inhibit while we were crashed/closed: never overwrite it,
+				// but tell the user the saved limit is no longer maintained.
 				if err := c.saveLimitLocked(savedLimit{}); err != nil {
 					c.pendingClearSaved = true
 					return err
 				}
+				c.restoreError = localization.T("电池充电上限已被外部修改，未能自动恢复原会话。")
 				return nil
 			}
 		} else if st.Inhibited {

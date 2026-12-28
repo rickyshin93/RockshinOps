@@ -54,6 +54,7 @@ export function createDevicesController(port: DevicesPort, host: DevicesHost): D
   let displayRequest = 0;
   let forcedDisplayRequest: number | undefined;
   let writingDisplay = false;
+  let activeDisplayWrite: { key: string; value: number } | null = null;
   let deviceReadRequest = 0;
   let deviceVolumeRevision = 0;
   let queuedVolume: { id: string; value: number; revision: number } | null = null;
@@ -111,11 +112,13 @@ export function createDevicesController(port: DevicesPort, host: DevicesHost): D
     while (displayWrites.size) {
       const [writeKey, change] = displayWrites.entries().next().value!;
       displayWrites.delete(writeKey);
+      activeDisplayWrite = { key: writeKey, value: change.value };
       try {
         state.displays = await port.setDisplayLevel(change.id, change.control, change.value);
       } catch {
         state.displayError = t("调节失败，请检查显示器连接和 DDC/CI 设置后刷新。");
       }
+      activeDisplayWrite = null;
       if (displayDrafts.get(writeKey) === change.value && !displayWrites.has(writeKey)) {
         displayDrafts.delete(writeKey);
       }
@@ -217,7 +220,13 @@ export function createDevicesController(port: DevicesPort, host: DevicesHost): D
     },
 
     leave() {
-      displayDrafts.clear();
+      // Committed levels keep their drafts until written so returning mid-write does not jump back;
+      // an uncommitted drag of the slider being written falls back to the level in flight.
+      for (const key of displayDrafts.keys()) {
+        const queued = displayWrites.get(key)?.value ?? (activeDisplayWrite?.key === key ? activeDisplayWrite.value : undefined);
+        if (queued === undefined) displayDrafts.delete(key);
+        else displayDrafts.set(key, queued);
+      }
       state.deviceVolumeDraft = null;
       state.deviceVolumeTarget = null;
     },

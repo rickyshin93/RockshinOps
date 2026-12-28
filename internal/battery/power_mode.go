@@ -39,12 +39,15 @@ func (p *powerMode) load(path string) {
 	p.restore = mode
 }
 
+// remember persists the restore target, retrying after an earlier load or write failure.
 func (p *powerMode) remember(mode int) error {
-	if p.restore != mode {
-		p.restore = mode
-		if p.path != "" {
-			p.err = localjson.Write(p.path, mode)
-		}
+	if p.restore == mode && p.err == nil {
+		return nil
+	}
+	p.restore = mode
+	p.err = nil
+	if p.path != "" {
+		p.err = localjson.Write(p.path, mode)
 	}
 	return p.err
 }
@@ -66,8 +69,12 @@ func (p *powerMode) change(enable bool, current int, write func(target, expected
 	if current < ModeAutomatic || current > ModeHigh {
 		return errors.New(localization.T("无法读取电池能耗模式，请检查电池设置。"))
 	}
+	// An unreadable or unsaved restore target falls back to Automatic once it can be saved again.
 	if p.err != nil {
-		return p.err
+		log.Printf("battery power mode: replacing unusable restore target after: %v", p.err)
+		if err := p.remember(p.restore); err != nil {
+			return err
+		}
 	}
 	if enable == (current == ModeLow) {
 		if !enable {

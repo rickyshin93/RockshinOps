@@ -45,6 +45,7 @@ type Config struct {
 	HistorySeconds                  int                             `json:"historySeconds"`
 	ConnectionTimeoutSeconds        int                             `json:"connectionTimeoutSeconds"`
 	MachineInfoTimeoutSeconds       int                             `json:"machineInfoTimeoutSeconds"`
+	MenuBarQuitTimeoutSeconds       int                             `json:"menuBarQuitTimeoutSeconds"`
 	PowerAssertionIntervalSeconds   int                             `json:"powerAssertionIntervalSeconds"`
 	DefaultAwakeRules               awakeRules                      `json:"defaultAwakeRules"`
 	KeepAwakeMinutes                []int                           `json:"keepAwakeMinutes"`
@@ -113,6 +114,9 @@ func parseConfig(data []byte) (Config, error) {
 	}
 	if c.MachineInfoTimeoutSeconds <= 0 {
 		return c, fmt.Errorf("rockshinops.json: machineInfoTimeoutSeconds must be positive")
+	}
+	if c.MenuBarQuitTimeoutSeconds <= 0 {
+		return c, fmt.Errorf("rockshinops.json: menuBarQuitTimeoutSeconds must be positive")
 	}
 	if c.MetricsIntervalSeconds <= 0 || c.ProcessIntervalSeconds <= 0 || c.HistorySeconds < 3600 || c.ConnectionTimeoutSeconds <= 0 {
 		return c, fmt.Errorf("rockshinops.json: monitoring parameters must be positive; historySeconds must be at least 3600")

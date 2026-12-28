@@ -609,6 +609,7 @@ type fakeAgent struct {
 	assessments     []AssessmentPlan
 	assessGens      []uint64
 	assessWaits     []bool
+	assessTimeouts  []time.Duration
 	assessErrFn     func(AssessmentPlan) error
 	clearCount      int
 	clearGens       []uint64
@@ -708,13 +709,14 @@ func (a *fakeAgent) RestoreOwnItems(gen uint64) {
 	}
 }
 
-func (a *fakeAgent) ApplyAssessment(plan AssessmentPlan, gen uint64, _ time.Duration, wait bool) error {
+func (a *fakeAgent) ApplyAssessment(plan AssessmentPlan, gen uint64, timeout time.Duration, wait bool) error {
 	a.notifyCall("Agent.ApplyAssessment")
 	a.mu.Lock()
 	fn := a.assessErrFn
 	a.assessments = append(a.assessments, plan)
 	a.assessGens = append(a.assessGens, gen)
 	a.assessWaits = append(a.assessWaits, wait)
+	a.assessTimeouts = append(a.assessTimeouts, timeout)
 	a.mu.Unlock()
 	if fn != nil {
 		return fn(plan)
@@ -1074,7 +1076,7 @@ func TestAgentSlotsFilteringCacheAndAssessmentPlan(t *testing.T) {
 		OwnPID:      500,
 		OwnBundleID: "dev.rockshinops.desktop",
 	}
-	items, _ := ReconcileAgentCache(cache, snap, layout, true, map[ItemIdentity]string{}, "", map[string]string{})
+	items, _, _ := ReconcileAgentCache(cache, snap, layout, true, map[ItemIdentity]string{}, "", map[string]string{})
 	foundPlaceholder := false
 	for _, it := range items {
 		if it.Name == "HiddenRestartApp" && it.Section == "hidden" {
@@ -2011,6 +2013,48 @@ func TestMenubarShowAgentItemInitialAssessmentFailureRestoresExpandedUI(t *testi
 	if !expanded || !menusHidden || !drvMenus || rehideAfter <= rehideBefore {
 		t.Fatalf("expected expanded UI, menusHidden, and rehide timer restored on initial reveal failure: expanded=%v menus=%v drvMenus=%v rehide=%d->%d",
 			expanded, menusHidden, drvMenus, rehideBefore, rehideAfter)
+	}
+}
+
+func TestMenubarScreenChangeCollapsesOnlyIdleExpandedBar(t *testing.T) {
+	ws := &fakeWindowServer{snap: testWindowServerSnapshot()}
+	drv := &fakeDriver{
+		ws:   ws,
+		caps: Capabilities{Supported: true, ScreenRecording: true, ControlActive: true},
+	}
+	eng := NewEngine(testDefaultSettings(), filepath.Join(t.TempDir(), "screen.json"), drv, &fakeLayoutStore{}, newFakeHotkeys())
+	var collapses atomic.Int32
+	drv.onDriverCall = func(method string) {
+		if method == "CollapseUI" {
+			collapses.Add(1)
+		}
+	}
+	expanded := func() bool {
+		eng.mu.Lock()
+		defer eng.mu.Unlock()
+		return eng.expanded
+	}
+
+	eng.HandleUIEvent(UIEvent{Kind: "screen-changed"})
+	if collapses.Load() != 0 {
+		t.Fatal("a Space or theme change re-collapsed an already collapsed bar")
+	}
+
+	eng.HandleUIEvent(UIEvent{Kind: "expand-toggle"})
+	eng.mu.Lock()
+	eng.activating = true
+	eng.mu.Unlock()
+	eng.HandleUIEvent(UIEvent{Kind: "screen-changed"})
+	if collapses.Load() != 0 || !expanded() {
+		t.Fatal("a Space change interrupted an item reveal in progress")
+	}
+
+	eng.mu.Lock()
+	eng.activating = false
+	eng.mu.Unlock()
+	eng.HandleUIEvent(UIEvent{Kind: "screen-changed"})
+	if collapses.Load() != 1 || expanded() {
+		t.Fatalf("a Space change left the bar expanded: collapses=%d", collapses.Load())
 	}
 }
 
@@ -4829,9 +4873,14 @@ func TestMenuBarUserToggleAssessmentBlockedFromWorkspaceSettledPreemption(t *tes
 	}
 	agent.mu.Lock()
 	expandWaits := append([]bool(nil), agent.assessWaits...)
+	expandTimeout := agent.assessTimeouts[len(agent.assessTimeouts)-1]
 	agent.mu.Unlock()
 	if len(expandWaits) < 2 || !expandWaits[len(expandWaits)-1] {
 		t.Fatalf("R7-P1-06: expected expand ApplyAssessment with wait=true, waits=%v", expandWaits)
+	}
+	// A slow macOS reply must not be treated as rejection after the short item-move timeout.
+	if expandTimeout != eng.assessmentTimeout || expandTimeout <= eng.moveTimeout {
+		t.Fatalf("expand assessment timeout = %v, want assessmentTimeout %v (> moveTimeout %v)", expandTimeout, eng.assessmentTimeout, eng.moveTimeout)
 	}
 
 	// Next ApplyAssessment (user collapse) blocks and then fails; any post-rollback flush succeeds.
@@ -5463,6 +5512,23 @@ func TestMenuBarR8P1_01FailedStopRestorePreservesAndPersistsMetadata(t *testing.
 	raw, err := os.ReadFile(filepath.Join(dir, "menu-bar-pending-restore.json"))
 	if err != nil || !strings.Contains(string(raw), `"Section":"hidden"`) {
 		t.Fatalf("R8-P1-01: failed Stop restore must persist recovery file, raw=%q err=%v", string(raw), err)
+	}
+
+	// The next launch still recovers the icon when a menu bar shortcut is already taken.
+	relaunchSettings := testDefaultSettings()
+	relaunchSettings.ToggleHotkey = "Control+Option+F18"
+	hotkeys := newFakeHotkeys()
+	hotkeys.failKey = relaunchSettings.ToggleHotkey
+	relaunchDrv := &fakeDriver{caps: drv.caps, ws: ws}
+	relaunched := NewEngine(relaunchSettings, filepath.Join(dir, "relaunch.json"), relaunchDrv, &fakeLayoutStore{}, hotkeys,
+		WithTimings(250*time.Millisecond, time.Millisecond, 10*time.Millisecond, 0))
+	relaunched.Start(relaunchSettings)
+	defer relaunched.Stop()
+	relaunched.mu.Lock()
+	startupErr, recovered := relaunched.startupError, relaunched.unrecoveredTemporary
+	relaunched.mu.Unlock()
+	if startupErr == "" || recovered == nil || recovered.ID != 101 {
+		t.Fatalf("shortcut conflict skipped pending icon recovery: startupError=%q recovered=%+v", startupErr, recovered)
 	}
 }
 

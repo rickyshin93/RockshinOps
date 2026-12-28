@@ -22,6 +22,7 @@ void rockshin_mb_collapse_ui(uint64_t lifecycleGen, uint64_t uiGen);
 void rockshin_mb_show_panel(int search, const char *jsonItems, const char *notice, uint64_t imageVersion, uint64_t snapshotVersion, uint64_t lifecycleGen, uint64_t uiGen);
 void rockshin_mb_reconcile_panel(const char *jsonItems, const char *notice, uint64_t imageVersion, uint64_t snapshotVersion, uint64_t lifecycleGen);
 void rockshin_mb_dismiss_panel(uint64_t lifecycleGen, uint64_t uiGen);
+void rockshin_mb_seed_storage_item_position(void);
 void rockshin_mb_arm_rehide(uint64_t lifecycleGen, uint64_t uiGen);
 void rockshin_mb_cancel_rehide(uint64_t lifecycleGen, uint64_t uiGen);
 void rockshin_mb_schedule_temp_check(double intervalSec, uint64_t lifecycleGen, uint64_t tempToken);

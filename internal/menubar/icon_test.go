@@ -87,7 +87,8 @@ func TestConcealedSiblingInventory(t *testing.T) {
 	cache := map[string]*AgentEntry{}
 	layout := LayoutData{Sections: map[string]string{}}
 	scan := func() []Item {
-		items, _ := ReconcileAgentCache(cache, snap, layout, false, map[ItemIdentity]string{}, "", nil)
+		items, _, dropped := ReconcileAgentCache(cache, snap, layout, false, map[ItemIdentity]string{}, "", nil)
+		layout.Order = slices.DeleteFunc(layout.Order, func(key string) bool { return slices.Contains(dropped, key) })
 		return items
 	}
 	items := scan()
@@ -113,6 +114,15 @@ func TestConcealedSiblingInventory(t *testing.T) {
 	if len(scan()) != 2 || cache[second] == nil || cache[second].PID != 11 || cache[second].Live {
 		t.Errorf("partial scan lost sibling or changed its running process: %+v", cache[second])
 	}
+	saved := slices.Clone(layout.Order)
+	scan()
+	if got := scan(); len(got) != 1 || cache[second] != nil || slices.Contains(layout.Order, second) {
+		t.Errorf("a sibling missing from repeated live scans must be removed: items=%+v order=%v", got, layout.Order)
+	}
+	if got := scan(); len(got) != 1 {
+		t.Errorf("a removed sibling was reconstructed from the saved order: %+v", got)
+	}
+	layout.Order = saved
 	snap.Slots = nil
 	clear(cache)
 	if got := scan(); len(got) != 2 || got[0].ID != HashID(first) || got[1].ID != HashID(second) {

@@ -136,6 +136,8 @@ type AgentEntry struct {
 	Placeholder   bool
 	ElementHandle uint64
 	ElementKey    string
+	// missedScans counts consecutive scans where this saved sibling was absent while its app group was live.
+	missedScans int
 }
 
 func (e *AgentEntry) effectiveBounds() Rect {

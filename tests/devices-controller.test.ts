@@ -101,7 +101,7 @@ test("a cached poll cannot supersede an in-flight display refresh", async () => 
   expect(state.displayError).toBe("");
 });
 
-test("leaving Devices discards uncommitted slider drafts even during another display write", async () => {
+test("leaving Devices discards uncommitted slider drafts but keeps the in-flight display write", async () => {
   const pending = deferred<DisplayControls>();
   const state: DevicesViewState = {};
   const ctrl = createDevicesController(makePort({ setDisplayLevel: () => pending.promise }), {
@@ -110,7 +110,9 @@ test("leaving Devices discards uncommitted slider drafts even during another dis
   ctrl.previewDisplay("display-a-brightness", 65);
   const write = ctrl.commitDisplay("display-a-brightness", "a", "brightness", 65);
   ctrl.previewDisplay("display-b-volume", 21);
+  ctrl.previewDisplay("display-a-brightness", 70); // uncommitted drag of the slider being written
   ctrl.leave?.();
+  expect([...state.displayDrafts!.entries()]).toEqual([["display-a-brightness", 65]]);
   pending.resolve({ access: true, listening: true, error: "", items: [] });
   await write;
   expect(state.displayDrafts?.size).toBe(0);

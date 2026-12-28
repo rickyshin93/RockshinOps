@@ -241,7 +241,7 @@ type Service struct {
 	actions          map[string]launcherAction
 	bluetooth        atomic.Pointer[devices.BluetoothState]
 	btWarming        atomic.Bool
-	prewarmBluetooth func(version uint64)
+	readBluetooth    func() (devices.BluetoothState, error)
 	shown            map[string]bool // files the last query returned, which open may act on
 	fileScope        atomic.Uint64
 }
@@ -454,16 +454,8 @@ func New(path string, defaults Prefs, home string, cfg Config, deps Deps) (*Serv
 		go l.loadApps()
 		return nil
 	}
-	l.prewarmBluetooth = func(version uint64) {
-		if l.deps.Devices == nil || !l.btWarming.CompareAndSwap(false, true) {
-			return
-		}
-		defer l.btWarming.Store(false)
-		bt, err := l.deps.Devices.PairedBluetooth()
-		if err != nil {
-			return
-		}
-		l.storeBluetooth(version, &bt)
+	if l.deps.Devices != nil {
+		l.readBluetooth = l.deps.Devices.PairedBluetooth
 	}
 	return l, nil
 }
@@ -558,6 +550,22 @@ func (l *Service) advancePanelVersion() uint64 {
 	return version
 }
 
+// prewarmBluetooth reads paired devices for the current panel. A summon during an in-flight read
+// skips its own read, so the running reader retries until its result matches the current panel.
+func (l *Service) prewarmBluetooth() {
+	for l.btWarming.CompareAndSwap(false, true) {
+		version := l.panelVersion.Load()
+		bt, err := l.readBluetooth()
+		if err == nil {
+			l.storeBluetooth(version, &bt)
+		}
+		l.btWarming.Store(false)
+		if err != nil || l.panelVersion.Load() == version {
+			return
+		}
+	}
+}
+
 func (l *Service) storeBluetooth(version uint64, state *devices.BluetoothState) {
 	l.shownMu.Lock()
 	defer l.shownMu.Unlock()
@@ -567,7 +575,7 @@ func (l *Service) storeBluetooth(version uint64, state *devices.BluetoothState) 
 }
 
 func (l *Service) show(clipboard bool) {
-	version := l.advancePanelVersion()
+	l.advancePanelVersion()
 	l.showClipboard.Store(clipboard)
 	l.ensurePanel()
 	panel := l.panel.Load()
@@ -586,8 +594,8 @@ func (l *Service) show(clipboard bool) {
 		log.Printf("launcher shown: %v", err)
 	}
 	go l.loadApps()
-	if l.prewarmBluetooth != nil {
-		go l.prewarmBluetooth(version)
+	if l.readBluetooth != nil {
+		go l.prewarmBluetooth()
 	}
 }
 

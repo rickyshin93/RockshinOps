@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -42,6 +43,34 @@ func TestLauncherClipboardEndsFileQuery(t *testing.T) {
 	l.LauncherQuery("report.pdf")
 	if !l.fileQuery.Load() {
 		t.Error("file updates did not resume")
+	}
+}
+
+func TestLauncherBluetoothPrewarmFollowsResummon(t *testing.T) {
+	s := &Service{}
+	firstStarted, releaseFirst := make(chan struct{}), make(chan struct{})
+	var reads atomic.Int32
+	s.readBluetooth = func() (devices.BluetoothState, error) {
+		if reads.Add(1) == 1 {
+			close(firstStarted)
+			<-releaseFirst
+		}
+		return devices.BluetoothState{}, nil
+	}
+	s.advancePanelVersion()
+	done := make(chan struct{})
+	go func() {
+		s.prewarmBluetooth()
+		close(done)
+	}()
+	<-firstStarted
+	// Re-summon while the first read is in flight; its own prewarm is skipped.
+	s.advancePanelVersion()
+	s.prewarmBluetooth()
+	close(releaseFirst)
+	<-done
+	if s.bluetooth.Load() == nil || reads.Load() != 2 {
+		t.Fatalf("re-summoned panel has no Bluetooth state: reads=%d", reads.Load())
 	}
 }
 

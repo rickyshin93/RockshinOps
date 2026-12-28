@@ -1,16 +1,16 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.5.26
+### Changes in v0.5.27
 
-- Fixed missing input method icons and hidden sibling buttons on macOS 27. Input source previews follow the selected keyboard.
-- Fixed monochrome previews against light and dark backgrounds while preserving color artwork and transparent edges.
-- Preserve hidden icon order when applications quit and show a recognizable label when an image is unavailable.
+- Fixed menu bar collapse, right-click behavior, missing panel items, saved icon positions and layout recovery on macOS.
+- Improved battery charge-limit recovery after interruptions, helper outages and external changes, and protected active sessions when removing the helper.
+- Fixed Launcher Bluetooth refresh, external display slider drafts and app shutdown when menu bar cleanup stalls.
 
 ### 中文
 
-- 修复 macOS 27 输入法图标和同一应用的多个隐藏图标丢失的问题，输入法预览随当前输入源更新。
-- 修复菜单栏单色图标在深浅背景下的显示颜色，保留彩色图标和透明边缘。
-- 应用退出后保留隐藏图标顺序，无法读取图像时显示可识别的名称缩写。
+- 修复 macOS 菜单栏收起、右键菜单、面板图标丢失、图标位置和布局恢复问题。
+- 改进限充中断、助手离线和外部修改后的恢复，并在移除助手时保护正在进行的限充会话。
+- 修复启动器蓝牙刷新、外接显示器滑块状态和菜单栏清理卡住时的退出问题。
 
 ### Upgrade notice / 升级说明
 
@@ -30,7 +30,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.5.26-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.5.27-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

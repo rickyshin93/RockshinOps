@@ -70,6 +70,7 @@ func rockshin_menubar_assessment_result(generation C.uint64_t, ok C.int) {
 }
 
 func newPlatformDriver() (Driver, LayoutStore) {
+	C.rockshin_mb_seed_storage_item_position()
 	d := &darwinDriver{}
 	return d, darwinLayoutStore{}
 }

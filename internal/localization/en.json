@@ -1401,6 +1401,7 @@
   "点击 App 可定位至进程列表": "Click an app to inspect its processes",
   "{{count}} GPU 核心": "{{count}} GPU cores",
   "充电上限写入中途失败，请点击「恢复原值」或重新设置。": "Writing the charge limit stopped partway through. Click Restore Original or set it again.",
+  "移除限充助手前，请先点击「恢复原值」。": "Click Restore before removing the charge helper.",
   "退出时菜单栏图标尚未归位，已保留原始位置以便恢复。": "A revealed menu-bar icon could not be returned before quit; its original position has been saved for recovery.",
   "限充助手仍在处理上一次请求，请稍后再退出。": "The charge helper is still finishing a previous request. Wait a moment before quitting.",
   "限充助手仍在处理上一次请求，请稍后再关闭充电管理。": "The charge helper is still finishing a previous request. Wait a moment before turning off charging controls.",

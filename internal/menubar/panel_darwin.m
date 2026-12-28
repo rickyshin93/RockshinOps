@@ -1381,6 +1381,10 @@ static BOOL MBMenuTrackingActive(NSInteger ownPanelWindowNumber) {
             return e;
         }
         if (s.panel.presented && e.window != s.panel && e.window != s.control.button.window) [s.panel dismiss];
+        // Global monitors miss events delivered to RockshinOps, so the frontmost-app case is handled here.
+        if (e.type == NSEventTypeRightMouseDown && [s.settings[@"secondaryMenu"] boolValue] && [s emptyMenuBarAt:NSEvent.mouseLocation]) {
+            dispatch_async(dispatch_get_main_queue(), ^{ [s openMenuAt:NSEvent.mouseLocation]; });
+        }
         return e;
     }];
     self.keyMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e) {
@@ -1397,16 +1401,16 @@ static BOOL MBMenuTrackingActive(NSInteger ownPanelWindowNumber) {
         }
         return e;
     }];
-    self.themeObserver = [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"AppleInterfaceThemeChangedNotification" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { [weak refreshAppearance]; }];
-    self.screenObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+    // Screen, Space and theme changes all invalidate visible previews and collapse expanded items.
+    void (^screenChanged)(NSNotification *) = ^(NSNotification *n) {
         MBUIHost *s = weak;
         if (!s || !s.control) return;
         [s refreshAppearance];
         rockshin_menubar_ui_event("screen-changed", 0, 0, 0, s.lifecycleGen, 0);
-    }];
-    self.spaceObserver = [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
-        [weak refreshAppearance];
-    }];
+    };
+    self.themeObserver = [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"AppleInterfaceThemeChangedNotification" object:nil queue:NSOperationQueue.mainQueue usingBlock:screenChanged];
+    self.screenObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:screenChanged];
+    self.spaceObserver = [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:screenChanged];
 }
 
 - (BOOL)pointInMenuBar:(NSPoint)point {
@@ -2062,7 +2066,7 @@ static BOOL MBMenuTrackingActive(NSInteger ownPanelWindowNumber) {
     uint32_t wid = (uint32_t)sender.tag;
     pid_t pid = sender.itemPID;
     BOOL openMenu = self.searchMode;
-    [self.panel dismissSilently];
+    // The engine dismisses the panel once the item is found; a vanished item reconciles the open panel.
     rockshin_menubar_ui_event("panel-click", wid, pid, openMenu ? 1 : 0, self.lifecycleGen, 0);
 }
 
@@ -2237,6 +2241,15 @@ void rockshin_mb_reconcile_panel(const char *jsonItems, const char *noticeCStr, 
             [[MBUIHost shared] reconcilePanelItems:items notice:notice imageVersion:imageVersion snapshotVersion:snapshotVersion lifecycleGen:lifecycleGen];
             return nil;
         });
+    }
+}
+
+// Seeds the storage tray's first-run position before MyGo creates it; AppKit owns later user ordering.
+void rockshin_mb_seed_storage_item_position(void) {
+    @autoreleasepool {
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        NSString *key = @"NSStatusItem Preferred Position rockshinops.storage";
+        if (![defaults objectForKey:key]) [defaults setInteger:1 forKey:key];
     }
 }
 
