@@ -275,6 +275,12 @@ export function installMyGo({ language, defaults }) {
       care.limit = limit;
       this.emit("chargePolicyChanged", true);
     },
+    setChargeBackend(backend, error = "") {
+      care.backend = backend;
+      care.conflict = !!error;
+      care.error = error;
+      this.emit("chargePolicyChanged", true);
+    },
     setChargeHelper(status, recovery = false) {
       care.helper = status;
       care.helperRecovery = recovery;

@@ -223,6 +223,27 @@ static void testSMC(void) {
     assert(rocSMCWriteInhibit(chteOps, ROCSMCInhibitCHTE, 0, -1) == ROCSaved);
     assert(rocSMCReadInhibit(chteOps, ROCSMCInhibitCHTE, &inhibited) && inhibited == 0);
 
+    // M1 Pro, macOS 15.0: AlDente can leave both legacy switches at 01 after quitting.
+    int external = -1;
+    assert(rocSMCReadSwitches(chteOps, rocSMCDetect(chteOps), &inhibited, &external) && !inhibited && !external);
+    uint8_t held[1] = {1};
+    fakeSMCSet(&chte, "CH0B", 1, held);
+    fakeSMCSet(&chte, "CH0C", 1, held);
+    assert(rocSMCReadSwitches(chteOps, rocSMCDetect(chteOps), &inhibited, &external) && !inhibited && external);
+    assert(rocSMCWriteInhibit(chteOps, ROCSMCInhibitCHTE, 1, 0) == ROCSaved);
+    assert(rocSMCReadSwitches(chteOps, rocSMCDetect(chteOps), &inhibited, &external) && inhibited && external);
+    assert(rocSMCWriteInhibit(chteOps, ROCSMCInhibitCHTE, 0, 1) == ROCSaved);
+    assert(rocSMCReadSwitches(chteOps, rocSMCDetect(chteOps), &inhibited, &external) && !inhibited && external);
+    fakeSMCSet(&chte, "CH0B", 1, zero1);
+    assert(rocSMCReadSwitches(chteOps, rocSMCDetect(chteOps), &inhibited, &external) && !inhibited && external);
+    fakeSMCSet(&chte, "CH0C", 1, zero1);
+    assert(rocSMCReadSwitches(chteOps, rocSMCDetect(chteOps), &inhibited, &external) && !inhibited && !external);
+    chte.failReadKey = rocSMCKey("CH0C");
+    chte.failReadCode = ROC_SMC_ERROR;
+    assert(!rocSMCReadSwitches(chteOps, rocSMCDetect(chteOps), &inhibited, &external));
+    chte.failReadKey = rocSMCKey("CHTE");
+    assert(rocSMCDetect(chteOps) == ROCSMCNone);
+
     // CH0B + CH0C charge inhibit with paired write, single-snapshot check, and rollback
     FakeSMC legacy = {0};
     fakeSMCSet(&legacy, "CH0B", 1, zero1);

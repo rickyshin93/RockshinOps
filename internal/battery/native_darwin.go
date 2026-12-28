@@ -13,7 +13,7 @@ char *roc_read_charge(int *limit, int *mode, int *levels);
 char *roc_write_charge(int limit, int temporary, int expectedLimit, int expectedMode, bool *changed, bool *uncertain);
 int roc_custom_charge_supported(void);
 int roc_limit_registered(const char *body, int limit, int *optimized);
-int roc_smc_probe(int *limit, int *inhibited);
+int roc_smc_probe(int *limit, int *inhibited, int *external);
 const char *roc_charge_helper_status(int interval);
 char *roc_configure_charge_helper(bool enable, bool repair);
 int roc_probe_charge_helper(int timeout);
@@ -107,8 +107,8 @@ func (a *darwinAdapter) ReadCharge() (Care, error) {
 		}
 	}
 	if len(st.Levels) == 0 {
-		var smcLimit, smcInhibited C.int
-		switch C.roc_smc_probe(&smcLimit, &smcInhibited) {
+		var smcLimit, smcInhibited, external C.int
+		switch C.roc_smc_probe(&smcLimit, &smcInhibited, &external) {
 		case 1:
 			return Care{
 				Backend:   BackendSMCFirmware,
@@ -119,12 +119,13 @@ func (a *darwinAdapter) ReadCharge() (Care, error) {
 			}, nil
 		case 2, 3:
 			return Care{
-				Backend:   BackendSMCInhibit,
-				Limit:     100,
-				Levels:    []int{80, 85, 90, 95, 100},
-				CustomMin: a.customMin,
-				Conflict:  a.conflictRunning("com.apphousekitchen.aldente-pro"),
-				Inhibited: smcInhibited != 0,
+				Backend:         BackendSMCInhibit,
+				Limit:           100,
+				Levels:          []int{80, 85, 90, 95, 100},
+				CustomMin:       a.customMin,
+				Conflict:        a.conflictRunning("com.apphousekitchen.aldente-pro"),
+				Inhibited:       smcInhibited != 0,
+				ExternalInhibit: external != 0,
 			}, nil
 		default:
 			return Care{}, errors.New(localization.T("此 Mac 的系统充电上限不可用。"))

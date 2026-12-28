@@ -594,6 +594,12 @@ func TestSMCChargeRestartUsesFreshPercent(t *testing.T) {
 	next := battery.NewController(d, battery.Config{CustomMin: 20}, true)
 	next.LoadLimit(path)
 	b.Percent = 82
+	d.state.ExternalInhibit = true
+	writes := len(d.inhibits)
+	if next.Sample(b, false) != 0 || len(d.inhibits) != writes || !next.Policy(b, 1, nil).Conflict {
+		t.Fatal("replayed saved limit before the external hold ended")
+	}
+	d.state.ExternalInhibit = false
 	if next.Sample(b, false) != 80 || !d.state.Inhibited {
 		t.Fatalf("missing SMC limit after restart: %v", d.inhibits)
 	}
@@ -970,6 +976,40 @@ func TestSMCFirmwareTopUpAndExternalChange(t *testing.T) {
 	writes := len(d.writes)
 	if err := c2.Finish(nil); err != nil || len(d.writes) != writes {
 		t.Fatalf("overwrote external firmware change: %v", d.writes)
+	}
+}
+
+func TestSMCExternalHoldPreservesTargetUntilReleased(t *testing.T) {
+	c, d := newFixture(100)
+	d.state.Backend, d.state.Helper = battery.BackendSMCInhibit, "enabled"
+	b := metrics.Battery{Present: true, ExternalPower: true, Percent: 70}
+	if err := c.ControlCharge("limit", 80, 100, b); err != nil {
+		t.Fatal(err)
+	}
+	d.state.ExternalInhibit = true
+	if st := c.Policy(b, 1, nil); !st.Conflict || !strings.Contains(st.Error, "AlDente") || st.Limit != 80 {
+		t.Fatalf("missing external hold or lost target: %+v", st)
+	}
+	if err := c.ControlCharge("topUp", 0, 80, b); err == nil {
+		t.Fatal("accepted Top Up despite an independent hardware hold")
+	}
+	if err := c.ControlCharge("limit", 85, 80, b); err == nil {
+		t.Fatal("accepted a new target despite an independent hardware hold")
+	}
+	if goal := c.Sample(b, true); goal != 0 || !slices.Equal(d.inhibits, []bool{false}) {
+		t.Fatalf("maintained a target during external hold: goal=%d writes=%v", goal, d.inhibits)
+	}
+	d.state.ExternalInhibit = false
+	if st := c.Policy(b, 1, nil); st.Conflict || st.Error != "" || st.Limit != 80 {
+		t.Fatalf("did not recover automatically: %+v", st)
+	}
+	b.Percent = 80
+	if c.Sample(b, false) != 80 || !d.state.Inhibited {
+		t.Fatal("did not maintain saved target after external release")
+	}
+	d.state.ExternalInhibit = true
+	if err := c.Finish(nil); err != nil || d.state.Inhibited || !d.state.ExternalInhibit {
+		t.Fatalf("quit must release only our switch: %+v, %v", d.state, err)
 	}
 }
 

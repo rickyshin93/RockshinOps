@@ -99,6 +99,7 @@ type Care struct {
 	Conflict          bool             `json:"conflict"`
 	Error             string           `json:"error"`
 	Inhibited         bool             `json:"-"`
+	ExternalInhibit   bool             `json:"-"`
 }
 
 // Custom reports whether limit is a supported non-preset custom limit.

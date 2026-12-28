@@ -438,8 +438,8 @@ func parseConnectionMetrics(reader io.Reader, timeout time.Duration) (*nettopPar
 		}
 		label := row[1]
 		kind, endpoints, socket := strings.Cut(label, " ")
-		// QUIC flows have no corresponding lsof TCP/UDP socket identity.
-		if kind == "quic4" || kind == "quic6" {
+		// QUIC flows and macOS 15's unresolved UDP placeholder have no matching lsof socket.
+		if kind == "quic4" || kind == "quic6" || label == "udp? ?<->?" {
 			continue
 		}
 		if !socket || (kind != "tcp4" && kind != "tcp6" && kind != "udp4" && kind != "udp6") {
