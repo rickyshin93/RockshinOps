@@ -1,14 +1,12 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.5.28
+### Changes in v0.5.29
 
-- On Macs with two independent charging switches, RockshinOps now detects when another tool keeps charging paused after it quits. The Energy page and battery panel explain how to release the hold. RockshinOps keeps your chosen limit and resumes managing it when the hold ends.
-- Fixed missing connection traffic on macOS 15 when `nettop` reports a UDP socket without addresses. Other connections keep their transfer rates.
+- The new app icon pairs a dark waveform with a blue sample point on white. The sidebar shows the same waveform on a transparent background.
 
 ### 中文
 
-- 部分 Mac 有两组独立的充电开关。其他工具退出后仍暂停充电时，能耗页和电池浮窗会提示如何解除。RockshinOps 保留原上限，冲突解除后自动恢复限充。
-- 修复 macOS 15 上 `nettop` 返回无地址 UDP 记录导致整轮流量采集失败的问题，其他连接可正常显示传输速率。
+- 应用图标换成白底、墨黑波形和蓝色采样点。侧栏沿用相同波形，背景透明。
 
 ### Upgrade notice / 升级说明
 
@@ -28,7 +26,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.5.28-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.5.29-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 

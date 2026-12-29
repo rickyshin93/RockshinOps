@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.29
+
+- The new app icon pairs a dark waveform with a blue sample point on white. The sidebar shows the same waveform on a transparent background.
+
+### 中文
+
+- 应用图标换成白底、墨黑波形和蓝色采样点。侧栏沿用相同波形，背景透明。
+
 ## 0.5.28
 
 - On Macs with two independent charging switches, RockshinOps now detects when another tool keeps charging paused after it quits. The Energy page and battery panel explain how to release the hold. RockshinOps keeps your chosen limit and resumes managing it when the hold ends.
