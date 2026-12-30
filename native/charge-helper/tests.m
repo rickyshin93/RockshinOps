@@ -31,24 +31,17 @@
 @end
 
 static void testRegistration(void) {
-    NSString *idle = @"\tactive count = 0\n\tstate = not running\n\tparent bundle identifier = fixture\n"
-                     @"\tparent bundle version = 0.5.19\n\t\tactive count = 1\n";
-    NSString *failed = [[idle stringByReplacingOccurrencesOfString:@"not running" withString:@"spawn scheduled"]
-                        stringByAppendingString:@"\tlast exit code = 78: EX_CONFIG\n\tjob state = spawn failed\n"];
-    NSString *signingFailed = [failed stringByReplacingOccurrencesOfString:@"last exit code = 78: EX_CONFIG" withString:@"last exit reason = OS_REASON_CODESIGNING"];
-    assert(registrationAction(signingFailed, @"fixture", @"0.5.23") == ROCRefresh);
-    assert(registrationAction(failed, @"fixture", @"0.5.23") == ROCRefresh);
-    assert(registrationAction(failed, @"fixture", @"0.5.19") == ROCRefresh);
-    assert(registrationAction(idle, @"fixture", @"0.5.100") == ROCKeep);
-    assert(registrationAction(idle, @"fixture", @"0.5.19") == ROCKeep);
-    assert(registrationAction(failed, @"fixture", @"0.5.9") == ROCKeep);
-    assert(registrationAction(failed, @"other", @"0.5.23") == ROCKeep);
-    assert(registrationAction(nil, @"fixture", @"0.5.23") == ROCKeep);
-    NSString *active = [idle stringByReplacingOccurrencesOfString:@"not running" withString:@"running"];
-    assert(registrationAction(active, @"fixture", @"0.5.23") == ROCKeep);
-    assert(registrationAction(active, @"fixture", @"0.5.19") == ROCKeep);
-    assert(registrationAction([failed stringByReplacingOccurrencesOfString:@"count = 0" withString:@"count = 1"], @"fixture", @"0.5.23") == ROCDefer);
     FakeRegistration *service = [FakeRegistration new];
+    void (^noWait)(void) = ^{ assert(false); };
+    service.status = SMAppServiceStatusEnabled;
+    assert(runRegistrar((id)service, "status", noWait) == SMAppServiceStatusEnabled);
+    assert(runRegistrar((id)service, "refresh", noWait) == 4);
+    assert(runRegistrar((id)service, "enable", noWait) == SMAppServiceStatusEnabled);
+    assert(!service.removed && service.attempts == 0);
+    service.status = SMAppServiceStatusRequiresApproval;
+    assert(runRegistrar((id)service, "repair", noWait) == SMAppServiceStatusRequiresApproval);
+    assert(!service.removed && service.attempts == 0);
+
     NSError *error = nil;
     assert(unregisterForRepair((id)service, &error) && service.removed && !error);
     service.failure = [NSError errorWithDomain:NSPOSIXErrorDomain code:EPERM userInfo:nil];
@@ -65,6 +58,9 @@ static void testRegistration(void) {
     assert(!registerHelper((id)service, YES, ^{}, &error) && service.attempts == 6);
     assert(registerHelper((id)service, YES, ^{ service.failure = nil; }, &error));
     assert(service.attempts == 8 && service.status == SMAppServiceStatusEnabled && !error);
+    service.removed = NO;
+    assert(runRegistrar((id)service, "repair", noWait) == SMAppServiceStatusEnabled);
+    assert(service.removed && service.attempts == 9);
 }
 
 typedef struct {

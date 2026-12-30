@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.31
+
+- Keep the macOS charge daemon compatible with approved v0.5.30 installations. Release checks now verify the daemon code hashes and launch settings on Apple silicon and Intel.
+- A failed connection check leaves the registration in place. Only an explicit repair can replace it.
+
+### 中文
+
+- macOS 限充助手沿用 v0.5.30 已批准的后台服务。发布时核对 Apple 芯片和 Intel 版的服务代码哈希与启动配置。
+- 连接检查失败时保留已有注册，仅在手动修复时重新注册助手。
+
 ## 0.5.30
 
 - Preserve a working approved charging helper during upgrades and repair confirmed launch failures without repeating a charge write.

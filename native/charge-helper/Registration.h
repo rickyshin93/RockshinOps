@@ -1,29 +1,5 @@
 #import <ServiceManagement/ServiceManagement.h>
 
-// Only the top-level job fields describe this service. Nested endpoints also
-// report activity. Unknown launchctl formats must leave registration alone.
-typedef NS_ENUM(NSInteger, ROCRegistrationAction) { ROCKeep, ROCDefer, ROCRefresh };
-
-static ROCRegistrationAction registrationAction(NSString *job, NSString *identifier, NSString *version) {
-    NSArray<NSString *> *lines = [job componentsSeparatedByString:@"\n"];
-    if (![lines containsObject:[@"\tparent bundle identifier = " stringByAppendingString:identifier]]) return ROCKeep;
-    NSString *prefix = @"\tparent bundle version = ";
-    for (NSString *line in lines) {
-        if (![line hasPrefix:prefix]) continue;
-        NSString *previous = [line substringFromIndex:prefix.length];
-        if ([previous rangeOfString:@"^[0-9]+[.][0-9]+[.][0-9]+$" options:NSRegularExpressionSearch].location == NSNotFound) return ROCKeep;
-        NSComparisonResult order = [previous compare:version options:NSNumericSearch];
-        BOOL failed = [lines containsObject:@"\tjob state = spawn failed"] &&
-            ([lines containsObject:@"\tlast exit code = 78: EX_CONFIG"] ||
-             [lines containsObject:@"\tlast exit reason = OS_REASON_CODESIGNING"]);
-        if (!failed || order == NSOrderedDescending) return ROCKeep;
-        BOOL idle = [lines containsObject:@"\tactive count = 0"] &&
-            ([lines containsObject:@"\tstate = not running"] || [lines containsObject:@"\tstate = spawn scheduled"]);
-        return idle ? ROCRefresh : ROCDefer;
-    }
-    return ROCKeep;
-}
-
 static BOOL unregisterForRepair(SMAppService *service, NSError **error) {
     // unregisterAndReturnError can return while launchd is still removing the old job.
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
@@ -50,4 +26,29 @@ static BOOL registerHelper(SMAppService *service, BOOL repair, void (^waitForRem
     if (service.status != SMAppServiceStatusNotRegistered) return service.status == SMAppServiceStatusEnabled;
     *error = nil;
     return [service registerAndReturnError:error];
+}
+
+// Status is read-only. Replacing a registration can discard macOS approval,
+// so only an explicit repair may unregister an enabled service before setup.
+static int runRegistrar(SMAppService *service, const char *action, void (^waitForRemoval)(void)) {
+    SMAppServiceStatus current = service.status;
+    if (strcmp(action, "status") == 0) return (int)current;
+    BOOL enable = strcmp(action, "enable") == 0;
+    BOOL disable = strcmp(action, "disable") == 0;
+    BOOL repair = strcmp(action, "repair") == 0;
+    if (!enable && !disable && !repair) return 4;
+    if (repair && current != SMAppServiceStatusEnabled) return (int)current;
+    if (enable && (current == SMAppServiceStatusEnabled || current == SMAppServiceStatusRequiresApproval)) return (int)current;
+    if (disable && (current == SMAppServiceStatusNotRegistered || current == SMAppServiceStatusNotFound)) return (int)current;
+    NSError *error = nil;
+    if ((disable && ![service unregisterAndReturnError:&error]) || (repair && !unregisterForRepair(service, &error))) {
+        fprintf(stderr, "%s\n", error.description.UTF8String ?: "SMAppService.unregister");
+        return 4;
+    }
+    if ((enable || repair) && !registerHelper(service, repair, waitForRemoval, &error) &&
+        service.status != SMAppServiceStatusRequiresApproval) {
+        fprintf(stderr, "%s\n", error.description.UTF8String ?: "SMAppService.register");
+        return 4;
+    }
+    return (int)service.status;
 }

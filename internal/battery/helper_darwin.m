@@ -42,8 +42,7 @@ static NSInteger registrarStatus(NSString *action, NSString **failure) {
     NSData *data = [output.fileHandleForReading readDataToEndOfFile];
     [task waitUntilExit];
     NSInteger result = task.terminationStatus;
-    if (task.terminationReason == NSTaskTerminationReasonExit &&
-        ((result >= 0 && result <= 3) || (result == ROC_REGISTRAR_DEFERRED && [action isEqualToString:@"refresh"]))) return result;
+    if (task.terminationReason == NSTaskTerminationReasonExit && result >= 0 && result <= 3) return result;
     if (failure) *failure = [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease] ?: @"Charge registrar failed";
     return -1;
 }
@@ -153,8 +152,8 @@ static int probeService(NSString *service, int timeout) {
     return result;
 }
 
-// Never replay a write. A signed, read-only probe is the only operation that
-// may be repeated after launchd confirms the approved daemon cannot start.
+// Background probes and charge writes must never unregister an approved daemon.
+// Only the explicit setup, repair and removal actions may change registration.
 static int sendChargeXPC(xpc_object_t message, int timeout, int *uncertainKind) {
     if (uncertainKind) *uncertainKind = 0;
     if (scopedStatus(0) != SMAppServiceStatusEnabled) {
@@ -164,16 +163,6 @@ static int sendChargeXPC(xpc_object_t message, int timeout, int *uncertainKind) 
     }
     NSString *service = rocScopedChargeService();
     int result = probeService(service, timeout);
-    if (result == ROCOffline) {
-        NSArray *locations = NSSearchPathForDirectoriesInDomains(NSApplicationDirectory, NSLocalDomainMask | NSUserDomainMask, YES);
-        if (![locations containsObject:NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent]) return ROCOffline;
-        NSString *failure = nil;
-        NSInteger status = registrarStatus(@"refresh", &failure);
-        lastScopedCheck = 0;
-        if (failure) NSLog(@"Charge helper refresh: %@", failure);
-        if (status != SMAppServiceStatusEnabled) return ROCOffline;
-        result = probeService(service, timeout);
-    }
     if (!message) return result;
     if (result != ROCReady) return ROCOffline;
     return exchangeChargeXPC(service, message, timeout, uncertainKind);

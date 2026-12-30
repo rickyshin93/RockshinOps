@@ -1,10 +1,18 @@
 #!/bin/bash
 set -euo pipefail
-action=${1:?Pass build, resign or verify}
+action=${1:?Pass build, resign, verify or verify-release}
 app=${2:?Pass the path to RockshinOps.app}
 fingerprint=${3:?Pass a signing certificate fingerprint}
 [[ "$fingerprint" =~ ^[a-fA-F0-9]{40}$ ]] || { echo "Invalid helper signing identity" >&2; exit 1; }
 cd "$(dirname "$0")/.."
+# The registered service has its own version. A main app update must not
+# invalidate launchd's existing CDHash constraint for the approved daemon.
+helper_version=0.5.30
+release_check=false
+if [[ "$action" == verify-release ]]; then
+  release_check=true
+  action=verify
+fi
 id=dev.rockshinops.desktop.charge
 program="Contents/Library/LaunchServices/$id"
 binary="$app/$program"
@@ -57,7 +65,6 @@ info="$registrar/Contents/Info.plist"
 registrar_binary="$registrar/Contents/MacOS/registrar"
 
 if [[ "$action" == build ]]; then
-  version=$(/usr/bin/plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
   recheck=$(/usr/bin/plutil -extract chargeHelperRegistrationRecheckMs raw rockshinops.json)
   [[ "$recheck" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid charge helper registration interval" >&2; exit 1; }
   mkdir -p "$(dirname "$registrar_binary")" "$(dirname "$scoped_binary")" "$(dirname "$scoped_plist")"
@@ -70,8 +77,8 @@ if [[ "$action" == build ]]; then
 <key>CFBundleDisplayName</key><string>RockshinOps Battery Helper</string>
 <key>CFBundleExecutable</key><string>registrar</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>$version</string>
-<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>$helper_version</string>
+<key>CFBundleShortVersionString</key><string>$helper_version</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
 EOF
@@ -91,6 +98,7 @@ EOF
 EOF
 elif [[ ! -d "$registrar" ]]; then
   # The first helper-enabled release supports the legacy layout only.
+  [[ "$release_check" == false ]] || { echo "Missing release registrar" >&2; exit 1; }
   [[ "$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" == 0.5.0 ]] ||
     { echo "Missing charge registrar" >&2; exit 1; }
   exit 0
@@ -130,3 +138,26 @@ if [[ "$action" != verify ]]; then
 fi
 /usr/bin/codesign --verify --strict "-R=identifier \"$service\" and certificate leaf = H\"$fingerprint\"" "$scoped_binary"
 /usr/bin/codesign --verify --strict --deep "-R=identifier \"$scoped\" and certificate leaf = H\"$fingerprint\"" "$registrar"
+
+# Check both installer and update archive against the published helper.
+# Re-signing changes the CMS signature, so compare CodeDirectory hashes.
+if [[ "$release_check" == true ]]; then
+  case "$arch" in
+    arm64)
+      daemon_hash=a7b6199e17335ec376ac96ae42f2cecc6cd4fcd0
+      legacy_hash=25f2d182682442f876257a78adb441408a80c500 ;;
+    x86_64)
+      daemon_hash=62f5239b43c66d7c2613fd4cec1df93764227184
+      legacy_hash=d7af5936998d11c6589ff747f47a45263681660f ;;
+  esac
+  check_daemon() {
+    local executable=$1 expected=$2 config=$3 digest=$4
+    /usr/bin/codesign --verify --strict "-R=cdhash H\"$expected\"" "$executable" &&
+      [[ "$(/usr/bin/shasum -a 256 "$config" | cut -d' ' -f1)" == "$digest" ]] ||
+      { echo "Incompatible $arch charge helper $helper_version: $executable or $config changed" >&2; exit 1; }
+  }
+  check_daemon "$scoped_binary" "$daemon_hash" "$scoped_plist" 435b5ed63de5a5d40404fefe66860f17b9cae1ee4c3e0fc164f2fc0b79443fd5
+  check_daemon "$binary" "$legacy_hash" "$plist" 36cb8ca2b9075d9d5cdbe7bbbe28f20117cd0d345fecd7b5be570d55a922b6a3
+  [[ "$(/usr/bin/plutil -extract CFBundleVersion raw "$info")" == "$helper_version" ]] ||
+    { echo "Unexpected charge helper version, expected $helper_version" >&2; exit 1; }
+fi
