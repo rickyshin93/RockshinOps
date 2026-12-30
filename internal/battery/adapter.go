@@ -60,6 +60,7 @@ const (
 // Config holds timing and threshold configuration for the battery controller.
 type Config struct {
 	CustomMin                 int
+	ConfirmationSeconds       int
 	HelperCheckSeconds        int
 	MetricsIntervalSeconds    int
 	MachineInfoTimeoutSeconds int
@@ -92,6 +93,7 @@ type Care struct {
 	Helper            string           `json:"helper"`
 	HelperRecovery    bool             `json:"helperRecovery,omitempty"`
 	Pending           bool             `json:"pending"`
+	LimitRegistered   bool             `json:"limitRegistered,omitempty"`
 	OptimizedLimit    int              `json:"optimizedLimit,omitempty"`
 	Original          int              `json:"original"`
 	TopUpFrom         int              `json:"topUpFrom"`
@@ -134,6 +136,7 @@ type Adapter interface {
 	ReadBatteryMode(timeoutSeconds int) int
 	WriteBatteryMode(target, expected int) WriteResult
 	ReadActiveLimits(limit, timeoutSeconds int) (registered bool, optimized int)
+	ReloadChargePolicy() error
 	ReadMaximumCapacity(timeoutSeconds int) (int, error)
 	ReadAppEnergy(cfg AppEnergyConfig) ([]EnergyApp, error)
 	LowPowerActive() bool

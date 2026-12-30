@@ -25,6 +25,7 @@ type Config struct {
 	AppEnergy                       battery.AppEnergyConfig         `json:"appEnergy"`
 	BatteryHealthIntervalSeconds    int                             `json:"batteryHealthIntervalSeconds"`
 	ChargeHelperIdleSeconds         int                             `json:"chargeHelperIdleSeconds"`
+	ChargeConfirmationSeconds       int                             `json:"chargeConfirmationSeconds"`
 	CustomChargeMinimum             int                             `json:"customChargeMinimum"`
 	DefaultChargeManagement         bool                            `json:"defaultChargeManagement"`
 	DefaultDisplayKeys              bool                            `json:"defaultDisplayKeys"`
@@ -75,6 +76,7 @@ func (c Config) defaultPreferences() prefs.Preferences {
 func (c Config) batteryConfig() battery.Config {
 	return battery.Config{
 		CustomMin:                 c.CustomChargeMinimum,
+		ConfirmationSeconds:       c.ChargeConfirmationSeconds,
 		HelperCheckSeconds:        c.PowerAssertionIntervalSeconds,
 		MetricsIntervalSeconds:    c.MetricsIntervalSeconds,
 		MachineInfoTimeoutSeconds: c.MachineInfoTimeoutSeconds,
@@ -130,6 +132,9 @@ func parseConfig(data []byte) (Config, error) {
 	}
 	if c.ChargeHelperIdleSeconds < 1 || c.ChargeHelperIdleSeconds > 300 {
 		return c, fmt.Errorf("rockshinops.json: chargeHelperIdleSeconds must be between 1 and 300")
+	}
+	if c.ChargeConfirmationSeconds <= c.MetricsIntervalSeconds {
+		return c, fmt.Errorf("rockshinops.json: chargeConfirmationSeconds must exceed metricsIntervalSeconds")
 	}
 	if c.BatteryHealthIntervalSeconds <= 0 {
 		return c, fmt.Errorf("rockshinops.json: batteryHealthIntervalSeconds must be positive")

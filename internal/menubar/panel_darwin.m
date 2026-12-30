@@ -765,7 +765,7 @@ static BOOL MBMenuTrackingActive(NSInteger ownPanelWindowNumber) {
         [(self.darkTheme ? [NSColor colorWithWhite:1 alpha:0.14] : [NSColor colorWithWhite:0 alpha:0.08]) setFill];
         [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill];
     }
-    if (self.image && self.imagePosition == NSImageOnly) {
+    if (self.image) {
         NSImage *img = self.image;
         if (img.isTemplate) {
             NSColor *tint = self.darkTheme ? [NSColor colorWithWhite:1 alpha:0.9] : [NSColor colorWithWhite:0.08 alpha:0.88];
@@ -1022,9 +1022,10 @@ static BOOL MBMenuTrackingActive(NSInteger ownPanelWindowNumber) {
     if (btn.searchRow) {
         btn.image = img;
     } else if (img) {
+        // AppKit can reset imagePosition when setting even an empty title.
+        btn.title = @"";
         btn.image = img;
         btn.imagePosition = NSImageOnly;
-        btn.title = @"";
     } else {
         btn.image = nil;
         btn.imagePosition = NSNoImage;
@@ -1149,12 +1150,7 @@ static BOOL MBMenuTrackingActive(NSInteger ownPanelWindowNumber) {
 
     for (MBItemButton *button in self.panelButtons) {
         if ((uint32_t)button.tag == wid && button.itemPID == pid) {
-            button.image = img;
-            if (!button.searchRow) {
-                button.imagePosition = NSImageOnly;
-                button.title = @"";
-            }
-            button.needsDisplay = YES;
+            [self applyImage:img itemName:button.toolTip toButton:button];
         }
     }
 }
@@ -1822,9 +1818,7 @@ static BOOL MBMenuTrackingActive(NSInteger ownPanelWindowNumber) {
         CGFloat imgW = img && img.size.width > 0 ? MIN(64, MAX(24, ceil(img.size.width * MBOverflowIconSize / MAX(1.0, img.size.height)) + 10)) : 32;
         MBItemButton *btn = [[MBItemButton alloc] initWithFrame:NSMakeRect(x, 6, imgW, btnH)];
         btn.bordered = NO;
-        btn.imagePosition = img ? NSImageOnly : NSNoImage;
-        btn.image = img;
-        if (!img) btn.title = [[item[@"name"] ?: @"?" substringToIndex:MIN((NSUInteger)2, [item[@"name"] length])] uppercaseString];
+        [self applyImage:img itemName:item[@"name"] toButton:btn];
         btn.toolTip = item[@"name"] ?: @"";
         btn.tag = [item[@"id"] integerValue];
         btn.itemPID = [item[@"pid"] intValue];

@@ -9,6 +9,7 @@ function runLimitJXA(opts: {
   argv: string[];
   initialMode: number;
   initialLimit: number;
+  resumedLimit?: number;
   initialPrefs: Record<string, number>;
   onApply?: (state: {
     mode: number;
@@ -39,8 +40,8 @@ function runLimitJXA(opts: {
       errRef[0] = null;
       state.calls.push("enableMCL");
       state.mode = 1;
-      state.limit = 80;
-      state.prefs = { MCLFeatureState: 1, mclLimitValue: 80 };
+      state.limit = opts.resumedLimit ?? 80;
+      state.prefs = { MCLFeatureState: 1, mclLimitValue: state.limit };
       return true;
     },
     disableMCL(errRef: any[]) {
@@ -116,6 +117,15 @@ function runLimitJXA(opts: {
   const result = run(opts.argv);
   return { result, state };
 }
+
+test("resuming an already restored custom target does not overwrite it", () => {
+  const { result, state } = runLimitJXA({
+    argv: ["75", "100", "3"], initialMode: 3, initialLimit: 100,
+    initialPrefs: { MCLFeatureState: 3, mclLimitValue: 75 }, resumedLimit: 75,
+  });
+  expect(result).toBe("ok");
+  expect(state.calls).toEqual(["enableMCL"]);
+});
 
 describe("limit.jxa rollback safety (R8-P1-09)", () => {
   test("does not roll back when external tool changes saved prefs before timeout", () => {

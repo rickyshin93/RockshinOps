@@ -161,7 +161,10 @@ func (f *fakePowerAdapter) WriteBatteryMode(target, expected int) battery.WriteR
 	return battery.WriteSaved
 }
 
-func (f *fakePowerAdapter) ReadActiveLimits(int, int) (bool, int) { return false, 0 }
+func (f *fakePowerAdapter) ReadActiveLimits(limit, _ int) (bool, int) {
+	return f.state.Limit == limit, 0
+}
+func (f *fakePowerAdapter) ReloadChargePolicy() error { return nil }
 
 func (f *fakePowerAdapter) ReadMaximumCapacity(int) (int, error) {
 	return f.capacity, f.capacityErr

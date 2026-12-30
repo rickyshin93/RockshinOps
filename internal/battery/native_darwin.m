@@ -7,6 +7,10 @@
 
 extern void rockshin_power_source_changed(void);
 
+uint32_t roc_reload_charge_policy(void) {
+    return notify_post("com.apple.smartcharging.defaultschanged");
+}
+
 uint32_t roc_watch_power_source(int *token) {
     return notify_register_dispatch(kIOPSNotifyPowerSource, token,
         dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(int unused) {

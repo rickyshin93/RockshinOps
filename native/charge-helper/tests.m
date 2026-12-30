@@ -8,9 +8,20 @@
 @interface FakeRegistration : NSObject
 @property BOOL removed;
 @property NSError *failure;
+@property SMAppServiceStatus status;
+@property int attempts;
 @end
 
 @implementation FakeRegistration
+- (BOOL)registerAndReturnError:(NSError **)error {
+    self.attempts++;
+    if (self.failure) {
+        *error = self.failure;
+        return NO;
+    }
+    self.status = SMAppServiceStatusEnabled;
+    return YES;
+}
 - (void)unregisterWithCompletionHandler:(void (^)(NSError *))handler {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
         self.removed = !self.failure;
@@ -26,13 +37,13 @@ static void testRegistration(void) {
                         stringByAppendingString:@"\tlast exit code = 78: EX_CONFIG\n\tjob state = spawn failed\n"];
     assert(registrationAction(failed, @"fixture", @"0.5.23") == ROCRefresh);
     assert(registrationAction(failed, @"fixture", @"0.5.19") == ROCRefresh);
-    assert(registrationAction(idle, @"fixture", @"0.5.100") == ROCRefresh);
+    assert(registrationAction(idle, @"fixture", @"0.5.100") == ROCKeep);
     assert(registrationAction(idle, @"fixture", @"0.5.19") == ROCKeep);
     assert(registrationAction(failed, @"fixture", @"0.5.9") == ROCKeep);
     assert(registrationAction(failed, @"other", @"0.5.23") == ROCKeep);
     assert(registrationAction(nil, @"fixture", @"0.5.23") == ROCKeep);
     NSString *active = [idle stringByReplacingOccurrencesOfString:@"not running" withString:@"running"];
-    assert(registrationAction(active, @"fixture", @"0.5.23") == ROCDefer);
+    assert(registrationAction(active, @"fixture", @"0.5.23") == ROCKeep);
     assert(registrationAction(active, @"fixture", @"0.5.19") == ROCKeep);
     assert(registrationAction([failed stringByReplacingOccurrencesOfString:@"count = 0" withString:@"count = 1"], @"fixture", @"0.5.23") == ROCDefer);
     FakeRegistration *service = [FakeRegistration new];
@@ -40,6 +51,18 @@ static void testRegistration(void) {
     assert(unregisterForRepair((id)service, &error) && service.removed && !error);
     service.failure = [NSError errorWithDomain:NSPOSIXErrorDomain code:EPERM userInfo:nil];
     assert(!unregisterForRepair((id)service, &error) && !service.removed && error == service.failure);
+    assert(!registerHelper((id)service, YES, ^{ assert(false); }, &error));
+    service.failure = [NSError errorWithDomain:SMAppServiceErrorDomain code:EPERM userInfo:nil];
+    assert(!registerHelper((id)service, NO, ^{ assert(false); }, &error));
+    service.status = SMAppServiceStatusRequiresApproval;
+    assert(!registerHelper((id)service, YES, ^{ assert(false); }, &error));
+    service.status = SMAppServiceStatusNotRegistered;
+    assert(!registerHelper((id)service, YES, ^{ service.status = SMAppServiceStatusRequiresApproval; }, &error));
+    assert(service.attempts == 4);
+    service.status = SMAppServiceStatusNotRegistered;
+    assert(!registerHelper((id)service, YES, ^{}, &error) && service.attempts == 6);
+    assert(registerHelper((id)service, YES, ^{ service.failure = nil; }, &error));
+    assert(service.attempts == 8 && service.status == SMAppServiceStatusEnabled && !error);
 }
 
 typedef struct {
@@ -312,6 +335,7 @@ static void testSMC(void) {
 
 @interface FakeClient : NSObject
 @property int mode, limit;
+@property int resumedLimit;
 @property NSDictionary *prefs;
 @property BOOL failWrite, externalChange, failModeReadAfterDisable;
 @property int writes, disableCalls;
@@ -329,9 +353,9 @@ static void testSMC(void) {
 }
 - (unsigned char)getMCLLimitWithError:(NSError **)error { return self.limit; }
 - (BOOL)enableMCL:(NSError **)error {
+    self.limit = self.mode == 3 && self.resumedLimit ? self.resumedLimit : 80;
     self.mode = 1;
-    self.limit = 80;
-    self.prefs = @{@"MCLFeatureState": @1, @"mclLimitValue": @80};
+    self.prefs = @{@"MCLFeatureState": @1, @"mclLimitValue": @(self.limit)};
     return YES;
 }
 - (BOOL)disableMCL:(NSError **)error { self.disableCalls++; self.mode = 0; self.limit = 100; return YES; }
@@ -430,6 +454,15 @@ int main(void) {
         assert(rocDecode(msg, &decoded));
         xpc_dictionary_set_string(msg, "command", "forbidden");
         assert(!rocDecode(msg, &decoded));
+
+        FakeClient *resume = [FakeClient new];
+        resume.prefs = @{@"MCLFeatureState": @3, @"mclLimitValue": @75};
+        resume.resumedLimit = 75;
+        [resume temporarilyDisableMCL:NULL];
+        resume.failModeReadAfterDisable = YES;
+        assert([resume apply:75 from:100 mode:3] == ROCPreconditionFailed && resume.mode == 3);
+        resume.failModeReadAfterDisable = NO;
+        assert([resume apply:75 from:100 mode:3] == ROCSaved && resume.limit == 75 && resume.writes == 0);
 
         FakeClient *client = [FakeClient new];
         client.limit = 100;

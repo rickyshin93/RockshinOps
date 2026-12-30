@@ -180,6 +180,7 @@ export interface Care {
   helper: string;
   helperRecovery?: boolean;
   pending: boolean;
+  limitRegistered?: boolean;
   optimizedLimit?: number;
   original: number;
   topUpFrom: number;

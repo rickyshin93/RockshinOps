@@ -83,8 +83,12 @@ static ROCChargeResult rocSetLimit(ROCChargeRequest request, id<ROCChargeClient>
     if (error || !levels.count || [levels containsObject:@(request.target)]) return ROCUnsupported;
     NSDictionary *previous = readPrefs();
     if (!previous) return ROCPreconditionFailed;
-    if ([client isMCLCurrentlyEnabled:&error] != (NSUInteger)request.mode || error ||
-        [client getMCLLimitWithError:&error] != request.expected || error) return ROCChanged;
+    NSUInteger currentMode = [client isMCLCurrentlyEnabled:&error];
+    if (error) return ROCPreconditionFailed;
+    if (currentMode != (NSUInteger)request.mode) return ROCChanged;
+    int currentLimit = [client getMCLLimitWithError:&error];
+    if (error) return ROCPreconditionFailed;
+    if (currentLimit != request.expected) return ROCChanged;
     if (request.mode == 1 && ([previous[@"MCLFeatureState"] intValue] != 1 ||
         [previous[@"mclLimitValue"] intValue] != request.expected)) return ROCChanged;
 
@@ -97,12 +101,15 @@ static ROCChargeResult rocSetLimit(ROCChargeRequest request, id<ROCChargeClient>
     BOOL enabling = request.mode != 1;
     if (enabling) {
         if (![client enableMCL:&error] || error) return ROCFailed;
-        // PowerUI queues an initial 80% write. It must land before the custom limit.
+        // Wait for the initial 80% write unless ending a temporary override
+        // has already restored the target in both PowerUI and preferences.
         BOOL ready = NO;
         for (int i = 0; i < 20; i++) {
             [NSThread sleepForTimeInterval:0.1];
             int savedNow = 0;
-            if (rocActiveLimit(client) == 80 && readSavedLimit(&savedNow) && savedNow == 80) { ready = YES; break; }
+            int active = rocActiveLimit(client);
+            if (request.mode == 3 && active == request.target && readSavedLimit(&savedNow) && savedNow == active) return ROCSaved;
+            if (active == 80 && readSavedLimit(&savedNow) && savedNow == 80) { ready = YES; break; }
         }
         if (!ready) {
             // Restore a partial enable only if BOTH live active state and saved prefs are still ours.

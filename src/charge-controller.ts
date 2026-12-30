@@ -16,8 +16,17 @@ export function receiveChargePolicy(state: BatteryCareState, care: BatteryCare |
   }
   if (state.care?.managementEnabled && care && !care.managementEnabled) state.chargeError = "";
   if (state.care?.helperRecovery && care && !care.helperRecovery) state.chargeError = "";
+  if (state.care?.topUpFrom && care?.limit === state.care.topUpFrom && !care.temporary) state.chargeError = "";
+  const apply = state.afterHelperApproval;
+  const unchanged = state.chargeDraft != null && !state.paused && !state.chargeBusy &&
+    !state.chargeError && !care?.error && state.care?.backend === care?.backend;
+  if (apply && (!unchanged || care?.helper !== "approval")) {
+    state.afterHelperApproval = undefined;
+    if (!unchanged || care?.helper !== "enabled") state.chargeDraft = undefined;
+  }
   state.care = care;
   state.careReadError = error;
+  if (unchanged && care?.helper === "enabled") apply?.();
 }
 
 export function syncChargeInputs(root: HTMLElement) {
@@ -32,6 +41,7 @@ export function bindChargeControls(root: HTMLElement, state: BatteryCareState, r
     if (state.care.helperRecovery && action !== "setup") return;
     if ((state.care.conflict || state.paused) && action !== "setup" && action !== "remove") return;
     const expected = state.care.limit;
+    state.afterHelperApproval = undefined;
     if (action !== "setup") state.chargeDraft = undefined;
     if (action === "limit" && limit === expected) { render(); return; }
     // Retain the submitted marker until the post-write sample is ready.
@@ -52,6 +62,9 @@ export function bindChargeControls(root: HTMLElement, state: BatteryCareState, r
     await read(true);
     state.chargeBusy = false;
     state.writingLimit = undefined;
+    if (action === "setup" && !state.chargeError && state.care?.helper === "approval" && state.chargeDraft != null) {
+      state.afterHelperApproval = applyDraft;
+    }
     if (state.applyWhenIdle || (action === "setup" && !state.chargeError && state.care?.helper === "enabled")) {
       state.applyWhenIdle = false;
       applyDraft();
@@ -74,6 +87,7 @@ export function bindChargeControls(root: HTMLElement, state: BatteryCareState, r
     const field = event.target as HTMLInputElement;
     const kind = field.dataset.chargeInput;
     if (!kind || !state.care || (event as InputEvent).isComposing) return;
+    state.afterHelperApproval = undefined;
     state.applyWhenIdle = false;
     state.chargeDraft = kind === "slider" && !state.care.customMin
       ? String(state.care.levels[Number(field.value)]) : field.value;
@@ -104,6 +118,7 @@ export function bindChargeControls(root: HTMLElement, state: BatteryCareState, r
     if (action === "limit") {
       const target = Number(button.dataset.limit);
       if (state.care && needsChargeHelper(state.care, target)) {
+        state.afterHelperApproval = undefined;
         state.chargeDraft = String(target);
         state.chargeError = "";
         render();

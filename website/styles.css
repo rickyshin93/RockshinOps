@@ -45,14 +45,13 @@ h1, h2, .lede, .section-head p { text-wrap: balance; }
 .nav-inner { display: flex; align-items: center; justify-content: space-between; height: 100%; max-width: var(--page); margin: 0 auto; padding: 0 var(--gutter); }
 .brand { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 15px; font-weight: 600; }
 .brand:hover { text-decoration: none; }
-.brand img { border-radius: 6px; }
 .nav nav { display: flex; gap: 28px; }
 .nav nav a { color: var(--ink-soft); font-size: 13px; }
 .nav nav a:hover { color: var(--ink); text-decoration: none; }
 
 /* Hero */
 .hero { padding: 88px var(--gutter) 0; text-align: center; }
-.hero-icon { width: 88px; margin: 0 auto 28px; filter: drop-shadow(0 8px 20px rgb(0 0 0 / .14)); }
+.hero-icon { width: 88px; margin: 0 auto 28px; }
 h1 { font-size: clamp(40px, 7vw, 80px); font-weight: 700; line-height: 1.05; letter-spacing: -.03em; }
 .lede { max-width: 660px; margin: 24px auto 0; color: var(--muted); font-size: clamp(19px, 2.2vw, 22px); line-height: 1.42; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 16px 32px; margin-top: 36px; }

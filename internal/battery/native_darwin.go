@@ -9,6 +9,7 @@ package battery
 #include <stdbool.h>
 #include "../../native/charge-helper/Result.h"
 uint32_t roc_watch_power_source(int *token);
+uint32_t roc_reload_charge_policy(void);
 char *roc_read_charge(int *limit, int *mode, int *levels);
 char *roc_write_charge(int limit, int temporary, int expectedLimit, int expectedMode, bool *changed, bool *uncertain);
 int roc_custom_charge_supported(void);
@@ -227,6 +228,13 @@ func (a *darwinAdapter) WriteBatteryMode(target, expected int) WriteResult {
 	default:
 		return WriteFailed
 	}
+}
+
+func (a *darwinAdapter) ReloadChargePolicy() error {
+	if status := C.roc_reload_charge_policy(); status != C.NOTIFY_STATUS_OK {
+		return fmt.Errorf("notify_post: %d", status)
+	}
+	return nil
 }
 
 func (a *darwinAdapter) ReadActiveLimits(limit, timeoutSeconds int) (bool, int) {

@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"rockshinops/internal/localization"
@@ -99,13 +100,15 @@ type Controller struct {
 	enabled           bool
 	closed            bool
 	restoreError      string
-	// topUpEndError is the restoreError from an automatic Top Up end blocked by the helper; later
-	// samples retry while it is still the displayed error, so repairing the helper ends Top Up.
-	topUpEndError  string
-	checkedAt      time.Time
-	checkedLimit   int
-	registered     bool
-	optimizedLimit int
+	// A full/unplugged sample can arrive while an interactive operation holds mu.
+	topUpEnded       atomic.Bool
+	topUpAutoBlocked bool
+	onBattery        atomic.Bool
+	checkedAt        time.Time
+	checkedLimit     int
+	registered       bool
+	optimizedLimit   int
+	confirmation     limitConfirmation
 
 	capacityMu    sync.Mutex
 	capacityAt    time.Time
@@ -388,14 +391,18 @@ func (c *Controller) chargePolicyLocked(b metrics.Battery) Care {
 	if err == nil && c.recoveringHelperWriteLocked() {
 		err = c.reclaimSessionLocked(&st)
 	}
-	custom := st.Custom(st.Limit)
+	checkLimit := st.Backend == BackendPowerUI && st.Limit < 100 && (st.Custom(st.Limit) || st.Limit == c.applied)
 	if err == nil && !st.IsSMC() && !st.Temporary && b.ExternalPower &&
-		(custom || (!b.Charging && b.Percent < float64(st.Limit))) {
+		(checkLimit || (!b.Charging && b.Percent < float64(st.Limit))) {
 		registered, optimized := c.activeLimitsLocked(st.Limit)
-		st.Pending = custom && !registered
+		st.LimitRegistered = checkLimit && registered
+		st.Pending = checkLimit && (!registered || chargingAtLimit(st.Limit, b))
+		if st.Pending && st.Error == "" && !st.Conflict && st.Limit == c.applied {
+			st.Error = c.confirmation.message(c.cfg.ConfirmationSeconds)
+		}
 		st.OptimizedLimit = optimized
 	} else {
-		st.Pending = err == nil && !st.IsSMC() && custom
+		st.Pending = err == nil && !st.Temporary && checkLimit
 		c.checkedLimit = 0
 	}
 	st.ManagementEnabled = true
@@ -436,6 +443,7 @@ func (c *Controller) ControlCharge(action string, limit, expected int, b metrics
 	if c.recoveringHelperWriteLocked() {
 		return errors.New(localization.T("限充助手仍在处理上一次请求，请稍后再试。"))
 	}
+	returnTarget := c.topUpFrom
 	st, err := c.readForChangeLocked(0)
 	if err != nil {
 		return err
@@ -443,20 +451,11 @@ func (c *Controller) ControlCharge(action string, limit, expected int, b metrics
 	if st.ExternalInhibit {
 		return errors.New(externalInhibitMessage())
 	}
+	if action == "cancel" && expected == 100 && returnTarget != 0 && !st.Temporary && st.Limit == returnTarget {
+		return nil // macOS already resumed while the panel was open.
+	}
 	if st.Limit != expected || (st.Temporary && c.topUpFrom == 0) {
 		return errors.New(localization.T("系统充电策略已变化，请核对后重试。"))
-	}
-	set := func(limit, topUpFrom int) error {
-		if err := c.applyLocked(st, limit, topUpFrom, b.Percent); err != nil {
-			return err
-		}
-		if err := c.rememberLimitLocked(st.Backend); err != nil {
-			if c.original == 0 && c.applied == 0 {
-				c.pendingClearSaved = true
-			}
-			return err
-		}
-		return nil
 	}
 	switch action {
 	case "authorize":
@@ -469,26 +468,41 @@ func (c *Controller) ControlCharge(action string, limit, expected int, b metrics
 			break
 		}
 		st.Helper = "manual"
-		return set(limit, 0)
+		return c.setLimitLocked(st, limit, 0, b.Percent)
 	case "limit":
 		if st.Temporary || (limit == st.Limit && !(st.Backend == BackendSMCInhibit && st.Inhibited && limit == 100)) {
 			break
 		}
-		return set(limit, 0)
+		return c.setLimitLocked(st, limit, 0, b.Percent)
 	case "topUp":
 		if !st.Temporary && st.Limit < 100 && b.ExternalPower && b.Percent < 100 {
-			return set(100, st.Limit)
+			c.topUpEnded.Store(false)
+			return c.setLimitLocked(st, 100, st.Limit, b.Percent)
 		}
 	case "cancel":
 		if c.topUpFrom != 0 {
-			return set(c.topUpFrom, 0)
+			return c.setLimitLocked(st, c.topUpFrom, 0, b.Percent)
 		}
 	case "restore":
 		if c.original != 0 {
-			return set(c.original, 0)
+			return c.setLimitLocked(st, c.original, 0, b.Percent)
 		}
 	}
 	return errors.New(localization.T("当前无法执行此充电操作。"))
+}
+
+func (c *Controller) setLimitLocked(st Care, limit, topUpFrom int, percent float64) error {
+	if err := c.applyLocked(st, limit, topUpFrom, percent); err != nil {
+		if c.topUpFrom != 0 && errors.Is(err, ErrWriteUncertain) {
+			c.topUpAutoBlocked = true
+		}
+		return err
+	}
+	err := c.rememberLimitLocked(st.Backend)
+	if err != nil && c.original == 0 && c.applied == 0 {
+		c.pendingClearSaved = true
+	}
+	return err
 }
 
 // ConfigureHelper enables, repairs, or disables the privileged charge helper daemon.
@@ -517,7 +531,7 @@ func (c *Controller) ConfigureHelper(enable bool, b metrics.Battery) error {
 			return err
 		}
 		active := c.original != 0 && c.applied != 0 && (c.applied != c.original || c.topUpFrom != 0)
-		if active && (st.NeedsHelper(c.applied) || st.NeedsHelper(c.original)) {
+		if active && (st.NeedsHelper(c.applied) || st.NeedsHelper(c.original) || st.NeedsHelper(c.topUpFrom)) {
 			return errors.New(localization.T("移除限充助手前，请先点击「恢复原值」。"))
 		}
 	}
@@ -570,6 +584,14 @@ func (c *Controller) SetLowPower(enable bool, b metrics.Battery) (string, error)
 // Sample runs periodic battery policy maintenance without blocking monitoring if a user
 // authorization dialog holds the controller lock.
 func (c *Controller) Sample(b metrics.Battery, notify bool) int {
+	if b.Present && b.Error == "" {
+		if !b.ExternalPower {
+			c.onBattery.Store(true)
+		}
+		if !b.ExternalPower || b.Percent >= 100 {
+			c.topUpEnded.Store(true)
+		}
+	}
 	if !c.mu.TryLock() {
 		return 0
 	}
@@ -580,30 +602,44 @@ func (c *Controller) Sample(b metrics.Battery, notify bool) int {
 	if !c.enabled || c.closed || b.Error != "" || !b.Present {
 		return 0
 	}
-	endTopUp := c.topUpFrom != 0 && (!b.ExternalPower || b.Percent >= 100)
+	reconnected := b.ExternalPower && c.onBattery.Swap(false)
+	if !b.ExternalPower || reconnected {
+		c.resetConfirmationLocked()
+	}
 	// pendingClearSaved keeps sampling so readLocked retries clearing a released session record.
 	if !c.resumePending && !c.pendingSaveLimit && !c.pendingClearSaved && c.applied == 0 && c.uncertain == nil && !(notify && b.ExternalPower) {
 		return 0
 	}
-	st, err := c.readLocked(0)
+	// An offline result is cached across ordinary samples. On reconnect, give
+	// a registered helper one fresh probe before reading the policy for resume.
+	if reconnected && (c.topUpFrom != 0 || c.resumePending) && !c.helperWritePendingLocked() &&
+		c.helper.health == "offline" && c.helper.status(0, 0) == "offline" {
+		c.helper.probe(max(1, c.cfg.MachineInfoTimeoutSeconds))
+	}
+	probeSeconds := 0
+	if c.handoffBackend != "" || c.helper.recheckDue(c.cfg.HelperCheckSeconds) {
+		probeSeconds = max(1, c.cfg.MachineInfoTimeoutSeconds)
+	}
+	st, err := c.readLocked(probeSeconds)
 	if err == nil && c.resumePending {
 		// Defer startup replay during an external hold, but still reconcile interrupted writes.
 		if st.ExternalInhibit && !c.recoveringHelperWriteLocked() {
 			return 0
 		}
 		if err := c.resumeLimitLocked(st, &b); err != nil {
-			c.restoreError = err.Error()
-			log.Printf("resume battery charge limit: %v", err)
+			if c.restoreError != err.Error() {
+				c.restoreError = err.Error()
+				log.Printf("resume battery charge limit: %v", err)
+			}
 			return 0
 		}
-		if c.topUpFrom == 0 || (b.ExternalPower && b.Percent < 100) {
+		if c.topUpFrom == 0 || !c.topUpEnded.Load() {
 			if c.applied != 0 {
-				return c.applied
+				return c.confirmLimitLocked(st, b, c.applied)
 			}
 			return st.Limit
 		}
 		// R12-P1-A: Reclaimed an active Top Up while already unplugged or at 100%; end it immediately.
-		endTopUp = true
 		st, err = c.readLocked(0)
 	}
 	if err == nil && c.pendingSaveLimit && c.applied != 0 {
@@ -616,26 +652,36 @@ func (c *Controller) Sample(b metrics.Battery, notify bool) int {
 			c.restoreError = ""
 		}
 	}
-	endAttempted, endRetryable := false, false
-	if err == nil && endTopUp && c.topUpFrom != 0 && (c.restoreError == "" || c.restoreError == c.topUpEndError) {
-		if st.NeedsHelper(c.topUpFrom) && st.Helper != "enabled" {
+	if err == nil && st.ExternalInhibit {
+		return 0
+	}
+	endTopUp := c.topUpFrom != 0 && c.topUpEnded.Load() && !c.topUpAutoBlocked && !c.partialWrite
+	if err == nil && endTopUp {
+		if st.Conflict {
+			return 0
+		}
+		target := c.topUpFrom
+		if st.NeedsHelper(target) && st.Helper != "enabled" {
 			// macOS owns the temporary override. Never request authorization from a timer.
-			err = errors.New(localization.T("系统尚未恢复自定义上限，请点击「恢复限充」。"))
-			endAttempted, endRetryable = true, true
+			switch st.Helper {
+			case "manual":
+				err = errors.New(localization.T("系统尚未恢复自定义上限，请点击「恢复限充」。"))
+			case "offline":
+				err = errors.New(localization.T("限充助手无法连接"))
+			default:
+				err = errors.New(localization.T("限充助手未启用，无法维持充电上限。"))
+			}
 		} else {
-			err = c.applyLocked(st, c.topUpFrom, 0, b.Percent)
-			// Only a helper outage is retried by later samples once the helper is back.
-			endAttempted, endRetryable = true, errors.Is(err, ErrHelperOffline)
-			if err == nil {
-				err = c.rememberLimitLocked(st.Backend)
-				if err != nil && c.original == 0 && c.applied == 0 {
-					c.pendingClearSaved = true
-				}
+			err = c.setLimitLocked(st, target, 0, b.Percent)
+			if err != nil && c.topUpFrom != 0 && !errors.Is(err, ErrHelperOffline) {
+				// A rejected write requires an explicit retry.
+				c.topUpAutoBlocked = true
+			}
+			if err == nil && b.Percent < 100 {
+				// Preserve the full-charge alert on the sample that reached 100%.
+				st.Limit = target
 			}
 		}
-	} else if err == nil && st.ExternalInhibit {
-		// Neither maintain the limit nor announce it as reached while another switch holds charging.
-		return 0
 	} else if err == nil && st.Backend == BackendSMCInhibit && c.applied > 0 && c.applied < 100 && c.topUpFrom == 0 {
 		resumeAt := max(1, c.applied-smcInhibitHysteresis)
 		want := st.Inhibited
@@ -706,20 +752,13 @@ func (c *Controller) Sample(b metrics.Battery, notify bool) int {
 		}
 	}
 	if err != nil {
-		// A read failure while a helper-blocked end is pending keeps that retryable error.
-		if endTopUp && (c.restoreError == "" || (endAttempted && c.restoreError == c.topUpEndError)) {
-			if c.restoreError != err.Error() {
-				log.Printf("restore battery charge limit: %v", err)
-			}
+		if endTopUp && c.restoreError != err.Error() {
+			log.Printf("restore battery charge limit: %v", err)
 			c.restoreError = err.Error()
-			c.topUpEndError = ""
-			if endRetryable {
-				c.topUpEndError = c.restoreError
-			}
 		}
 		return 0
 	}
-	return st.Limit
+	return c.confirmLimitLocked(st, b, st.Limit)
 }
 
 // Finish ends the live session on quit, either handing it off to an installed update
@@ -1181,7 +1220,8 @@ func (c *Controller) readLocked(probeSeconds int) (Care, error) {
 }
 
 func (c *Controller) recordLocked(limit, topUpFrom int) {
-	c.checkedLimit = 0
+	c.resetConfirmationLocked()
+	c.topUpAutoBlocked = false
 	c.applied, c.topUpFrom, c.restoreError = limit, topUpFrom, ""
 	c.partialWrite = false
 	if limit == 0 || (limit == c.original && topUpFrom == 0) {
@@ -1374,6 +1414,7 @@ func (c *Controller) resumeLimitLocked(st Care, sample *metrics.Battery) error {
 	if st.Backend != saved.Backend || st.Temporary || st.Conflict ||
 		!st.Supports(saved.Original) || !st.Supports(saved.Limit) || saved.Original == saved.Limit ||
 		(st.Limit != saved.Original && st.Limit != saved.Limit) {
+		c.restoreError = ""
 		if err := c.saveLimitLocked(savedLimit{}); err != nil {
 			c.pendingClearSaved = true
 			return err
@@ -1429,6 +1470,7 @@ func (c *Controller) resumeLimitLocked(st Care, sample *metrics.Battery) error {
 		// we crashed while owning it. Clean-quit records (Restored==true) and legacy v0 records
 		// lacking Restored metadata MUST NOT hijack an external limit!
 		if saved.Restored || saved.Version < savedLimitSchemaV2 {
+			c.restoreError = ""
 			if err := c.saveLimitLocked(savedLimit{}); err != nil {
 				c.pendingClearSaved = true
 				return err
@@ -1450,7 +1492,10 @@ func (c *Controller) resumeLimitLocked(st Care, sample *metrics.Battery) error {
 		// Registration can outlive the installed daemon across an app upgrade.
 		// A failed read-only probe must not become a timed-out hardware write.
 		if st.Helper != "enabled" || c.helper.status(0, max(1, c.cfg.MachineInfoTimeoutSeconds)) != "enabled" {
-			return fmt.Errorf(localization.T("未能恢复 %d%% 的充电上限，请检查限充助手后重新设置。"), saved.Limit)
+			// Nothing was submitted. Revalidate the baseline on subsequent
+			// samples so later approval can resume without restarting the app.
+			c.resumePending = !saved.InFlight
+			return fmt.Errorf(localization.T("未能恢复 %d%% 的充电上限，请检查限充助手。"), saved.Limit)
 		}
 	}
 	if err := c.applyLocked(st, saved.Limit, 0, sample.Percent); err != nil {
@@ -1639,6 +1684,18 @@ func (c *Controller) applyLockedWithIntent(st Care, limit, topUpFrom int, percen
 		preSaved = true
 	}
 	if err := c.writeChargeLocked(st, limit, topUpFrom != 0); err != nil {
+		if errors.Is(err, ErrPolicyChanged) && st.Backend == BackendPowerUI && st.Temporary && c.topUpFrom == limit {
+			// PowerUI may restore the limit between our read and the helper's
+			// expected-mode check. Reconcile before releasing the return target.
+			actual, readErr := c.readLocked(0)
+			if readErr != nil {
+				return errors.Join(err, readErr)
+			}
+			if !actual.Temporary && actual.Limit == limit && actual.Backend == st.Backend {
+				return nil
+			}
+			return err
+		}
 		// R6-P1-03 / R8-P1-06 / R8-P1-07 / R8-P1-11: Distinguish definitive rejections, policy-changed
 		// ownership release, partial dirty writes, and timed-out in-flight helper calls.
 		if errors.Is(err, ErrPolicyChanged) && c.applied != 0 {

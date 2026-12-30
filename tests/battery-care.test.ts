@@ -159,6 +159,17 @@ test("readback keeps queued edits but a change in the other window cancels stale
   expect(state.care?.limit).toBe(75);
 });
 
+test("delayed approval never applies a stale or canceled target", () => {
+  const care = { managementEnabled: true, backend: "powerui", helper: "approval", limit: 75, levels: [80, 100] } as BatteryCare;
+  for (const change of [{ limit: 74 }, { conflict: true }, { temporary: true }, { helperRecovery: true }, { backend: "smc-firmware" }, { error: "read failed" }, { helper: "off" }]) {
+    const state = { care, chargeDraft: "78", afterHelperApproval: () => { throw Error("stale write"); } } as ChargePanelState;
+    receiveChargePolicy(state, { ...care, helper: "enabled", ...change });
+    expect(state.chargeDraft).toBeUndefined();
+    expect(state.afterHelperApproval).toBeUndefined();
+    receiveChargePolicy(state, { ...care, helper: "enabled" });
+  }
+});
+
 test("89% remains the user's limit during a delayed restart or an active macOS hold at 80%", () => {
   const state = {
     snapshot: { battery: { externalPower: true, charging: false, percent: 73, watts: -21.29 } },
@@ -200,6 +211,28 @@ test("an accepted limit does not imply charging has stopped", () => {
   state.care!.pending = false;
   state.snapshot.battery.charging = false;
   expect(chargeControls(state)).not.toContain(hint);
+});
+
+test("the panel and Energy distinguish policy readback from an actual stop", () => {
+  const state = {
+    snapshot: { battery: { externalPower: true, charging: true, percent: 76 } },
+    care: { managementEnabled: true, backend: "powerui", customMin: 20, limit: 75, levels: [80, 100], pending: true, helper: "enabled" },
+  } as ChargePanelState;
+  const stopped = t("限充已生效，电池已停止充电。");
+  for (const popup of [true, false]) {
+    const care = state.care!;
+    Object.assign(care, { pending: true, limitRegistered: false, error: "" });
+    state.snapshot.battery.charging = true;
+    expect(chargeControls(state, popup)).toContain(t("已保存，尚未确认系统执行此上限。"));
+    care.limitRegistered = true;
+    expect(chargeControls(state, popup)).toContain(t("上限已设定，电池仍在充电。"));
+    expect(chargeControls(state, popup)).not.toContain(stopped);
+    state.snapshot.battery.charging = false;
+    care.pending = false;
+    expect(chargeControls(state, popup)).toContain(stopped);
+    care.error = "policy failed";
+    expect(chargeControls(state, popup)).not.toContain(stopped);
+  }
 });
 
 test("unavailable charge control keeps system settings and escapes native errors", () => {
@@ -365,6 +398,7 @@ test("custom limits require setup only until the helper is approved", () => {
     expect(html.match(/data-action="enable-charge-helper"/g)).toHaveLength(1);
     expect(html).not.toContain('data-action="apply-charge"');
     expect(html).toContain(helper === "approval" ? t("前往批准") : t("启用助手"));
+    if (helper === "off") expect(html).toContain(t("启用助手后才会应用新上限，当前上限仍为 {{limit}}%。", { limit: 80 }));
     expect(controls({ ...policy, helper }, true, "90")).not.toContain("enable-charge-helper");
   }
   const approved = controls({ ...policy, helper: "enabled" }, true, "75");
@@ -384,7 +418,7 @@ test("a registered but unreachable charge helper offers repair without hiding re
   for (const html of [main, controls(policy), controls(policy, true, "75"), controls({ ...policy, backend: "smc-inhibit" })]) {
     expect(html.match(/data-action="enable-charge-helper"/g)).toHaveLength(1);
     expect(html).toContain(t("修复助手"));
-    expect(html).not.toContain(t("首次使用自定义上限需批准助手，之后按需启动。"));
+    expect(html).not.toContain(t("启用助手后才会应用新上限，当前上限仍为 {{limit}}%。", { limit: 80 }));
   }
   expect(controls({ ...policy, topUpFrom: 75, temporary: true, limit: 100 })).toContain(t("修复助手"));
 });
@@ -410,6 +444,7 @@ test("an unconfirmed helper write shows the system reading and keeps repair avai
   expect(state.chargeDraft).toBeUndefined();
   expect(state.applyWhenIdle).toBe(false);
   expect(controls({ ...policy, helper: "approval" })).toContain(t("前往批准"));
+  expect(controls({ ...policy, helper: "missing" })).toContain(t("启用助手"));
 });
 
 test("one-time approval is offered only for custom PowerUI limits on an unreachable service", () => {
@@ -435,4 +470,27 @@ test("SMC backends require helper approval for every limit including presets", (
     expect(approved).not.toContain('data-action="enable-charge-helper"');
     expect(approved).toContain('data-charge="topUp"');
   }
+});
+
+test("pending custom top-up offers a usable recovery action on battery and AC", () => {
+  const policy = { backend: "powerui", temporary: true, topUpFrom: 75, original: 100, limit: 100, customMin: 20 };
+  for (const helper of ["off", "approval", "missing"]) {
+    const pending = { ...policy, helper };
+    for (const html of [controls(pending), controls(pending, false), settings(pending)]) {
+      expect(html.match(/data-action="enable-charge-helper"/g)).toHaveLength(1);
+      expect(html).not.toContain('data-charge="cancel"');
+    }
+    expect(controls({ ...pending, topUpFrom: 80 })).toContain('data-charge="cancel"');
+  }
+  expect(settings({ ...policy, helper: "enabled" })).not.toContain('data-action="remove-charge-helper"');
+  expect(controls({ ...policy, helper: "enabled" })).toContain('data-charge="cancel"');
+});
+
+test("a confirmed return to the top-up target clears a stale resume error", () => {
+  const state = {
+    chargeError: "Resume failed",
+    care: { managementEnabled: true, limit: 100, temporary: true, topUpFrom: 75, levels: [80, 100] },
+  } as ChargePanelState;
+  receiveChargePolicy(state, { ...state.care!, temporary: false, topUpFrom: 0, limit: 75 });
+  expect(state.chargeError).toBe("");
 });

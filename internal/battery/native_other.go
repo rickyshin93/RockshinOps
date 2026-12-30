@@ -34,6 +34,7 @@ func (unsupportedAdapter) ConfigureHelper(bool, bool) error     { return errors.
 func (unsupportedAdapter) ReadBatteryMode(int) int              { return ModeUnsupported }
 func (unsupportedAdapter) WriteBatteryMode(int, int) WriteResult { return WriteUnsupported }
 func (unsupportedAdapter) ReadActiveLimits(int, int) (bool, int) { return false, 0 }
+func (unsupportedAdapter) ReloadChargePolicy() error              { return errors.New("unsupported") }
 func (unsupportedAdapter) ReadMaximumCapacity(int) (int, error)  { return 0, errors.New("unsupported") }
 func (unsupportedAdapter) ReadAppEnergy(AppEnergyConfig) ([]EnergyApp, error) {
 	return nil, errors.New("unsupported")

@@ -275,6 +275,12 @@ export function installMyGo({ language, defaults }) {
       care.limit = limit;
       this.emit("chargePolicyChanged", true);
     },
+    confirmChargeLimit(registered, charging) {
+      care.limitRegistered = registered;
+      care.pending = !registered || charging;
+      this.sampleBattery(care.limit + 1, charging ? 12 : 0, charging ? 27 : 15, 15);
+      this.emit("chargePolicyChanged", true);
+    },
     setChargeBackend(backend, error = "") {
       care.backend = backend;
       care.conflict = !!error;
@@ -379,6 +385,7 @@ export function installMyGo({ language, defaults }) {
       return "";
     },
     ConfigureChargeHelper(enable) {
+      if (enable && care.helper === "approval") return;
       if (!enable && care.helper === "enabled" && !preferences.chargeManagement) {
         if (window.fixture.rejectRemoval) throw new Error("Fixture removal denied");
         care.helper = "off";
@@ -391,6 +398,20 @@ export function installMyGo({ language, defaults }) {
       care.error = "";
     },
     ControlCharge(action, limit, expected) {
+      if (action === "topUp" && expected === care.limit && expected < 100 && battery.externalPower && battery.percent < 100) {
+        care.original ||= care.limit;
+        care.topUpFrom = care.limit;
+        care.limit = 100;
+        care.temporary = true;
+        return;
+      }
+      if (action === "cancel" && expected === 100 && care.temporary && care.topUpFrom && care.helper === "enabled") {
+        care.limit = care.topUpFrom;
+        if (care.limit === care.original) care.original = 0;
+        care.topUpFrom = 0;
+        care.temporary = false;
+        return;
+      }
       const allowed = action === "limit" && care.helper === "enabled" || action === "authorize" && care.helper === "offline";
       if (!allowed || expected !== care.limit) throw new Error("Unexpected limit write");
       care.original = limit === care.original ? 0 : care.original || care.limit;

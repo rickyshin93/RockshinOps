@@ -15,7 +15,7 @@ static ROCRegistrationAction registrationAction(NSString *job, NSString *identif
         NSComparisonResult order = [previous compare:version options:NSNumericSearch];
         BOOL failed = [lines containsObject:@"\tjob state = spawn failed"] &&
                       [lines containsObject:@"\tlast exit code = 78: EX_CONFIG"];
-        if (order != NSOrderedAscending && !(order == NSOrderedSame && failed)) return ROCKeep;
+        if (!failed || order == NSOrderedDescending) return ROCKeep;
         BOOL idle = [lines containsObject:@"\tactive count = 0"] &&
             ([lines containsObject:@"\tstate = not running"] || [lines containsObject:@"\tstate = spawn scheduled"]);
         return idle ? ROCRefresh : ROCDefer;
@@ -37,4 +37,16 @@ static BOOL unregisterForRepair(SMAppService *service, NSError **error) {
     }
     *error = failure;
     return !failure;
+}
+
+// On macOS 27 launchd can finish removal before background item management
+// accepts the replacement. Only retry our own completed repair, never approval.
+static BOOL registerHelper(SMAppService *service, BOOL repair, void (^waitForRemoval)(void), NSError **error) {
+    if ([service registerAndReturnError:error]) return YES;
+    if (!repair || ![(*error).domain isEqualToString:SMAppServiceErrorDomain] ||
+        (*error).code != EPERM || service.status != SMAppServiceStatusNotRegistered) return NO;
+    waitForRemoval();
+    if (service.status != SMAppServiceStatusNotRegistered) return service.status == SMAppServiceStatusEnabled;
+    *error = nil;
+    return [service registerAndReturnError:error];
 }

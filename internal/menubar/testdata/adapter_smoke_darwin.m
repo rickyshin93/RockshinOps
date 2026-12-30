@@ -104,6 +104,7 @@ static void smokeInputSink(const char *kind, CGEventType type, CGPoint point, pi
 - (void)setMenusHidden:(BOOL)hidden lifecycleGen:(uint64_t)lifecycleGen uiGen:(uint64_t)uiGen;
 - (void)rebuildSearchResults:(NSString *)query;
 - (void)reconcileOverflowPanel;
+- (void)applyImage:(NSImage *)img itemName:(NSString *)name toButton:(MBItemButton *)btn;
 - (void)localizeUI:(NSDictionary *)strings;
 - (BOOL)liveToggleAnchorX:(CGFloat *)outX;
 - (void)positionPanel:(NSSize)size;
@@ -1088,6 +1089,12 @@ int main(void) {
         [host.panelButtons addObject:ovBtn];
         [host updatePanelButtonImageForID:78 pid:702 dataURL:pngV5 version:10];
         if (ovBtn.image == nil) fail(@"R7-P2-06: positive control failed — overflow button should have NSImage after update");
+        if (ovBtn.imagePosition != NSImageOnly) fail(@"asynchronous capture switched overflow button to native image sizing");
+        [host applyImage:nil itemName:@"Audio" toButton:ovBtn];
+        for (int n = 0; n < 2; n++) {
+            [host applyImage:art itemName:@"Audio" toButton:ovBtn];
+            if (ovBtn.imagePosition != NSImageOnly || ovBtn.title.length) fail(@"overflow refresh changed icon layout");
+        }
         [host pruneCachedImages:@[@{@"id": @78, @"pid": @702}] version:11];
         if (ovBtn.image != nil || ovBtn.imagePosition != NSNoImage || ![ovBtn.title isEqualToString:@"AU"] || host.panelItems[0][@"image"] != nil) {
             fail(@"R7-P2-06: pruneCachedImages did not clear overflow button image/placeholder or panelItems entry");

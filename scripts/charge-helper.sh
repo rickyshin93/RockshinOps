@@ -58,6 +58,8 @@ registrar_binary="$registrar/Contents/MacOS/registrar"
 
 if [[ "$action" == build ]]; then
   version=$(/usr/bin/plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")
+  recheck=$(/usr/bin/plutil -extract chargeHelperRegistrationRecheckMs raw rockshinops.json)
+  [[ "$recheck" =~ ^[1-9][0-9]*$ ]] || { echo "Invalid charge helper registration interval" >&2; exit 1; }
   mkdir -p "$(dirname "$registrar_binary")" "$(dirname "$scoped_binary")" "$(dirname "$scoped_plist")"
   cat > "$info" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -74,7 +76,7 @@ if [[ "$action" == build ]]; then
 </dict></plist>
 EOF
   /usr/bin/xcrun clang -arch "$arch" -mmacosx-version-min=15.0 -fobjc-arc -Os -Wall -Wextra -Werror \
-    -DROC_POWER_TIMEOUT="$timeout" native/charge-helper/registrar.m -framework Foundation -framework Security -framework ServiceManagement -o "$registrar_binary"
+    -DROC_POWER_TIMEOUT="$timeout" -DROC_REGISTRATION_RECHECK_MS="$recheck" native/charge-helper/registrar.m -framework Foundation -framework Security -framework ServiceManagement -o "$registrar_binary"
   /usr/bin/xcrun clang -arch "$arch" -mmacosx-version-min=15.0 -fobjc-arc -Os -Wall -Wextra -Werror \
     -DROC_MIN_CHARGE="$min" -DROC_IDLE_SECONDS="$idle" -DROC_POWER_TIMEOUT="$timeout" -DROC_SCOPED_SERVICE native/charge-helper/main.m \
     -framework AppKit -framework IOKit -framework Security -o "$scoped_binary"

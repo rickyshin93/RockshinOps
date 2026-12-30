@@ -75,7 +75,12 @@ function run(argv) {
         if (enabling) {
             for (let i = 0; i < 20; i++) {
                 $.NSThread.sleepForTimeInterval(0.1)
-                if (activeLimit() === 80 && savedLimit() === 80) break
+                const active = activeLimit()
+                if (mode === 3 && active === target && savedLimit() === target) {
+                    confirmed = true
+                    return "ok"
+                }
+                if (active === 80 && savedLimit() === 80) break
                 if (i === 19) return "failed"
             }
         }

@@ -28,8 +28,7 @@ int main(int argc, char **argv) {
             NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"];
             if (current != SMAppServiceStatusEnabled || !version.length) return (int)current;
             ROCRegistrationAction action = registrationAction(registeredJob(), NSBundle.mainBundle.bundleIdentifier, version);
-            if (action == ROCKeep) return (int)current;
-            if (action == ROCDefer) return ROC_REGISTRAR_DEFERRED;
+            if (action != ROCRefresh) return ROC_REGISTRAR_DEFERRED;
             current = service.status;
             repair = YES;
         }
@@ -41,7 +40,9 @@ int main(int argc, char **argv) {
             fprintf(stderr, "%s\n", error.description.UTF8String ?: "SMAppService.unregister");
             return 4;
         }
-        if ((enable || repair) && ![service registerAndReturnError:&error] && service.status != SMAppServiceStatusRequiresApproval) {
+        if ((enable || repair) && !registerHelper(service, repair, ^{
+            [NSThread sleepForTimeInterval:ROC_REGISTRATION_RECHECK_MS / 1000.0];
+        }, &error) && service.status != SMAppServiceStatusRequiresApproval) {
             fprintf(stderr, "%s\n", error.description.UTF8String ?: "SMAppService.register");
             return 4;
         }

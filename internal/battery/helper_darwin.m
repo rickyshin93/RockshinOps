@@ -107,32 +107,7 @@ char *roc_configure_charge_helper(bool enable, bool repair) {
 }
 
 // uncertainKind: 0 = definite, 1 = interrupted/uncertain, 2 = timed out (helper serial queue may still be executing!)
-static int sendChargeXPC(xpc_object_t message, int timeoutSeconds, int *uncertainKind) {
-    if (uncertainKind) *uncertainKind = 0;
-    NSString *service = rocScopedChargeService();
-    if (scopedStatus(0) != SMAppServiceStatusEnabled) {
-        if (chargeService().status != SMAppServiceStatusEnabled) return ROCOffline;
-        service = @ROC_CHARGE_ID;
-    } else {
-        // Only an installed, signed copy may refresh its own previously approved
-        // service. If the old job is busy, check again on the next request.
-        static BOOL checkedUpgrade;
-        if (!checkedUpgrade) {
-            checkedUpgrade = YES;
-            NSArray *locations = NSSearchPathForDirectoriesInDomains(NSApplicationDirectory, NSLocalDomainMask | NSUserDomainMask, YES);
-            if ([locations containsObject:NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent]) {
-                NSString *failure = nil;
-                NSInteger status = registrarStatus(@"refresh", &failure);
-                if (failure) NSLog(@"Charge helper refresh: %@", failure);
-                if (status == ROC_REGISTRAR_DEFERRED) {
-                    checkedUpgrade = NO;
-                } else if (status != SMAppServiceStatusEnabled) {
-                    lastScopedCheck = 0;
-                    return ROCOffline;
-                }
-            }
-        }
-    }
+static int exchangeChargeXPC(NSString *service, xpc_object_t message, int timeoutSeconds, int *uncertainKind) {
     NSString *helper = rocPeerRequirement(service);
     if (!helper) return ROCOffline;
     xpc_connection_t connection = xpc_connection_create_mach_service(service.UTF8String, NULL, XPC_CONNECTION_MACH_SERVICE_PRIVILEGED);
@@ -170,13 +145,43 @@ static int sendChargeXPC(xpc_object_t message, int timeoutSeconds, int *uncertai
     return result;
 }
 
+static int probeService(NSString *service, int timeout) {
+    xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_int64(message, "op", ROCOpProbe);
+    int result = exchangeChargeXPC(service, message, timeout, NULL);
+    xpc_release(message);
+    return result;
+}
+
+// Never replay a write. A signed, read-only probe is the only operation that
+// may be repeated after launchd confirms the approved daemon cannot start.
+static int sendChargeXPC(xpc_object_t message, int timeout, int *uncertainKind) {
+    if (uncertainKind) *uncertainKind = 0;
+    if (scopedStatus(0) != SMAppServiceStatusEnabled) {
+        if (chargeService().status != SMAppServiceStatusEnabled) return ROCOffline;
+        return message ? exchangeChargeXPC(@ROC_CHARGE_ID, message, timeout, uncertainKind)
+                       : probeService(@ROC_CHARGE_ID, timeout);
+    }
+    NSString *service = rocScopedChargeService();
+    int result = probeService(service, timeout);
+    if (result == ROCOffline) {
+        NSArray *locations = NSSearchPathForDirectoriesInDomains(NSApplicationDirectory, NSLocalDomainMask | NSUserDomainMask, YES);
+        if (![locations containsObject:NSBundle.mainBundle.bundlePath.stringByDeletingLastPathComponent]) return ROCOffline;
+        NSString *failure = nil;
+        NSInteger status = registrarStatus(@"refresh", &failure);
+        lastScopedCheck = 0;
+        if (failure) NSLog(@"Charge helper refresh: %@", failure);
+        if (status != SMAppServiceStatusEnabled) return ROCOffline;
+        result = probeService(service, timeout);
+    }
+    if (!message) return result;
+    if (result != ROCReady) return ROCOffline;
+    return exchangeChargeXPC(service, message, timeout, uncertainKind);
+}
+
 int roc_probe_charge_helper(int timeout) {
     @autoreleasepool {
-        xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
-        xpc_dictionary_set_int64(message, "op", ROCOpProbe);
-        int result = sendChargeXPC(message, timeout, NULL);
-        xpc_release(message);
-        return result;
+        return sendChargeXPC(NULL, timeout, NULL);
     }
 }
 

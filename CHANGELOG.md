@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.30
+
+- Preserve a working approved charging helper during upgrades and repair confirmed launch failures without repeating a charge write.
+- Check active charge limits and actual charging state in the background, and apply a pending edit after helper approval.
+- Restore charge limits after top-up, unplugging and reconnecting, and fix menu bar overflow icon scaling.
+
+### 中文
+
+- 升级时保留可用的已批准限充助手，确认启动失败时修复，避免重复写入。
+- 在后台核对系统限充策略和实际充电状态，助手批准后应用等待中的修改。
+- 修复临时充满、拔插电源后的限充恢复及菜单栏溢出图标缩放。
+
 ## 0.5.29
 
 - The new app icon pairs a dark waveform with a blue sample point on white. The sidebar shows the same waveform on a transparent background.

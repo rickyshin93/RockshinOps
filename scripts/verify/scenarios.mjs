@@ -120,6 +120,73 @@ async function checkChargeTransition(page) {
   await page.locator('.charge-meter[data-charging=false]').waitFor();
   await page.locator(".power-flow.flow-single").waitFor();
   assert.equal(await field.inputValue(), "89");
+  await checkLimitConfirmation(page);
+}
+
+export async function checkLimitConfirmation(page) {
+  const start = await page.evaluate(() => window.fixture.calls.length);
+  const zh = await page.evaluate(() => document.documentElement.lang === "zh");
+  for (const [registered, charging, message] of [
+    [false, true, "已保存，尚未确认系统执行此上限。"],
+    [true, true, "上限已设定，电池仍在充电。"],
+    [true, false, "限充已生效，电池已停止充电。"],
+  ]) {
+    await page.evaluate(args => window.fixture.confirmChargeLimit(...args), [registered, charging]);
+    await page.waitForFunction(text => document.querySelector('.charge-controls [role="status"]')?.textContent === text, zh ? message : en[message]);
+  }
+  assert.deepEqual(await page.evaluate(offset => window.fixture.calls.slice(offset)
+    .filter(c => ["ControlCharge", "ConfigureChargeHelper"].includes(c.name)), start), []);
+}
+
+export async function checkDelayedChargeApproval(page) {
+  const start = await page.evaluate(() => {
+    window.fixture.setChargeLimit(75);
+    window.fixture.setChargeHelper("approval");
+    return window.fixture.calls.length;
+  });
+  await page.waitForFunction(offset => window.fixture.calls.slice(offset).some(c => c.name === "ChargePanel"), start);
+  await page.fill('[data-charge-input="text"]', "78");
+  await page.waitForSelector('[data-action="enable-charge-helper"]:enabled');
+  await page.click('[data-action="enable-charge-helper"]');
+  await page.waitForSelector('[data-action="enable-charge-helper"]:enabled');
+  await page.evaluate(() => window.fixture.setChargeHelper("enabled"));
+  await page.waitForFunction(offset => window.fixture.calls.slice(offset).some(c => c.name === "ControlCharge"), start, { timeout: 3000 });
+  await page.waitForSelector('[data-charge="topUp"]:enabled');
+  assert.deepEqual(await page.evaluate(offset => window.fixture.calls.slice(offset)
+    .filter(c => ["ControlCharge", "ConfigureChargeHelper"].includes(c.name)).map(c => [c.name, ...c.args]), start),
+    [["ConfigureChargeHelper", true], ["ControlCharge", "limit", 78, 75]]);
+}
+
+export async function checkTopUpRecovery(page) {
+  const start = await page.evaluate(() => {
+    window.fixture.setChargeManagement(true);
+    window.fixture.setChargeLimit(75);
+    window.fixture.powerSource(true);
+    return window.fixture.calls.length;
+  });
+  await page.waitForSelector('[data-charge="topUp"]:enabled');
+  await page.click('[data-charge="topUp"]');
+  await page.waitForSelector('[data-charge="cancel"]:enabled');
+  await page.evaluate(() => {
+    window.fixture.sampleBattery(100, 0, 15, 15);
+    window.fixture.setChargeHelper("off");
+    window.fixture.powerSource(false);
+  });
+  await page.waitForSelector('[data-action="toggle-battery-low-power"]');
+  await page.waitForSelector('[data-action="enable-charge-helper"]:enabled');
+  await page.evaluate(() => {
+    window.fixture.powerSource(true);
+    window.fixture.sampleBattery(77, 0, 15, 15);
+  });
+  await page.waitForSelector('.charge-toolbar [data-action="enable-charge-helper"]:enabled');
+  await page.click('[data-action="enable-charge-helper"]');
+  await page.waitForSelector('[data-charge="cancel"]:enabled');
+  await page.click('[data-charge="cancel"]');
+  await page.waitForSelector('[data-charge="topUp"]:enabled');
+  assert.equal(await page.evaluate(() => document.querySelector('[data-charge-input="text"]').value), "75");
+  assert.deepEqual(await page.evaluate(offset => window.fixture.calls.slice(offset)
+    .filter(c => ["ControlCharge", "ConfigureChargeHelper"].includes(c.name)).map(c => [c.name, ...c.args]), start),
+    [["ControlCharge", "topUp", 0, 75], ["ConfigureChargeHelper", true], ["ControlCharge", "cancel", 0, 100]]);
 }
 
 async function checkBatteryMode(page) {
@@ -764,6 +831,8 @@ export const panels = {
       await mode.waitFor();
       assert.equal(await page.getByRole("alert").count(), 0);
       assert.deepEqual(await writes(), [["limit", 75, 80], ["limit", 89, 75], ["authorize", 66, 89]]);
+      await checkTopUpRecovery(page);
+      await checkDelayedChargeApproval(page);
     },
   },
 };

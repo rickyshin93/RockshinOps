@@ -182,7 +182,7 @@ func TestChargeHelperFailsClosed(t *testing.T) {
 func TestNativeChargeHelper(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "charge-helper-test")
 	cmd := exec.Command("/usr/bin/xcrun", "clang", "-fobjc-arc", "-Wall", "-Wextra", "-Wno-unused-function", "-Werror", "-DROC_MIN_CHARGE=20",
-		"-DROC_POWER_TIMEOUT=5", "../../native/charge-helper/tests.m", "-framework", "Foundation", "-framework", "IOKit", "-framework", "Security", "-o", bin)
+		"-DROC_POWER_TIMEOUT=5", "../../native/charge-helper/tests.m", "-framework", "Foundation", "-framework", "IOKit", "-framework", "Security", "-framework", "ServiceManagement", "-o", bin)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build helper test: %v %s", err, out)
 	}

@@ -49,6 +49,7 @@ func (d *fakeBatteryAdapter) ConfigureHelper(bool, bool) error               { r
 func (d *fakeBatteryAdapter) ReadBatteryMode(int) int                        { return battery.ModeAutomatic }
 func (d *fakeBatteryAdapter) WriteBatteryMode(int, int) battery.WriteResult  { return battery.WriteSaved }
 func (d *fakeBatteryAdapter) ReadActiveLimits(int, int) (bool, int)          { return false, 0 }
+func (d *fakeBatteryAdapter) ReloadChargePolicy() error                      { return nil }
 func (d *fakeBatteryAdapter) ReadMaximumCapacity(int) (int, error)           { return 100, nil }
 func (d *fakeBatteryAdapter) ReadAppEnergy(battery.AppEnergyConfig) ([]battery.EnergyApp, error) {
 	return nil, errors.New("unavailable")

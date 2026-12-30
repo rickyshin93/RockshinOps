@@ -16,6 +16,7 @@ type helperLink struct {
 	service       string
 	health        string
 	failedProbeAt time.Time
+	recheck       bool
 }
 
 func (h *helperLink) status(interval, probeSeconds int) string {
@@ -23,13 +24,16 @@ func (h *helperLink) status(interval, probeSeconds int) string {
 	if h.service != service {
 		h.service, h.health = service, ""
 		h.failedProbeAt = time.Time{}
+		h.recheck = false
 	}
 	if service != "enabled" && service != "legacy" {
 		return service
 	}
-	// Only the first interactive read starts the helper. Polling and native
-	// samples must let the on-demand service exit after its idle interval.
+	// An upgrade can race launchd's initial load. Allow one delayed probe,
+	// then leave the on-demand service alone until reconnect or manual repair.
 	if h.health == "" && probeSeconds > 0 {
+		h.recheck = !h.probe(probeSeconds)
+	} else if probeSeconds > 0 && h.recheckDue(interval) {
 		h.probe(probeSeconds)
 	}
 	if h.health == "offline" {
@@ -38,7 +42,12 @@ func (h *helperLink) status(interval, probeSeconds int) string {
 	return "enabled"
 }
 
+func (h *helperLink) recheckDue(interval int) bool {
+	return h.recheck && interval > 0 && time.Since(h.failedProbeAt) >= time.Duration(interval)*time.Second
+}
+
 func (h *helperLink) probe(timeoutSeconds int) bool {
+	h.recheck = false
 	if h.adapter.ProbeHelper(timeoutSeconds) {
 		h.health = "enabled"
 		h.failedProbeAt = time.Time{}
