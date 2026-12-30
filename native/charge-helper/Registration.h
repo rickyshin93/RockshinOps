@@ -14,7 +14,8 @@ static ROCRegistrationAction registrationAction(NSString *job, NSString *identif
         if ([previous rangeOfString:@"^[0-9]+[.][0-9]+[.][0-9]+$" options:NSRegularExpressionSearch].location == NSNotFound) return ROCKeep;
         NSComparisonResult order = [previous compare:version options:NSNumericSearch];
         BOOL failed = [lines containsObject:@"\tjob state = spawn failed"] &&
-                      [lines containsObject:@"\tlast exit code = 78: EX_CONFIG"];
+            ([lines containsObject:@"\tlast exit code = 78: EX_CONFIG"] ||
+             [lines containsObject:@"\tlast exit reason = OS_REASON_CODESIGNING"]);
         if (!failed || order == NSOrderedDescending) return ROCKeep;
         BOOL idle = [lines containsObject:@"\tactive count = 0"] &&
             ([lines containsObject:@"\tstate = not running"] || [lines containsObject:@"\tstate = spawn scheduled"]);

@@ -35,6 +35,8 @@ static void testRegistration(void) {
                      @"\tparent bundle version = 0.5.19\n\t\tactive count = 1\n";
     NSString *failed = [[idle stringByReplacingOccurrencesOfString:@"not running" withString:@"spawn scheduled"]
                         stringByAppendingString:@"\tlast exit code = 78: EX_CONFIG\n\tjob state = spawn failed\n"];
+    NSString *signingFailed = [failed stringByReplacingOccurrencesOfString:@"last exit code = 78: EX_CONFIG" withString:@"last exit reason = OS_REASON_CODESIGNING"];
+    assert(registrationAction(signingFailed, @"fixture", @"0.5.23") == ROCRefresh);
     assert(registrationAction(failed, @"fixture", @"0.5.23") == ROCRefresh);
     assert(registrationAction(failed, @"fixture", @"0.5.19") == ROCRefresh);
     assert(registrationAction(idle, @"fixture", @"0.5.100") == ROCKeep);
