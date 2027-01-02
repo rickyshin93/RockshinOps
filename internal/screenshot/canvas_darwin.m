@@ -21,6 +21,8 @@ BOOL RSMatchesCommand(NSEvent *event, NSString *key, BOOL shift) {
     return frame;
 }
 - (BOOL)routeCaptureKey:(NSEvent *)event {
+    if (event.type == NSEventTypeFlagsChanged)
+        return !selection && [hover handleKey:event];
     if (event.type != NSEventTypeKeyDown)
         return NO;
     RSCanvas *canvas = selection ?: hover ?: (RSCanvas *)self.contentView;
@@ -99,6 +101,7 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
 @property(nonatomic, strong) RSLayer *composite;
 @property(nonatomic, strong) RSToolbar *toolbar;
 @property(nonatomic, strong) NSView *modes;
+@property(nonatomic, strong) RSLoupe *loupe;
 @property(nonatomic) BOOL extract;
 @property(nonatomic, strong) NSTextView *editor;
 @property(nonatomic, strong) RSOCRCard *preview;
@@ -170,6 +173,8 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
         _translationView = nil;
         [_outputWork cancel];
         _outputWork = nil;
+        [_loupe removeFromSuperview];
+        _loupe = nil;
         self.frameImage = nil;
         _composite = nil;
         [_edits removeAllObjects];
@@ -268,43 +273,19 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
     }
     if (self.busy) {
         pill(_outputWork.localizedDescription, NSMakePoint(NSMidX(crop) - 50, NSMidY(crop)), self.bounds);
-    } else if ((!selection && hover == self) || (_dragging && !_liveEdit)) {
-        [self drawLoupe];
-        if (!selection)
-            pill(_labels[_extract ? @"框选区域以提取文字" : @"拖动选择区域，或单击选择窗口"],
-                 NSMakePoint(18, NSHeight(self.bounds) - 50), self.bounds);
+    } else if (!selection && hover == self) {
+        pill(_labels[_extract ? @"框选区域以提取文字" : @"拖动选择区域，或单击选择窗口"],
+             NSMakePoint(18, NSHeight(self.bounds) - 50), self.bounds);
     }
 }
 
-- (NSRect)loupeRect {
-    CGFloat x = _cursor.x + 20, y = _cursor.y + 20;
-    if (x + 108 > NSWidth(self.bounds))
-        x = _cursor.x - 128;
-    if (y + 108 > NSHeight(self.bounds))
-        y = _cursor.y - 128;
-    return NSMakeRect(x, y, 105, 105);
-}
-- (void)drawLoupe {
-    NSRect lens = self.loupeRect;
-    NSSize size = self.bounds.size;
-    CGFloat sx = CGImageGetWidth(_frameImage.image) / size.width,
-            sy = CGImageGetHeight(_frameImage.image) / size.height;
-    [NSGraphicsContext saveGraphicsState];
-    [[NSBezierPath bezierPathWithRoundedRect:lens xRadius:10 yRadius:10] addClip];
-    [NSColor.blackColor setFill];
-    NSRectFill(lens);
-    NSGraphicsContext.currentContext.imageInterpolation = NSImageInterpolationNone;
-    CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
-    CGFloat px = MIN(CGImageGetWidth(_frameImage.image) - 1, MAX(0, floor(_cursor.x * sx)));
-    CGFloat py = MIN(CGImageGetHeight(_frameImage.image) - 1, MAX(0, floor(_cursor.y * sy)));
-    CGContextTranslateCTM(ctx, NSMidX(lens) - 7 * (px + 0.5), NSMidY(lens) - 7 * (py + 0.5));
-    CGContextScaleCTM(ctx, 7 * sx, 7 * sy);
-    [_frameImage draw];
-    [NSGraphicsContext restoreGraphicsState];
-    [RSColor(0x3370ff) set];
-    NSFrameRectWithWidth(NSInsetRect(lens, 49, 49), 1);
-    [NSColor.whiteColor set];
-    [[NSBezierPath bezierPathWithRoundedRect:lens xRadius:10 yRadius:10] stroke];
+- (void)showLoupe {
+    if (!_loupe) {
+        _loupe = [RSLoupe new];
+        [self addSubview:_loupe];
+    }
+    _loupe.hidden = NO;
+    [_loupe follow:_cursor avoiding:_modes.superview ? _modes.frame : NSZeroRect];
 }
 
 - (void)buildModes {
@@ -354,8 +335,10 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
     if (selection)
         return;
     BOOL entered = hover != self || !_modes.superview;
-    NSRect previous = self.loupeRect, crop = _crop;
+    NSRect crop = _crop;
+    BOOL hex = hover.loupe.hex;
     if (hover != self) {
+        hover.loupe.hidden = YES;
         _extract = hover.extract;
         hover.extract = NO;
         [hover.modes removeFromSuperview];
@@ -367,12 +350,13 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
         [self showModes];
     _cursor = point;
     _crop = RSSnap(_windows, self.window.frame, point, _primaryTop);
-    if (entered || !NSEqualRects(crop, _crop)) {
+    [self showLoupe];
+    if (entered)
+        _loupe.hex = hex;
+    if (entered)
         self.needsDisplay = YES;
-    } else {
-        [self setNeedsDisplayInRect:NSIntegralRect(NSInsetRect(previous, -2, -2))];
-        [self setNeedsDisplayInRect:NSIntegralRect(NSInsetRect(self.loupeRect, -2, -2))];
-    }
+    else
+        [self invalidateCropFrom:crop];
 }
 - (NSPoint)point:(NSEvent *)event {
     return bound([self convertPoint:event.locationInWindow fromView:nil], self.bounds);
@@ -392,11 +376,13 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
     if (selection != self)
         [selection resetSelection];
     if (hover != self) {
+        hover.loupe.hidden = YES;
         hover.crop = NSZeroRect;
         hover.needsDisplay = YES;
         hover = self;
     }
     [_modes removeFromSuperview];
+    _loupe.hidden = YES;
     selection = self;
     [self.window makeKeyWindow];
     [self.window makeFirstResponder:self];
@@ -502,13 +488,45 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
     _toolbar.hidden = !_liveEdit;
     if (_liveEdit)
         [self setNeedsDisplayInRect:NSIntegralRect(_liveEdit.drawingBounds)];
-    else
+    else {
+        [self showLoupe];
         self.needsDisplay = YES;
+    }
+}
+
+// During a drag only the bands swept by the moving edges and the size label change.
+- (void)invalidateCropFrom:(NSRect)before {
+    if (NSEqualRects(before, _crop))
+        return;
+    NSRect outer = NSUnionRect(before, _crop), inner = NSIntersectionRect(before, _crop);
+    if (NSIsEmptyRect(inner)) {
+        [self setNeedsDisplayInRect:NSInsetRect(outer, -2, -2)];
+    } else {
+        CGFloat widths[] = {
+            [NSMinXEdge] = NSMinX(inner) - NSMinX(outer), [NSMaxXEdge] = NSMaxX(outer) - NSMaxX(inner),
+            [NSMinYEdge] = NSMinY(inner) - NSMinY(outer), [NSMaxYEdge] = NSMaxY(outer) - NSMaxY(inner)
+        };
+        for (NSRectEdge edge = NSMinXEdge; edge <= NSMaxYEdge; edge++) {
+            if (!widths[edge])
+                continue;
+            NSRect strip, rest;
+            NSDivideRect(outer, &strip, &rest, widths[edge], edge);
+            [self setNeedsDisplayInRect:NSIntegralRect(NSInsetRect(strip, -2, -2))];
+        }
+    }
+    NSRect rects[] = {before, _crop};
+    for (NSUInteger i = 0; i < 2; ++i) {
+        if (NSIsEmptyRect(rects[i]))
+            continue;
+        NSPoint p = rects[i].origin;
+        [self setNeedsDisplayInRect:NSMakeRect(p.x - 140, p.y - 40, 280, 72)];
+    }
 }
 
 - (void)mouseDragged:(NSEvent *)event {
     if (!_dragging)
         return;
+    NSRect before = _crop;
     _cursor = [self point:event];
     if (_liveEdit) {
         RSTool tool = _liveEdit.tool;
@@ -540,7 +558,8 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
     } else {
         _crop = RSBox(_start, _cursor);
     }
-    self.needsDisplay = YES;
+    [self invalidateCropFrom:before];
+    [self showLoupe];
 }
 
 - (void)mouseUp:(NSEvent *)event {
@@ -549,6 +568,7 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
     if (!NSEqualPoints(_cursor, [self point:event]))
         [self mouseDragged:event];
     _dragging = NO;
+    _loupe.hidden = YES;
     if (_liveEdit) {
         BOOL line = _liveEdit.tool == RSArrow || _liveEdit.tool == RSLine;
         BOOL mark = line ? !NSEqualPoints(_liveEdit.from, _liveEdit.to)
@@ -877,6 +897,22 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
         self.needsDisplay = YES;
 }
 - (BOOL)handleKey:(NSEvent *)event {
+    BOOL picking = !selection && hover == self && _loupe && !_loupe.hidden;
+    if (event.type == NSEventTypeFlagsChanged) {
+        if (picking && (event.keyCode == 56 || event.keyCode == 60) && modifiers(event) == NSEventModifierFlagShift) {
+            _loupe.hex = !_loupe.hex;
+            return YES;
+        }
+        return NO;
+    }
+    if (picking && RSMatchesCommand(event, @"c", NO)) {
+        NSString *value = _loupe.colorValue;
+        if (value)
+            [self copyPlainText:value];
+        else
+            RSNotice(_labels[@"无法读取色值"]);
+        return YES;
+    }
     if (!modifiers(event) && event.keyCode == 53) {
         if ([_toolbar dismissMenu])
             return YES;
@@ -1029,7 +1065,11 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
     return NSPasteboard.generalPasteboard;
 }
 - (void)copyRecognized:(NSString *)text {
-    if (!_preview || !self.window || !text.length || !goShotCanStart(_owner))
+    if (_preview)
+        [self copyPlainText:text];
+}
+- (void)copyPlainText:(NSString *)text {
+    if (!self.window || !text.length || !goShotCanStart(_owner))
         return;
     if (RSWrite([self textPasteboard], nil, text))
         goShotEnd(_owner);

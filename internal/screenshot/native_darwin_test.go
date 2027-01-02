@@ -47,7 +47,7 @@ func TestOffscreenMacContract(t *testing.T) {
 		"-framework", "Cocoa", "-framework", "ImageIO", "-framework", "QuartzCore", "-framework", "Vision",
 		"-framework", "CoreImage", "-framework", "ScreenCaptureKit", "-framework", "CoreGraphics",
 		"-L/usr/lib/swift", "translation_darwin_"+runtime.GOARCH+".syso",
-		"testdata/contract.m", "canvas_darwin.m", "toolbar_darwin.m", "ocr_darwin.m",
+		"testdata/contract.m", "canvas_darwin.m", "loupe_darwin.m", "toolbar_darwin.m", "ocr_darwin.m",
 		"render_darwin.m", "scroll_darwin.m", "pins_darwin.m", "capture_darwin.m", "-o", bin)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("compile: %v\n%s", err, out)

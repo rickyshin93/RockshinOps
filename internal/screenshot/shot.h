@@ -81,6 +81,13 @@ void RSNotice(NSString *message);
 void RSExport(uint64_t owner, RSBitmap *image, BOOL save, NSDictionary *labels, BOOL (^live)(void),
               void (^done)(NSString *error));
 
+@interface RSLoupe : NSView
+@property(nonatomic, readonly) NSPoint pixel;
+@property(nonatomic, readonly) NSString *colorValue;
+@property(nonatomic) BOOL hex;
+- (void)follow:(NSPoint)cursor avoiding:(NSRect)avoid;
+@end
+
 @interface RSCanvas : NSView
 @property(nonatomic) uint64_t owner;
 @property(nonatomic, strong) RSBitmap *frameImage;

@@ -50,6 +50,7 @@ static RSOverlay *hiddenPanel(NSRect rect) {
 
 @interface RSCanvas (Test)
 @property(nonatomic) NSRect crop;
+@property(nonatomic, readonly) RSLoupe *loupe;
 @property(nonatomic, readonly) BOOL extract;
 @property(nonatomic, readonly) NSProgress *outputWork, *qrWork;
 @property(nonatomic, readonly) RSLayer *composite;
@@ -469,6 +470,74 @@ static void waitForText(RSCanvas *canvas, NSString *word) {
     assert([canvas.preview.text localizedCaseInsensitiveContainsString:word]);
 }
 
+static NSEvent *shiftEvent(NSWindow *panel, BOOL down) {
+    return [NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint
+                       modifierFlags:down ? NSEventModifierFlagShift : 0 timestamp:0
+                        windowNumber:panel.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@""
+                           isARepeat:NO keyCode:56];
+}
+
+@interface LoupeCanvas : TestCanvas
+@property(nonatomic) RSTool submitted;
+@end
+@implementation LoupeCanvas
+- (void)output:(RSTool)tool {
+    self.submitted = tool;
+}
+@end
+
+static void loupeTests(const char *output) {
+    NSRect bounds = NSMakeRect(0, 0, 560, 400);
+    RSOverlay *panel = hiddenPanel(bounds);
+    LoupeCanvas *canvas = [[LoupeCanvas alloc] initWithFrame:bounds];
+    canvas.owner = 42;
+    canvas.board = [NSPasteboard pasteboardWithUniqueName];
+    canvas.labels = catalog(@"zh");
+    canvas.primaryTop = NSMaxY(panel.frame);
+    canvas.windows = @[ [NSValue valueWithRect:bounds] ];
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, 1120, 800, 8, 4480, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
+    CGContextFillRect(ctx, CGRectMake(0, 0, 1120, 800));
+    CGContextSetRGBFillColor(ctx, 0.2, 0.4, 0.6, 1);
+    CGContextFillRect(ctx, CGRectMake(123, 800 - 203, 1, 1));
+    CGImageRef image = CGBitmapContextCreateImage(ctx);
+    canvas.frameImage = [[RSBitmap alloc] initWithImage:image size:bounds.size];
+    CGImageRelease(image);
+    CGContextRelease(ctx);
+    panel.contentView = canvas;
+    [canvas track:NSMakePoint(435, 350)];
+    RSLoupe *lens = canvas.loupe;
+    assert(NSEqualRects(canvas.crop, bounds) && NSContainsRect(bounds, lens.frame));
+    assert(![lens hitTest:NSMakePoint(NSMidX(lens.frame), NSMidY(lens.frame))]);
+    assert([lens.colorValue isEqual:@"255,255,255"]);
+    snapshotView(lens, lens.bounds, 2, output, @"loupe-rgb");
+    [canvas track:NSMakePoint(61.5, 101)];
+    assert(NSEqualPoints(lens.pixel, NSMakePoint(123, 202)));
+    [panel sendEvent:shortcut(panel, @"c", 8, 0)];
+    assert([[canvas.board stringForType:NSPasteboardTypeString] isEqual:@"51,102,153"] && !canvas.busy);
+    [panel sendEvent:shiftEvent(panel, YES)];
+    assert(lens.hex && ![canvas handleKey:shiftEvent(panel, NO)] && lens.hex);
+    [panel sendEvent:shortcut(panel, @"c", 8, 0)];
+    assert([[canvas.board stringForType:NSPasteboardTypeString] isEqual:@"#336699"]);
+    NSBitmapImageRep *hex = snapshotView(lens, lens.bounds, 2, output, @"loupe-hex");
+    assert(fabs([hex colorAtX:144 y:150].blueComponent - 0.6) < 0.05);
+    [canvas track:NSMakePoint(560, 400)];
+    assert(NSEqualPoints(lens.pixel, NSMakePoint(1119, 799)) && [lens.colorValue isEqual:@"#FFFFFF"]);
+    [canvas track:NSZeroPoint];
+    assert(NSEqualPoints(lens.pixel, NSZeroPoint) && [lens.colorValue isEqual:@"#FFFFFF"]);
+    drag(canvas, NSMakePoint(70, 120), NSMakePoint(330, 269));
+    assert(lens.hidden && ![canvas handleKey:shiftEvent(panel, YES)]);
+    NSInteger copied = canvas.board.changeCount;
+    [panel sendEvent:shortcut(panel, @"c", 8, 0)];
+    assert(canvas.submitted == RSCopy && canvas.board.changeCount == copied);
+    [canvas.board releaseGlobally];
+    panel.contentView = nil;
+    [panel close];
+    puts("PASS loupe native coordinates, edges, immediate RGB/HEX copy, Shift routing and hiding after selection");
+}
+
 static void interactionTests(const char *output) {
     RSBitmap *bitmap = example();
     NSRect rect = (NSRect){NSZeroPoint, bitmap.size};
@@ -645,8 +714,11 @@ static void interactionTests(const char *output) {
     NSButton *extract = otherScreen.modes.subviews.lastObject;
     [extract sendAction:extract.action to:extract.target];
     assert(otherScreen.modes.subviews.lastObject == extract && [extract.accessibilityValue boolValue]);
+    [second sendEvent:shiftEvent(second, YES)];
     [canvas track:NSMakePoint(260, 235)];
     assert(canvas.extract && !otherScreen.extract && !otherScreen.modes.superview);
+    assert(otherScreen.loupe.hidden && canvas.loupe.hex);
+    [panel sendEvent:shiftEvent(panel, YES)];
     snapshot(canvas, output, @"modes-zh");
     drag(canvas, NSMakePoint(355, 122), NSMakePoint(681, 179));
     waitForText(canvas, @"report");
@@ -1170,6 +1242,7 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        loupeTests(argc > 1 ? argv[1] : NULL);
         arrowTests();
         imageTests();
         recognitionRecoveryTests();
