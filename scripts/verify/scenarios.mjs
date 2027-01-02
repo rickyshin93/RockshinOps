@@ -529,6 +529,17 @@ export const pages = {
   settings: async page => {
     await page.locator(".tray-preview").filter({ hasText: "120 GB" }).waitFor();
     await checkSettingsStartup(page);
+    const screenshot = page.locator('[data-action="toggle-screenshot"]');
+    await screenshot.press("Space");
+    await page.locator('[data-action="request-screenshot-permission"]').click();
+    await page.locator('[data-action="request-screenshot-permission"]').waitFor({ state: "hidden" });
+    await page.evaluate(() => { window.fixture.rejectScreenshot = true; });
+    await screenshot.press("Space");
+    await page.getByRole("alert").filter({ hasText: "Fixture shortcut conflict" }).waitFor();
+    assert.equal(await screenshot.getAttribute("aria-checked"), "true");
+    await page.evaluate(() => { window.fixture.rejectScreenshot = false; });
+    await screenshot.press("Space");
+    await page.locator('[data-action="toggle-screenshot"][aria-checked=false]').waitFor();
     const toggle = page.locator('[data-action="toggle-alert-cpu"]');
     await page.evaluate(() => {
       window.fixture.rejectPreferences = true;

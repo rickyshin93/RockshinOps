@@ -874,6 +874,8 @@ button.space-row-main:hover { @apply bg-fill; }
 .settings-link:hover { @apply bg-fill; }
 .settings-link .setting-value { @apply gap-1; }
 .settings-link svg { @apply size-3.5; }
+.screenshot-directory input { @apply min-w-0 flex-1 rounded-sm bg-fill px-2 py-1.5 text-body; }
+.screenshot-directory input:focus-visible { @apply outline-2 outline-action; }
 .shortcut-recorder { @apply py-1 px-3 min-w-24 rounded-sm bg-fill font-medium metric-nums text-center; border: 1px solid transparent; }
 .shortcut-recorder.recording { @apply text-action; border-color: var(--color-accent); background: color-mix(in oklab, var(--color-accent) 8%, var(--color-surface)); }
 .tray-preview { @apply flex items-center justify-end gap-3 h-8 m-2 py-0 px-3 rounded-md bg-bg font-medium whitespace-nowrap overflow-hidden;  }

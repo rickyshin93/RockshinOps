@@ -1,9 +1,9 @@
-import { useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import type { LauncherAppearance } from "./mygo";
 import { preferencesStore, type PreferencesStore } from "./preferences-store";
 import { Group, Row, Switch } from "./settings-controls";
-import { acceleratorFromEvent, formatShortcut } from "./shortcut";
+import { ShortcutRecorder } from "./shortcut-recorder";
 import {
   launcherFontSizes,
   launcherRadii,
@@ -13,24 +13,6 @@ import {
   normalizeLauncherAppearance,
 } from "./launcher-appearance";
 import clipboardModeIconURL from "./assets/launcher-clipboard-icon.png";
-
-// Click, then press the new shortcut; Escape or leaving the control cancels.
-function ShortcutRecorder({ value, isMacOS, disabled, labelledBy, onChange }: { value: string; isMacOS: boolean; disabled: boolean; labelledBy: string; onChange: (shortcut: string) => void }) {
-  const { t } = useTranslation();
-  const [recording, setRecording] = useState(false);
-  const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (!recording) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey) { setRecording(false); return; }
-    const shortcut = acceleratorFromEvent(event.nativeEvent);
-    if (!shortcut) return;
-    setRecording(false);
-    if (shortcut !== value) onChange(shortcut);
-  };
-  // WebKit does not focus buttons on click; recording needs keyboard focus.
-  return <button type="button" className={recording ? "shortcut-recorder recording" : "shortcut-recorder"} aria-labelledby={labelledBy} disabled={disabled} onClick={event => { event.currentTarget.focus(); setRecording(true); }} onKeyDown={onKeyDown} onBlur={() => setRecording(false)}>{recording ? t("按下快捷键…") : formatShortcut(value, isMacOS)}</button>;
-}
 
 function LauncherPreview({ appearance }: { appearance: LauncherAppearance }) {
   const { t } = useTranslation();

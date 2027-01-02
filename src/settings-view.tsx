@@ -12,6 +12,7 @@ import {
   type PreferencesState,
   type PreferencesStore,
 } from "./preferences-store";
+import { ScreenshotGroup } from "./screenshot-settings";
 import { Group, Row, Switch } from "./settings-controls";
 import { alertRules as rules } from "../rockshinops.json";
 
@@ -157,6 +158,7 @@ export function SettingsView({
       {menuBarChoices.map(([id, title, description]) => <Row key={id} id={`setting-label-${id}`} label={t(title)} description={isMacOS && id === "battery" ? batteryMenuHint(managed, batteryHidden) : t(description)} lead={<span className={`content-icon ${id === "battery" ? "energy" : id}`} dangerouslySetInnerHTML={{ __html: icon(id) }} />}><Switch on={state.draft.menuBarItems.includes(id)} labelledBy={`setting-label-${id}`} metric={id} onClick={() => { void store.toggleMenuBarMetric(id); }} /></Row>)}
       {batteryEnabled && <BatteryIconSettings settings={state.draft.batteryIcon} store={store} />}
     </Group>
+    {isMacOS && <ScreenshotGroup />}
     <Group id="sidebar-tools-title" title={t("在侧栏显示")}>
       <Row id="sidebar-calculator-label" label={t("计算器")} lead={<span className="content-icon calculator" aria-hidden="true" dangerouslySetInnerHTML={{ __html: icon("calculator") }} />}><Switch on={state.draft.sidebarTools.calculator} labelledBy="sidebar-calculator-label" action="toggle-sidebar-calculator" onClick={() => { void store.toggleSidebarTool("calculator"); }} /></Row>
       {hasClipboardHistory && <Row id="sidebar-clipboard-label" label={t("剪贴板")} lead={<span className="content-icon clipboard" aria-hidden="true" dangerouslySetInnerHTML={{ __html: icon("clipboard") }} />}><Switch on={state.draft.sidebarTools.clipboard} labelledBy="sidebar-clipboard-label" action="toggle-sidebar-clipboard" onClick={() => { void store.toggleSidebarTool("clipboard"); }} /></Row>}

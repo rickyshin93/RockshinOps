@@ -18,6 +18,7 @@ The main WebView uses `#navigation [data-page]` to select a page. `src/main.ts` 
 | Launcher | `launcher` settings, shortcut opens `launcher.html`, `#launcher-input`, `[data-kind]`, Enter confirms, Esc cancels | `src/launcher.ts`, `internal/launcher/`, `internal/fileindex/` |
 | Clipboard and calculator | `clipboard`, Launcher ⌘4, `[data-clipboard-paste]`, `[data-clipboard-plain]`, `calculator` | `src/clipboard-controller.ts`, `src/clipboard-view.ts`, `src/calculator-view.tsx`, `internal/clipboard/`, `internal/calculator/` |
 | Machine and preferences | `about`, `settings` | `src/views.ts`, `src/preferences-store.ts`, `src/settings-view.tsx`, `internal/prefs/` |
+| Screenshots and pins | macOS Settings → `#screenshot-title`, `[data-action="toggle-screenshot"]`, tray Capture or configured shortcut → native selection, six-dot tool menu, pin, Image to text before selection or from markup | `src/screenshot-settings.tsx`, `src/screenshot-store.ts`, `internal/screenshot/{canvas,toolbar,ocr,render}_darwin.m`, `desktop_tray.go` |
 | Silent alerts | `settings` → `#alerts-title`, `[data-action^="toggle-alert-"]` for CPU, disk and battery drain, plus `charged` and `batteryHeat` on Macs with a battery | `src/settings-view.tsx`, `alerts.go`, `internal/metrics/monitor.go`, `rockshinops.json` |
 | Updates and relaunch | RockshinOps menu → Check for Updates… | `main.go`, `update_manager.go`, `update_text.go`, `update_progress_darwin.go`, `update_progress_darwin.m`, `update_progress_other.go` |
 
@@ -34,6 +35,8 @@ Check battery care with `bun run verify:browser energy battery-panel settings`, 
 Check Keep Awake with `sh scripts/go.sh test . -run "Awake|IdleSleepAssertion|Lid" -count=1`. Lid tests substitute an in-memory power setting. For device acceptance, inspect `pmset -g assertions` and `pmset -g` before and after ending a session, including while the main window is hidden.
 
 Check live filename updates with `sh scripts/go.sh test . ./internal/fileindex -run "LauncherLive|LauncherWatch|LauncherResume|LauncherClipboardEnds|RefreshBatch|RefreshReplaced" -count=1` and `bun run verify:browser launcher launcher-panel`.
+
+Check screenshots with `sh scripts/go.sh test -race ./internal/screenshot`, `bun test tests/screenshot-settings.test.tsx` and `bun run verify:native -- --skip-race`. The macOS fixture uses synthetic images and a private pasteboard. Verify real Screen Recording, mixed displays, Spaces, IME and focus separately.
 
 Check Launcher and Clipboard with `sh scripts/go.sh test . -run "Launcher|Clipboard" -count=1` and `bun test tests/clipboard-actions.test.ts tests/launcher-settings.test.tsx tests/i18n.test.ts`. Verify actual focus handoff in an isolated macOS editor separately.
 

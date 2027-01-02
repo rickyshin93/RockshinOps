@@ -64,6 +64,12 @@ _Avoid_: Cleanup batch, delete queue
 The global quick-search panel that queries local applications, indexed files, clipboard entries, quick actions, and live calculations.
 _Avoid_: Spotlight clone, command palette
 
+**Capture Session**
+One screenshot operation from the shortcut or tray through frozen display selection and annotation to copy, save, pin or cancellation. Local OCR previews stay within the session.
+
+**Screen Pin**
+An independent floating bitmap of a rendered selection. It can be moved, saved or copied after its capture session ends.
+
 **Calculation Sheet**:
 An ordered ledger of arithmetic expressions, results, and row references edited interactively or committed from the Launcher.
 _Avoid_: Calc history, formula list

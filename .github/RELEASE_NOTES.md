@@ -1,14 +1,16 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.5.31
+### Changes in v0.6.0
 
-- Keep the macOS charge daemon compatible with approved v0.5.30 installations. Release checks now verify the daemon code hashes and launch settings on Apple silicon and Intel.
-- A failed connection check leaves the registration in place. Only an explicit repair can replace it.
+- On macOS 15 or later, enable **Settings → Screenshots and pins** and allow Screen Recording. Use the default shortcut ⌥A or choose **Take Screenshot…** from the menu bar to capture a window or region.
+- Mark up the selection with shapes, arrows, text, numbered steps, blur or pixelation. Copy it, save it as PNG or JPEG, or pin a floating copy above other windows.
+- Use **Image to text** to recognize text on your Mac. Edit the result and copy a selection or the entire text. Recognition uses Apple Vision and works offline.
 
 ### 中文
 
-- macOS 限充助手沿用 v0.5.30 已批准的后台服务。发布时核对 Apple 芯片和 Intel 版的服务代码哈希与启动配置。
-- 连接检查失败时保留已有注册，仅在手动修复时重新注册助手。
+- macOS 15 及以上版本新增「设置 → 截图与贴图」，默认关闭。启用并允许屏幕录制后，按默认快捷键 ⌥A 或从菜单栏选择「截取屏幕…」，即可点选窗口或框选区域。
+- 支持形状、箭头、文字、序号、模糊和马赛克等标注。可复制、保存为 PNG 或 JPEG，也可贴在其他窗口上方。
+- 「提取文字」使用 Apple Vision 在本机离线识别。可编辑识别结果，复制选中文字或全文。
 
 ### Upgrade notice / 升级说明
 
@@ -28,13 +30,15 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.5.31-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.6.0-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 
 ### Platform status
 
 System collectors are implemented for macOS, Windows and Linux. All four native CI runners sample CPU, memory, disk, network, processes and a known TCP socket. Interactive desktop acceptance has been performed on macOS Apple Silicon; interactive Windows/Linux desktop verification remains device-dependent.
+
+Screenshot and OCR tests used synthetic images and offscreen macOS windows. Live Screen Recording, multiple displays, input methods and focus changes still need device testing.
 
 Restoring the saved limit after a real Mac restart, Low Power Mode switching and restoration on hardware, physical unplug and charge restart timing, repair of an installed public helper, one-time authorization on hardware, charging cutoff from below the target, sleep/wake, full or unplug recovery and permission changes require further hardware verification. This release has not completed interactive Windows/Linux acceptance, multi-display/fullscreen and sleep/wake coverage, or every macOS tray/third-party menu interaction.
 

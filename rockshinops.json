@@ -59,6 +59,17 @@
   "defaultAwakeRules": { "from": 540, "to": 1080, "daily": false, "onPower": false, "whileApp": false, "requireAll": false, "display": false },
   "keepAwakeMinutes": [15, 30, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720, 1440],
   "keepAwakeExtendMinutes": 15,
+  "screenshot": {
+    "enabled": false,
+    "defaultShortcut": { "darwin": "Alt+A" },
+    "defaultSaveDir": "~/Desktop",
+    "defaultFormat": "png",
+    "captureTimeoutSeconds": 5,
+    "trayCaptureDelayMs": 150,
+    "maxPins": 8,
+    "maxPinMemoryBytes": 67108864,
+    "ocrLanguages": ["zh-Hans", "zh-Hant", "en-US"]
+  },
   "clipboardHistory": {
     "pollMilliseconds": 350,
     "pasteFocusTimeoutMilliseconds": 800,

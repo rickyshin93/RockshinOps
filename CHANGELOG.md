@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0
+
+- On macOS 15 or later, enable **Settings → Screenshots and pins** and allow Screen Recording. Use the default shortcut ⌥A or choose **Take Screenshot…** from the menu bar to capture a window or region.
+- Mark up the selection with shapes, arrows, text, numbered steps, blur or pixelation. Copy it, save it as PNG or JPEG, or pin a floating copy above other windows.
+- Use **Image to text** to recognize text on your Mac. Edit the result and copy a selection or the entire text. Recognition uses Apple Vision and works offline.
+
+### 中文
+
+- macOS 15 及以上版本新增「设置 → 截图与贴图」，默认关闭。启用并允许屏幕录制后，按默认快捷键 ⌥A 或从菜单栏选择「截取屏幕…」，即可点选窗口或框选区域。
+- 支持形状、箭头、文字、序号、模糊和马赛克等标注。可复制、保存为 PNG 或 JPEG，也可贴在其他窗口上方。
+- 「提取文字」使用 Apple Vision 在本机离线识别。可编辑识别结果，复制选中文字或全文。
+
 ## 0.5.31
 
 - Keep the macOS charge daemon compatible with approved v0.5.30 installations. Release checks now verify the daemon code hashes and launch settings on Apple silicon and Intel.

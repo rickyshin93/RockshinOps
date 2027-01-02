@@ -14,12 +14,14 @@ import (
 	"rockshinops/internal/menubar"
 	"rockshinops/internal/metrics"
 	"rockshinops/internal/prefs"
+	"rockshinops/internal/screenshot"
 )
 
 //go:embed rockshinops.json
 var configJSON []byte
 
 type Config struct {
+	Screenshot                      screenshot.Config               `json:"screenshot"`
 	DefaultAlerts                   prefs.AlertPreferences          `json:"defaultAlerts"`
 	AlertRules                      AlertRules                      `json:"alertRules"`
 	AppEnergy                       battery.AppEnergyConfig         `json:"appEnergy"`
@@ -89,6 +91,9 @@ func parseConfig(data []byte) (Config, error) {
 	var c Config
 	if err := json.Unmarshal(data, &c); err != nil {
 		return c, fmt.Errorf("invalid rockshinops.json: %w", err)
+	}
+	if err := c.Screenshot.Validate(); err != nil {
+		return c, fmt.Errorf("rockshinops.json: screenshot: %w", err)
 	}
 	if err := c.MenuBarManager.Validate(); err != nil {
 		return c, fmt.Errorf("rockshinops.json: %w", err)

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import darwinKeys from "../internal/screenshot/testdata/darwin-function-keys.json";
 import { acceleratorFromEvent, formatShortcut } from "../src/shortcut";
 
 const press = (code: string, mods: Partial<Record<"metaKey" | "ctrlKey" | "altKey" | "shiftKey", boolean>> = {}) =>
@@ -10,6 +11,14 @@ test("records accelerators MyGo can register", () => {
   expect(press("Digit1", { altKey: true })).toBe("Alt+1");
   expect(press("F12", { metaKey: true })).toBe("Cmd+F12");
   expect(press("Slash", { metaKey: true })).toBe("Cmd+/");
+});
+
+test("Darwin function keys stop at F20 without limiting other platforms", () => {
+  const event = { metaKey: false, ctrlKey: false, altKey: true, shiftKey: false };
+  for (const [code, available] of Object.entries(darwinKeys)) {
+    expect(acceleratorFromEvent({ ...event, code }, true)).toBe(available ? `Alt+${code}` : null);
+    expect(acceleratorFromEvent({ ...event, code }, false)).toBe(`Alt+${code}`);
+  }
 });
 
 test("ignores lone modifiers, unknown keys and presses without a command modifier", () => {

@@ -8,7 +8,8 @@ const named: Record<string, string> = {
 type KeyEventLike = Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">;
 
 /** The accelerator a key press records, or null for a lone modifier, an unknown key or a press without ⌘/⌃/⌥. */
-export function acceleratorFromEvent(e: KeyEventLike): string | null {
+export function acceleratorFromEvent(e: KeyEventLike, isMacOS = false): string | null {
+  if (isMacOS && /^F2[1-4]$/.test(e.code)) return null;
   const key = /^Key[A-Z]$/.test(e.code) ? e.code.slice(3) : /^Digit\d$/.test(e.code) ? e.code.slice(5) : /^F([1-9]|1\d|2[0-4])$/.test(e.code) ? e.code : named[e.code];
   if (!key || !(e.metaKey || e.ctrlKey || e.altKey)) return null;
   return [e.metaKey && "Cmd", e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", key].filter(Boolean).join("+");

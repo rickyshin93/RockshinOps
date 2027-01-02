@@ -44,6 +44,11 @@ func (d *desktop) installTray(updateItem *mygo.MenuItem) {
 	updatedItem := &mygo.MenuItem{Label: "RockshinOps · 本机监控", Disabled: true}
 	activityItem := &mygo.MenuItem{Label: "正在采样…", Disabled: true}
 	trayItems := []*mygo.MenuItem{capacityItem, activityItem, updatedItem, mygo.Separator()}
+	if shots := service.screenshot; shots != nil && runtime.GOOS == "darwin" {
+		item := &mygo.MenuItem{Label: "截取屏幕…", Hidden: true, Click: func(*mygo.MenuItem, *mygo.Window) { shots.Capture(true) }}
+		trayItems = append(trayItems, item)
+		shots.BindTrayVisibility(item.SetVisible)
+	}
 	awake := service.awake
 	batteryTray := &chargeTray{service: service}
 	chargeItem := &mygo.MenuItem{Label: "充电管理…", Hidden: !service.currentPrefs().ChargeManagement, Click: func(*mygo.MenuItem, *mygo.Window) { batteryTray.toggle() }}
@@ -135,7 +140,12 @@ func (d *desktop) installTray(updateItem *mygo.MenuItem) {
 	if runtime.GOOS == "darwin" {
 		statusItem.OnAppearanceChange(presenter.Repaint)
 	}
-	observeMenuTracking(presenter.MenuTrackingEnded)
+	observeMenuTracking(func() {
+		presenter.MenuTrackingEnded()
+		if service.screenshot != nil {
+			service.screenshot.MenuEnded()
+		}
+	})
 
 	service.mu.Lock()
 	service.publishTray = presenter.Publish

@@ -328,7 +328,20 @@ export function installMyGo({ language, defaults }) {
       this.emit("metricsChanged", snapshot);
     },
   };
+  const screenshot = {
+    supported: machine.platform === "darwin", permission: false, registered: false, error: "",
+    settings: { enabled: defaults.screenshot.enabled, shortcut: defaults.screenshot.defaultShortcut.darwin,
+      saveDir: defaults.screenshot.defaultSaveDir, format: defaults.screenshot.defaultFormat },
+  };
   const handlers = {
+    ScreenshotConfiguration: () => screenshot,
+    RequestScreenshotPermission() { screenshot.permission = true; return screenshot; },
+    SaveScreenshotSettings(next) {
+      if (window.fixture.rejectScreenshot) throw new Error("Fixture shortcut conflict");
+      screenshot.settings = next;
+      screenshot.registered = next.enabled;
+      return screenshot;
+    },
     Initialize: () => ({ info, snapshot, history }),
     History: () => history,
     HistorySince: at => history.filter(sample => Date.parse(sample.at) > Date.parse(at)),
@@ -481,6 +494,7 @@ export function installMyGo({ language, defaults }) {
     CalculatorSheet: () => ({ format: { grouping: "none", decimalPlaces: 2 }, history: [], maxDecimalPlaces: 12 }),
   };
   const namespaces = {
+    ScreenshotConfiguration: "Screenshot", RequestScreenshotPermission: "Screenshot", SaveScreenshotSettings: "Screenshot",
     Initialize: "System", History: "System", HistorySince: "System", Refresh: "System",
     SetActivePage: "System", AlertError: "System", Processes: "System", Connections: "System",
     FavoritePorts: "System", SaveFavoritePorts: "System",

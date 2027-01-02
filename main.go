@@ -29,6 +29,7 @@ import (
 	"rockshinops/internal/menubar"
 	"rockshinops/internal/metrics"
 	"rockshinops/internal/prefs"
+	"rockshinops/internal/screenshot"
 	"rockshinops/internal/tray"
 )
 
@@ -116,6 +117,7 @@ type Bootstrap struct {
 }
 
 type System struct {
+	screenshot        *screenshot.Engine
 	devices           *devices.Monitor
 	displays          *displays.Controller
 	configDir         string
@@ -506,6 +508,19 @@ func main() {
 		log.Fatal(err)
 	}
 	service.launcher.LoadUsage(configDir)
+	service.screenshot = screenshot.New(cfg.Screenshot, configDir, home, mygo.GlobalShortcut, screenshot.Hooks{
+		OnMain: mygo.RunOnMain, Tracking: menuTrackingActive,
+		HideLauncher: func() uintptr {
+			if panel := service.launcher.Panel(); panel != nil {
+				handle := panel.NativeHandle()
+				if panel.IsVisible() {
+					service.launcher.Hide()
+				}
+				return handle
+			}
+			return 0
+		},
+	})
 	if runtime.GOOS == "darwin" {
 		service.charge.LoadPowerMode(filepath.Join(configDir, "battery-power-mode.json"))
 		if h := service.clipboard.Handler(); h != nil {
@@ -545,6 +560,7 @@ func main() {
 	mygo.BindAs("Storage", storageIPC)
 	mygo.BindAs("Clipboard", service.clipboard.IPC())
 	mygo.BindAs("Launcher", service.launcher.IPC())
+	mygo.BindAs("Screenshot", service.screenshot.IPC())
 	if err := mygo.Protocol.Handle(appicon.Scheme, appicon.Handler()); err != nil {
 		log.Fatal(err)
 	}
@@ -613,6 +629,7 @@ func main() {
 		})
 		service.menuBar.Start(cfg.MenuBarManager)
 		service.launcher.Start()
+		service.screenshot.Start()
 		mygo.App.SetMenu(localizedMenu([]*mygo.MenuItem{
 			{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
 				{Role: mygo.RoleAbout},
@@ -642,6 +659,7 @@ func main() {
 		mygo.App.OnLocaleChanged(func(language string) {
 			localization.SetLanguage(language)
 			service.menuBar.Localize()
+			service.screenshot.Localize()
 			if awake != nil {
 				awake.localize()
 			}
@@ -652,6 +670,7 @@ func main() {
 				awakeMenuError("合盖保持唤醒已停止", awake.consumeCanceledQuitNotice())
 			}
 		}
+		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { service.screenshot.Pause(true) })
 		registerQuitLifecycle(mygo.App, quitCoord, beforeQuitHooks{
 			endAwake: func() error {
 				if awake == nil {
@@ -675,6 +694,7 @@ func main() {
 			retriggerRelaunch:  func() { mygo.App.Relaunch(service.updates.relaunchArgs()...) },
 			finishShutdown:     desk.markQuitting,
 		}, func() {
+			service.screenshot.Pause(false)
 			desk.cancelQuit()
 			service.updates.cancelRelaunch()
 			service.charge.Reopen()
@@ -688,6 +708,7 @@ func main() {
 					log.Printf("stop keeping awake on quit: %v", err)
 				}
 			}
+			service.screenshot.Stop()
 			desk.beginQuit()
 			service.displays.Stop()
 			service.devices.Stop()

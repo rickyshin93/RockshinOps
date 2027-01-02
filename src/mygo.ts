@@ -589,6 +589,21 @@ export interface ScanTarget {
   cleanup?: string;
 }
 
+export interface ScreenshotSettings {
+  enabled: boolean;
+  shortcut: string;
+  saveDir: string;
+  format: string;
+}
+
+export interface ScreenshotStatus {
+  supported: boolean;
+  settings: ScreenshotSettings;
+  registered: boolean;
+  permission: boolean;
+  error: string;
+}
+
 export interface SensorReading {
   key: string;
   value: number;
@@ -958,6 +973,12 @@ export const Launcher = {
   setLauncher: bind<[boolean, boolean, string], LauncherSettings>("Launcher.SetLauncher", (enabled: boolean, files: boolean, shortcut: string) => [enabled, files, shortcut]),
   setLauncherAppearance: bind<[LauncherAppearance], LauncherSettings>("Launcher.SetLauncherAppearance", (appearance: LauncherAppearance) => [appearance]),
   setLauncherWeChat: bind<[boolean], LauncherSettings>("Launcher.SetLauncherWeChat", (enabled: boolean) => [enabled]),
+} as const;
+
+export const Screenshot = {
+  requestScreenshotPermission: bind<[], ScreenshotStatus>("Screenshot.RequestScreenshotPermission", () => []),
+  saveScreenshotSettings: bind<[ScreenshotSettings], ScreenshotStatus>("Screenshot.SaveScreenshotSettings", (next: ScreenshotSettings) => [next]),
+  screenshotConfiguration: bind<[], ScreenshotStatus>("Screenshot.ScreenshotConfiguration", () => []),
 } as const;
 
 // ---- Events ----

@@ -16,6 +16,7 @@ import (
 	"rockshinops/internal/menubar"
 	"rockshinops/internal/metrics"
 	"rockshinops/internal/prefs"
+	"rockshinops/internal/screenshot"
 	"rockshinops/internal/storage"
 )
 
@@ -82,9 +83,11 @@ func menuLabel(menu objc.ID, index int) string {
 	return nativeText(menu.Send(objc.RegisterName("itemAtIndex:"), index), "title")
 }
 
-func chargeMenuVisible(menu objc.ID) bool {
+func chargeMenuVisible(menu objc.ID) bool { return nativeMenuVisible(menu, "充电管理…") }
+
+func nativeMenuVisible(menu objc.ID, key string) bool {
 	for i := 0; i < objc.Send[int](menu, objc.RegisterName("numberOfItems")); i++ {
-		if menuLabel(menu, i) == localization.T("充电管理…") {
+		if menuLabel(menu, i) == localization.T(key) {
 			return !objc.Send[bool](menu.Send(objc.RegisterName("itemAtIndex:"), i), objc.RegisterName("isHidden"))
 		}
 	}
@@ -118,6 +121,13 @@ func runNativeVerification() {
 		s.monitor.SetSensorsDetailed(false)
 		s.setMainVisible(false)
 		d := &desktop{service: s, dock: func(bool) {}, present: showInactive}
+		cfg, err := parseConfig(configJSON)
+		requireNative(err == nil, "parse config: %v", err)
+		s.screenshot = screenshot.New(cfg.Screenshot, os.Getenv("HOME"), os.Getenv("HOME"), mygo.GlobalShortcut, screenshot.Hooks{
+			OnMain: mygo.RunOnMain, Tracking: menuTrackingActive, HideLauncher: func() uintptr { return 0 },
+		})
+		s.screenshot.Start()
+		mygo.App.OnQuit(s.screenshot.Stop)
 		d.installTray(&mygo.MenuItem{Label: "检查更新…"})
 		item := nativeStatusItem()
 		ctx, cancel := context.WithCancel(context.Background())
@@ -146,6 +156,7 @@ func verifyDesktop(ctx context.Context, d *desktop, item objc.ID) {
 		button = item.Send(objc.RegisterName("button"))
 		requireNative(button != 0 && menu != 0, "missing status menu or button")
 		requireNative(!chargeMenuVisible(menu), "charging menu visible by default")
+		requireNative(!nativeMenuVisible(menu, "截取屏幕…"), "screenshot menu visible by default")
 		capacity, tip := menuLabel(menu, 0), nativeText(button, "toolTip")
 		fmt.Printf("native: %s | %s | %s | %s\n", capacity, menuLabel(menu, 1), menuLabel(menu, 2), tip)
 		volume := snapshot.Disk.Volume
@@ -248,6 +259,20 @@ func verifyDesktop(ctx context.Context, d *desktop, item objc.ID) {
 		fmt.Println("native: menu tracking, close, reopen, stale timer, idle reclamation, settings and activation passed")
 		verifyShortcuts()
 	})
+	checkScreenshot := func(enabled bool) {
+		ipc := s.screenshot.IPC()
+		settings := ipc.ScreenshotConfiguration().Settings
+		settings.Enabled = enabled
+		settings.Shortcut = "Ctrl+Alt+Shift+F18"
+		state, err := ipc.SaveScreenshotSettings(settings)
+		requireNative(err == nil && state.Registered == enabled && mygo.GlobalShortcut.IsRegistered(settings.Shortcut) == enabled, "screenshot registration: %v", err)
+		waitNative("screenshot menu visibility", func() bool {
+			return nativeMenuVisible(item.Send(objc.RegisterName("menu")), "截取屏幕…") == enabled
+		})
+	}
+	checkScreenshot(true)
+	checkScreenshot(false)
+	fmt.Println("native: Screenshot opt-in, Carbon register/unregister and tray visibility passed")
 }
 
 // Deliver kEventHotKeyPressed to this application's Carbon target only. MyGo
