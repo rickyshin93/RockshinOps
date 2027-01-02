@@ -970,7 +970,11 @@ static void scrollTests(void) {
     assert(self.fetching && _deliverFrame);
     _deliverFrame(page(offset, 200).image, nil);
     _deliverFrame = nil;
-    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
+    // sample queues its UI update before the frame callback returns, even after cancellation.
+    __block BOOL drained = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ drained = YES; });
+    while (!drained)
+        [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:NSDate.distantFuture];
 }
 @end
 
