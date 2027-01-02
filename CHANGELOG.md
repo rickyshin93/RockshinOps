@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.1
+
+- On macOS 15 or later, enable **Settings → Screenshots and pins** and press ⌥A. The redesigned toolbar adds a straight line, separate blur and pixelation controls, and a watermark. Drag the six-dot handle to move the toolbar or click it for more tools.
+- Start a scrolling capture before marking up the selection. Scroll down slowly, then copy or save the tall image. You can also read a QR code or translate selected text. macOS may ask to download a translation language pack.
+- The text preview now opens at the first line and wraps long text. If Apple Vision fails to start its text reader, recognition can recover once using another supported revision with the same languages. This also applies to screenshot translation.
+
+### 中文
+
+- macOS 15 及以上版本在「设置 → 截图与贴图」启用后，按 ⌥A 即可截图。新版工具栏增加了直线和水印，模糊与马赛克可分别选择。拖动六点手柄可移动工具栏，单击可展开更多工具。
+- 标注前可选择「滚动截图」，缓慢向下滚动后复制或保存长图。也可识别二维码、翻译选区文字，首次翻译时系统可能提示下载语言包。
+- 修复了「提取文字」首行显示不全的问题，长文本会自动换行。针对 Apple Vision 文字识别引擎偶发的启动失败，提取文字和翻译截图会保留原语言设置，改用系统支持的另一版识别引擎再试一次。
+
 ## 0.6.0
 
 - On macOS 15 or later, enable **Settings → Screenshots and pins** and allow Screen Recording. Use the default shortcut ⌥A or choose **Take Screenshot…** from the menu bar to capture a window or region.

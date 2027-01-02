@@ -27,11 +27,11 @@ func (f *fakeDesktop) permission(request, declined bool) bool {
 	}
 	return f.permissionGranted
 }
-func (f *fakeDesktop) capture(_ uint64, _ uintptr, _ []string) { f.starts++ }
-func (f *fakeDesktop) dismiss(uint64)                          { f.ends++ }
-func (f *fakeDesktop) closePins()                              { f.clears++ }
-func (f *fakeDesktop) localizePins()                           {}
-func (f *fakeDesktop) notice(text string)                      { f.last = text }
+func (f *fakeDesktop) capture(_ uint64, _ uintptr, _ Config) { f.starts++ }
+func (f *fakeDesktop) dismiss(uint64)                        { f.ends++ }
+func (f *fakeDesktop) closePins()                            { f.clears++ }
+func (f *fakeDesktop) localizePins()                         {}
+func (f *fakeDesktop) notice(text string)                    { f.last = text }
 func (f *fakeDesktop) Register(key string, fn func()) error {
 	if f.shortcuts[key] != nil {
 		return errors.New("occupied")
@@ -46,7 +46,7 @@ func setup(t *testing.T) (*Engine, *fakeDesktop) {
 	t.Helper()
 	f := &fakeDesktop{permissionGranted: true, shortcuts: map[string]func(){}}
 	dir := t.TempDir()
-	c := Config{DefaultShortcut: map[string]string{"darwin": "Alt+A"}, DefaultSaveDir: "~/Desktop", DefaultFormat: "png", CaptureTimeoutSeconds: 5, MaxPins: 2, MaxPinMemoryBytes: 64, OCRLanguages: []string{"en-US"}}
+	c := Config{DefaultShortcut: map[string]string{"darwin": "Alt+A"}, DefaultSaveDir: "~/Desktop", DefaultFormat: "png", CaptureTimeoutSeconds: 5, MaxPins: 2, MaxPinMemoryBytes: 64, MaxScrollPixels: 32000000, ScrollIntervalMs: 250, OCRLanguages: []string{"en-US"}}
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -107,6 +107,16 @@ func TestValidation(t *testing.T) {
 		t.Fatal("accepted gif")
 	}
 	c := e.cfg
+	c.MaxScrollPixels = 0
+	if c.Validate() == nil {
+		t.Fatal("accepted zero scroll pixel limit")
+	}
+	c = e.cfg
+	c.ScrollIntervalMs = 0
+	if c.Validate() == nil {
+		t.Fatal("accepted zero capture interval")
+	}
+	c = e.cfg
 	c.MaxPins = 0
 	if c.Validate() == nil {
 		t.Fatal("accepted zero pin limit")

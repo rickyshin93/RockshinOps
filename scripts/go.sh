@@ -11,5 +11,11 @@ if ! command -v go >/dev/null 2>&1; then
 fi
 if [ "$(uname -s)" = "Darwin" ]; then
   export MACOSX_DEPLOYMENT_TARGET=15.0
+  case "${1-}" in
+    build|run|test|vet|install)
+      if [ "$(go env GOOS)" = darwin ]; then
+        sh scripts/build-screenshot-translation.sh
+      fi ;;
+  esac
 fi
 exec go "$@"

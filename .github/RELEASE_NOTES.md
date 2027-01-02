@@ -1,16 +1,16 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.6.0
+### Changes in v0.6.1
 
-- On macOS 15 or later, enable **Settings → Screenshots and pins** and allow Screen Recording. Use the default shortcut ⌥A or choose **Take Screenshot…** from the menu bar to capture a window or region.
-- Mark up the selection with shapes, arrows, text, numbered steps, blur or pixelation. Copy it, save it as PNG or JPEG, or pin a floating copy above other windows.
-- Use **Image to text** to recognize text on your Mac. Edit the result and copy a selection or the entire text. Recognition uses Apple Vision and works offline.
+- On macOS 15 or later, enable **Settings → Screenshots and pins** and press ⌥A. The redesigned toolbar adds a straight line, separate blur and pixelation controls, and a watermark. Drag the six-dot handle to move the toolbar or click it for more tools.
+- Start a scrolling capture before marking up the selection. Scroll down slowly, then copy or save the tall image. You can also read a QR code or translate selected text. macOS may ask to download a translation language pack.
+- The text preview now opens at the first line and wraps long text. If Apple Vision fails to start its text reader, recognition can recover once using another supported revision with the same languages. This also applies to screenshot translation.
 
 ### 中文
 
-- macOS 15 及以上版本新增「设置 → 截图与贴图」，默认关闭。启用并允许屏幕录制后，按默认快捷键 ⌥A 或从菜单栏选择「截取屏幕…」，即可点选窗口或框选区域。
-- 支持形状、箭头、文字、序号、模糊和马赛克等标注。可复制、保存为 PNG 或 JPEG，也可贴在其他窗口上方。
-- 「提取文字」使用 Apple Vision 在本机离线识别。可编辑识别结果，复制选中文字或全文。
+- macOS 15 及以上版本在「设置 → 截图与贴图」启用后，按 ⌥A 即可截图。新版工具栏增加了直线和水印，模糊与马赛克可分别选择。拖动六点手柄可移动工具栏，单击可展开更多工具。
+- 标注前可选择「滚动截图」，缓慢向下滚动后复制或保存长图。也可识别二维码、翻译选区文字，首次翻译时系统可能提示下载语言包。
+- 修复了「提取文字」首行显示不全的问题，长文本会自动换行。针对 Apple Vision 文字识别引擎偶发的启动失败，提取文字和翻译截图会保留原语言设置，改用系统支持的另一版识别引擎再试一次。
 
 ### Upgrade notice / 升级说明
 
@@ -30,7 +30,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.6.0-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.6.1-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 
@@ -38,7 +38,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 System collectors are implemented for macOS, Windows and Linux. All four native CI runners sample CPU, memory, disk, network, processes and a known TCP socket. Interactive desktop acceptance has been performed on macOS Apple Silicon; interactive Windows/Linux desktop verification remains device-dependent.
 
-Screenshot and OCR tests used synthetic images and offscreen macOS windows. Live Screen Recording, multiple displays, input methods and focus changes still need device testing.
+Screenshot tests used synthetic images and offscreen macOS windows with real Vision recognition and simulated translation responses. Live scrolling, translation with downloaded language packs, Screen Recording, multiple displays, input methods and focus changes still need device testing.
 
 Restoring the saved limit after a real Mac restart, Low Power Mode switching and restoration on hardware, physical unplug and charge restart timing, repair of an installed public helper, one-time authorization on hardware, charging cutoff from below the target, sleep/wake, full or unplug recovery and permission changes require further hardware verification. This release has not completed interactive Windows/Linux acceptance, multi-display/fullscreen and sleep/wake coverage, or every macOS tray/third-party menu interaction.
 

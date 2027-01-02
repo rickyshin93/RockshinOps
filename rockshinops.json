@@ -68,6 +68,8 @@
     "trayCaptureDelayMs": 150,
     "maxPins": 8,
     "maxPinMemoryBytes": 67108864,
+    "maxScrollPixels": 32000000,
+    "scrollIntervalMs": 250,
     "ocrLanguages": ["zh-Hans", "zh-Hant", "en-US"]
   },
   "clipboardHistory": {

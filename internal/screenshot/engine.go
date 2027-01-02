@@ -12,7 +12,7 @@ import (
 
 type adapter interface {
 	permission(request, declined bool) bool
-	capture(uint64, uintptr, []string)
+	capture(uint64, uintptr, Config)
 	dismiss(uint64)
 	closePins()
 	localizePins()
@@ -146,7 +146,7 @@ func (e *Engine) begin() {
 			e.native.notice(localization.T("截图超时，请重试"))
 		}
 	})
-	e.native.capture(id, handle, e.cfg.OCRLanguages)
+	e.native.capture(id, handle, e.cfg)
 }
 
 func (e *Engine) ready(id uint64) bool {

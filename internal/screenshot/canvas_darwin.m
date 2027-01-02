@@ -53,7 +53,7 @@ static NSPoint bound(NSPoint p, NSRect r) {
 static NSPoint constrainedEnd(NSPoint start, NSPoint end, NSRect crop, RSTool tool) {
     CGFloat dx = end.x - start.x, dy = end.y - start.y;
     CGFloat side = MAX(fabs(dx), fabs(dy));
-    if (tool == RSArrow) {
+    if (tool == RSArrow || tool == RSLine) {
         NSInteger octant = lround(atan2(dy, dx) / M_PI_4);
         CGFloat length = hypot(dx, dy);
         if (octant % 2 == 0) {
@@ -103,7 +103,10 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
 @property(nonatomic, strong) NSTextView *editor;
 @property(nonatomic, strong) RSOCRCard *preview;
 
-@property(nonatomic, strong) NSProgress *outputWork;
+@property(nonatomic, strong) NSProgress *outputWork, *qrWork;
+@property(nonatomic, copy) NSString *qrText;
+@property(nonatomic, strong) NSView *translationView;
+@property(nonatomic, strong) RSScrollSession *scrollSession;
 @end
 
 @implementation RSCanvas
@@ -128,7 +131,7 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
     return YES;
 }
 - (BOOL)busy {
-    return _outputWork != nil;
+    return _outputWork != nil || _scrollSession != nil;
 }
 - (BOOL)acceptsFirstResponder {
     return YES;
@@ -160,6 +163,11 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
             selection = nil;
         if (hover == self)
             hover = nil;
+        [self invalidateQR];
+        [_scrollSession stop];
+        _scrollSession = nil;
+        [_translationView removeFromSuperview];
+        _translationView = nil;
         [_outputWork cancel];
         _outputWork = nil;
         self.frameImage = nil;
@@ -174,6 +182,17 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
     if (!_frameImage)
         return;
     NSRect crop = _crop;
+    if (_scrollSession) {
+        CGContextClearRect(NSGraphicsContext.currentContext.CGContext, self.bounds);
+        NSBezierPath *shade = [NSBezierPath bezierPathWithRect:self.bounds];
+        shade.windingRule = NSWindingRuleEvenOdd;
+        [shade appendBezierPathWithRect:crop];
+        [[NSColor colorWithWhite:0 alpha:0.5] setFill];
+        [shade fill];
+        [RSColor(0x3370ff) set];
+        NSFrameRectWithWidth(NSInsetRect(crop, -1, -1), 1);
+        return;
+    }
     BOOL inside = NSContainsRect(crop, dirty);
     if (!_edits.count || !inside)
         [_frameImage draw];
@@ -228,7 +247,7 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
         if (!rendered)
             pill(_labels[@"截图失败，请重试"], crop.origin, self.bounds);
         [NSGraphicsContext restoreGraphicsState];
-        [RSColor(0x639bff) set];
+        [RSColor(0x4580ff) set];
         NSFrameRectWithWidth(crop, 1);
         if (selection == self && !self.busy && (_preview || _style.tool == RSSelect) && !_dragging) {
             for (NSInteger i = 0; i < 9; i++) {
@@ -244,8 +263,8 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
             }
         }
         NSRect pixels = [_frameImage pixels:crop];
-        NSString *label = [NSString stringWithFormat:@"%.0f * %.0f", NSWidth(pixels), NSHeight(pixels)];
-        pill(label, NSMakePoint(crop.origin.x, crop.origin.y - 38), self.bounds);
+        NSString *label = [NSString stringWithFormat:@"%.0f x %.0f", NSWidth(pixels), NSHeight(pixels)];
+        pill(label, NSMakePoint(crop.origin.x - 2, crop.origin.y - 38), self.bounds);
     }
     if (self.busy) {
         pill(_outputWork.localizedDescription, NSMakePoint(NSMidX(crop) - 50, NSMidY(crop)), self.bounds);
@@ -386,6 +405,7 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
 - (void)resetSelection {
     [self finishText];
     [self clearPreview];
+    [self invalidateQR];
     // Each display keeps its edits until teardown. Only the active one needs a preview bitmap.
     _composite = nil;
     [self selectTool:RSSelect];
@@ -415,6 +435,7 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
         }
         return;
     }
+    [self invalidateQR];
     _start = _cursor = point;
     if (_textEdit.tool == RSTag && [self hitTag:_textEdit]) {
         if ([self canFlip:_textEdit]) {
@@ -493,7 +514,7 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
         RSTool tool = _liveEdit.tool;
         NSRect previous = _liveEdit.drawingBounds;
         BOOL constrain =
-            (event.modifierFlags & NSEventModifierFlagShift) && (tool == RSRect || tool == RSOval || tool == RSArrow);
+            (event.modifierFlags & NSEventModifierFlagShift) && (tool == RSRect || tool == RSOval || tool == RSArrow || tool == RSLine);
         _liveEdit.to = constrain ? constrainedEnd(_start, _cursor, _crop, tool) : bound(_cursor, _crop);
         [_liveEdit.stroke lineToPoint:_liveEdit.to];
         [self setNeedsDisplayInRect:NSIntegralRect(NSUnionRect(previous, _liveEdit.drawingBounds))];
@@ -529,8 +550,9 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
         [self mouseDragged:event];
     _dragging = NO;
     if (_liveEdit) {
-        BOOL mark = _liveEdit.tool == RSArrow ? !NSEqualPoints(_liveEdit.from, _liveEdit.to)
-                                              : !NSIsEmptyRect(RSBox(_liveEdit.from, _liveEdit.to));
+        BOOL line = _liveEdit.tool == RSArrow || _liveEdit.tool == RSLine;
+        BOOL mark = line ? !NSEqualPoints(_liveEdit.from, _liveEdit.to)
+                         : !NSIsEmptyRect(RSBox(_liveEdit.from, _liveEdit.to));
         if (_liveEdit.stroke || _liveEdit.tool == RSStep || mark) {
             [self setEdit:_liveEdit atIndex:_edits.count];
         }
@@ -570,6 +592,7 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
 }
 
 - (void)setEdit:(RSEdit *)edit atIndex:(NSUInteger)index {
+    [self invalidateQR];
     RSEdit *old = index < _edits.count ? _edits[index] : nil;
     if (_composite && (old || ![_composite append:edit]))
         _composite = nil;
@@ -725,7 +748,60 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
     return NO;
 }
 
+- (void)invalidateQR {
+    [_qrWork cancel];
+    _qrWork = nil;
+    _qrText = nil;
+    [_toolbar updateQRButton:nil];
+}
+
+- (void)checkQR {
+    if (_qrWork || _editor || NSIsEmptyRect(_crop) || _toolbar.hidden)
+        return;
+    NSProgress *work = _qrWork = [NSProgress discreteProgressWithTotalUnitCount:1];
+    __weak RSCanvas *weakCanvas = self;
+    // Coalesce rapid edits before rendering a possibly large crop.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        RSCanvas *canvas = weakCanvas;
+        if (work.cancelled || !canvas.window)
+            return;
+        if (canvas.busy || canvas.preview) {
+            [canvas invalidateQR];
+            return;
+        }
+        RSBitmap *frame = canvas.frameImage;
+        NSRect crop = canvas.crop;
+        NSArray *edits = [[NSArray alloc] initWithArray:canvas.edits copyItems:YES];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            @autoreleasepool {
+                if (work.cancelled)
+                    return;
+                RSBitmap *image;
+                if (edits.count) {
+                    image = RSRender(frame, crop, edits, work);
+                } else {
+                    CGImageRef region = CGImageCreateWithImageInRect(frame.image, [frame pixels:crop]);
+                    image = [[RSBitmap alloc] initWithImage:region size:crop.size];
+                    if (region)
+                        CGImageRelease(region);
+                }
+                NSString *failure = image ? nil : @"无法识别二维码";
+                NSString *text = image ? RSReadQR(image, work, &failure) : nil;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    RSCanvas *current = weakCanvas;
+                    if (!current.window || work.cancelled || current.qrWork != work)
+                        return;
+                    current.qrText = text;
+                    [current.toolbar updateQRButton:failure ? current.labels[failure] : nil];
+                    work.completedUnitCount = 1;
+                });
+            }
+        });
+    });
+}
+
 - (void)refreshToolbar {
+    [self checkQR];
     [_toolbar updateForCrop:_crop style:_style undo:_history.canUndo || _editor redo:_history.canRedo];
 }
 - (void)layoutToolbar {
@@ -738,7 +814,20 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
     if (!_toolbar.hidden)
         [self refreshToolbar];
 }
+- (void)endScroll:(NSString *)error {
+    [_scrollSession stop];
+    _scrollSession = nil;
+    [self layoutToolbar];
+    self.needsDisplay = YES;
+    if (error)
+        RSNotice(_labels[error]);
+}
+
 - (void)performTool:(RSTool)tool {
+    if (_scrollSession) {
+        [_scrollSession finish:tool];
+        return;
+    }
     if (tool == RSCancel) {
         goShotEnd(_owner);
         return;
@@ -762,6 +851,18 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
             [self beginText];
             return;
         }
+    } else if (tool == RSScroll) {
+        if (!_edits.count && goShotCanStart(_owner)) {
+            [self invalidateQR];
+            _toolbar.hidden = YES;
+            _scrollSession = [RSScrollSession new];
+            [_scrollSession start:self crop:_crop];
+        }
+        return;
+    } else if (tool == RSQR) {
+        if (_qrText.length && goShotCanStart(_owner))
+            [self showText:_qrText title:_labels[@"识别二维码"]];
+        return;
     } else if (tool == RSUndo) {
         if (!emptyEditor)
             [_history undo];
@@ -828,7 +929,9 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
         }
     }
     NSProgress *work = [NSProgress discreteProgressWithTotalUnitCount:1];
-    work.localizedDescription = _labels[tool == RSOCR ? @"正在识别文字…" : @"正在处理…"];
+    BOOL recognize = tool == RSOCR || tool == RSTranslate;
+    work.localizedDescription = _labels[recognize ? @"正在识别文字…" : @"正在处理…"];
+    [self invalidateQR];
     _outputWork = work;
     _extract = NO;
     _toolbar.hidden = YES;
@@ -840,7 +943,7 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
             RSBitmap *image = RSRender(frame, crop, edits, work);
             frame = nil;
             NSString *failure = nil, *text = nil;
-            if (image && tool == RSOCR)
+            if (image && recognize)
                 text = RSRecognize(image, languages, work, &failure);
             dispatch_async(dispatch_get_main_queue(), ^{
                 RSCanvas *canvas = weakCanvas;
@@ -855,11 +958,13 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
                     NSRect location = [canvas.window convertRectToScreen:[canvas convertRect:crop toView:nil]];
                     RSShowPin(pin, image, location, canvas.labels);
                     [canvas finishOutput:nil];
-                } else if (tool == RSOCR) {
+                } else if (recognize) {
                     if (failure)
                         [canvas finishOutput:canvas.labels[failure]];
+                    else if (tool == RSTranslate)
+                        [canvas translate:text work:work];
                     else
-                        [canvas showText:text];
+                        [canvas showText:text title:canvas.labels[@"提取文字"]];
                 } else {
                     RSExport(
                         canvas.owner, image, tool == RSSave, canvas.labels,
@@ -877,10 +982,30 @@ static void pill(NSString *text, NSPoint point, NSRect bounds) {
     });
 }
 
-- (void)showText:(NSString *)text {
+- (NSView *)translationForText:(NSString *)text completion:(void (^)(NSString *))completion {
+    return RSTranslateText(self, text, _translationTarget, completion);
+}
+- (void)translate:(NSString *)text work:(NSProgress *)work {
+    work.localizedDescription = _labels[@"正在翻译…"];
+    self.needsDisplay = YES;
+    __weak RSCanvas *weakCanvas = self;
+    _translationView = [self translationForText:text completion:^(NSString *result) {
+        RSCanvas *canvas = weakCanvas;
+        if (!canvas.window || work.cancelled || canvas.outputWork != work)
+            return;
+        [canvas.translationView removeFromSuperview];
+        canvas.translationView = nil;
+        if (result.length)
+            [canvas showText:result title:canvas.labels[@"翻译结果"]];
+        else
+            [canvas finishOutput:canvas.labels[@"翻译失败，请检查系统翻译语言包"]];
+    }];
+}
+
+- (void)showText:(NSString *)text title:(NSString *)title {
     _outputWork = nil;
     _toolbar.hidden = YES;
-    _preview = [[RSOCRCard alloc] initForCanvas:self crop:_crop text:text];
+    _preview = [[RSOCRCard alloc] initForCanvas:self crop:_crop title:title text:text];
     [self addSubview:_preview];
     if (NSApp.keyWindow != self.window && [NSApp.keyWindow isKindOfClass:RSOverlay.class])
         [self.window makeKeyWindow];

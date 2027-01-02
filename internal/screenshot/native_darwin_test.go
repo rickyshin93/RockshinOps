@@ -1,12 +1,15 @@
 package screenshot
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"rockshinops/internal/localization"
 )
@@ -43,12 +46,19 @@ func TestOffscreenMacContract(t *testing.T) {
 	cmd := exec.Command("clang", "-fobjc-arc", "-Wall", "-Werror", "-mmacosx-version-min=15.0",
 		"-framework", "Cocoa", "-framework", "ImageIO", "-framework", "QuartzCore", "-framework", "Vision",
 		"-framework", "CoreImage", "-framework", "ScreenCaptureKit", "-framework", "CoreGraphics",
+		"-L/usr/lib/swift", "translation_darwin_"+runtime.GOARCH+".syso",
 		"testdata/contract.m", "canvas_darwin.m", "toolbar_darwin.m", "ocr_darwin.m",
-		"render_darwin.m", "pins_darwin.m", "capture_darwin.m", "-o", bin)
+		"render_darwin.m", "scroll_darwin.m", "pins_darwin.m", "capture_darwin.m", "-o", bin)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("compile: %v\n%s", err, out)
 	}
-	if out, err := exec.Command(bin).CombinedOutput(); err != nil {
+	// Vision can spend tens of seconds compiling on a cold start. Bound the
+	// entire helper process instead of treating that delay as an OCR failure.
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, bin).CombinedOutput(); ctx.Err() != nil {
+		t.Fatalf("native fixture: %v\n%s", ctx.Err(), out)
+	} else if err != nil {
 		t.Fatalf("native: %v\n%s", err, out)
 	} else {
 		t.Log(string(out))

@@ -1,7 +1,7 @@
 #import "shot.h"
 
 static NSColor *blue(void) { return RSColor(0x3370ff); }
-static NSColor *ink(void) { return RSColor(0x252a32); }
+static NSColor *ink(void) { return RSColor(0x2b3039); }
 
 static void line(NSBezierPath *path, CGFloat x, CGFloat y, CGFloat x2, CGFloat y2) {
     [path moveToPoint:NSMakePoint(x, y)];
@@ -10,7 +10,7 @@ static void line(NSBezierPath *path, CGFloat x, CGFloat y, CGFloat x2, CGFloat y
 
 static void glyph(NSInteger tool) {
     NSBezierPath *p = [NSBezierPath bezierPath];
-    p.lineWidth = 1.6;
+    p.lineWidth = 1.65;
     p.lineJoinStyle = NSLineJoinStyleRound;
     p.lineCapStyle = NSLineCapStyleRound;
     switch (tool) {
@@ -21,18 +21,18 @@ static void glyph(NSInteger tool) {
         [p fill];
         return;
     case RSRect:
-        [p appendBezierPathWithRoundedRect:NSMakeRect(2, 3.5, 16, 13) xRadius:0.7 yRadius:0.7];
+        [p appendBezierPathWithRoundedRect:NSMakeRect(2.5, 2.5, 15, 15) xRadius:0.7 yRadius:0.7];
         break;
     case RSOval:
         [p appendBezierPathWithOvalInRect:NSMakeRect(1.7, 1.7, 16.6, 16.6)];
         break;
+    case RSLine:
     case RSArrow:
-        line(p, 2, 10, 12, 10);
-        line(p, 12, 6, 19, 10);
-        [p lineToPoint:NSMakePoint(12, 14)];
-        [p closePath];
-        [p fill];
-        p.lineCapStyle = NSLineCapStyleButt;
+        line(p, 3, 17, 17, 3);
+        if (tool == RSArrow) {
+            line(p, 8, 3, 17, 3);
+            [p lineToPoint:NSMakePoint(17, 12)];
+        }
         break;
     case RSBrush:
     case RSHighlight:
@@ -53,13 +53,38 @@ static void glyph(NSInteger tool) {
         }
         break;
     case RSMosaic:
-        [p appendBezierPathWithRoundedRect:NSMakeRect(2, 2, 16, 16) xRadius:1.5 yRadius:1.5];
-        [NSBezierPath fillRect:NSMakeRect(5, 10, 5, 5)];
-        [NSBezierPath fillRect:NSMakeRect(10, 5, 5, 5)];
+    case RSBlur:
+        [p appendBezierPathWithRoundedRect:NSMakeRect(2.5, 2.5, 15, 15) xRadius:0.8 yRadius:0.8];
+        if (tool == RSMosaic) {
+            for (NSInteger i = 0; i < 9; i++)
+                if (!(i % 2))
+                    [NSBezierPath fillRect:NSMakeRect(5.5 + 3 * (i % 3), 5.5 + 3 * (i / 3), 3, 3)];
+        } else {
+            NSBezierPath *spot = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(5.8, 5.8, 8.4, 8.4)];
+            spot.lineWidth = 1.2;
+            [spot stroke];
+            [NSGraphicsContext saveGraphicsState];
+            [spot addClip];
+            NSBezierPath *stripes = [NSBezierPath bezierPath];
+            for (int i = -4; i <= 4; i += 4)
+                line(stripes, 5 + i, 15, 15 + i, 5);
+            [stripes stroke];
+            [NSGraphicsContext restoreGraphicsState];
+        }
+        break;
+    case RSWatermark:
+        line(p, 3, 5, 5, 3);
+        line(p, 3, 11, 11, 3);
+        line(p, 3, 17, 17, 3);
+        line(p, 9, 17, 17, 9);
+        line(p, 15, 17, 17, 15);
         break;
     case RSText:
-        line(p, 2, 3, 18, 3);
-        line(p, 10, 3, 10, 18);
+        line(p, 2.5, 6, 2.5, 2.5);
+        [p lineToPoint:NSMakePoint(17.5, 2.5)];
+        [p lineToPoint:NSMakePoint(17.5, 6)];
+        line(p, 10, 3, 10, 17.5);
+        line(p, 6.5, 17.5, 13.5, 17.5);
         break;
     case RSTag:
         line(p, 2, 10, 10, 2);
@@ -70,36 +95,85 @@ static void glyph(NSInteger tool) {
         [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(12, 5, 3, 3)] fill];
         break;
     case RSPin:
-        line(p, 10, 18, 3, 18);
-        [p lineToPoint:NSMakePoint(3, 2)];
-        [p lineToPoint:NSMakePoint(15, 2)];
-        [p lineToPoint:NSMakePoint(15, 9)];
-        line(p, 3, 15, 9, 10);
-        [p lineToPoint:NSMakePoint(11, 12)];
-        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(6, 5, 3, 3)] fill];
-        line(p, 13, 11.5, 18, 11.5);
-        line(p, 14, 12, 14, 15);
-        line(p, 17, 12, 17, 15);
-        line(p, 12, 15, 19, 15);
-        line(p, 15.5, 15, 15.5, 19);
+        line(p, 5.5, 2, 14.5, 2);
+        line(p, 7, 2, 7, 7);
+        [p lineToPoint:NSMakePoint(3.5, 12)];
+        [p lineToPoint:NSMakePoint(16.5, 12)];
+        [p lineToPoint:NSMakePoint(13, 7)];
+        [p lineToPoint:NSMakePoint(13, 2)];
+        line(p, 10, 12, 10, 18.5);
+        break;
+    case RSTranslate:
+        line(p, 7.5, 12.5, 10, 7);
+        [p lineToPoint:NSMakePoint(12.5, 12.5)];
+        line(p, 8.5, 11, 11.5, 11);
+        for (int i = 0; i < 2; i++) {
+            NSBezierPath *arc = [NSBezierPath bezierPath];
+            [arc moveToPoint:NSMakePoint(2.6, 7)];
+            [arc curveToPoint:NSMakePoint(17.4, 8)
+                controlPoint1:NSMakePoint(5, 0) controlPoint2:NSMakePoint(15, 0)];
+            line(arc, 15.8, 8, 19, 8);
+            [arc lineToPoint:NSMakePoint(17.4, 10)];
+            [arc closePath];
+            if (i) {
+                NSAffineTransform *flip = [NSAffineTransform transform];
+                [flip translateXBy:20 yBy:20];
+                [flip scaleBy:-1];
+                [arc transformUsingAffineTransform:flip];
+            }
+            [p appendBezierPath:arc];
+        }
+        break;
+    case RSLanguages:
+        p.lineWidth = 1.35;
+        line(p, 8, 9, 10, 11);
+        [p lineToPoint:NSMakePoint(12, 9)];
+        break;
+    case RSQR:
+        for (int i = 0; i < 3; i++) {
+            CGFloat x = i == 1 ? 13 : 3, y = i == 2 ? 13 : 3;
+            [p appendBezierPathWithRect:NSMakeRect(x, y, i ? 4 : 7, i ? 4 : 7)];
+        }
+        [NSBezierPath fillRect:NSMakeRect(5.5, 5.5, 2, 2)];
+        line(p, 10, 17, 10, 13);
+        [p lineToPoint:NSMakePoint(13, 13)];
+        line(p, 13, 17, 17, 17);
+        [p lineToPoint:NSMakePoint(17, 13)];
+        line(p, 13, 10, 17, 10);
+        break;
+    case RSScroll:
+        p.lineWidth = 1.45;
+        for (int x = 2; x <= 18; x += 16) {
+            line(p, x, 2, x, 5);
+            line(p, x, 15, x, 18);
+            for (int y = 7; y <= 13; y += 3)
+                [NSBezierPath fillRect:NSMakeRect(x - 0.65, y - 0.65, 1.3, 1.3)];
+        }
+        line(p, 2, 2, 18, 2);
+        line(p, 2, 18, 18, 18);
+        line(p, 5.7, 5.5, 11.8, 11.6);
+        line(p, 14.3, 5.5, 8.2, 11.6);
+        [p appendBezierPathWithOvalInRect:NSMakeRect(5, 11, 3.5, 3.5)];
+        [p appendBezierPathWithOvalInRect:NSMakeRect(11.5, 11, 3.5, 3.5)];
         break;
     case RSOCR:
-        for (int i = 2; i <= 18; i += 16) {
-            for (int j = 2; j <= 18; j += 16) {
-                line(p, i + (i == 2 ? 4 : -4), j, i, j);
-                [p lineToPoint:NSMakePoint(i, j + (j == 2 ? 3 : -3))];
+        p.lineWidth = 1.55;
+        for (CGFloat i = 3; i <= 18; i += 15) {
+            for (CGFloat j = 2.5; j <= 17.5; j += 15) {
+                line(p, i + (i == 3 ? 3.5 : -3.5), j, i, j);
+                [p lineToPoint:NSMakePoint(i, j + (j == 2.5 ? 3 : -3))];
             }
         }
-        line(p, 5, 7, 15, 7);
-        line(p, 5, 10, 15, 10);
-        line(p, 5, 13, 11, 13);
+        line(p, 7, 6.5, 14, 6.5);
+        line(p, 7, 10, 14, 10);
+        line(p, 7, 13.5, 10, 13.5);
         break;
     case RSUndo:
     case RSRedo: {
         CGFloat s = tool == RSUndo ? 1 : -1;
-        line(p, 10 - 4 * s, 2.5, 10 - 8 * s, 6);
+        line(p, 10 - 4 * s, 3.5, 10 - 7 * s, 6.5);
         [p lineToPoint:NSMakePoint(10 - 4 * s, 9.5)];
-        line(p, 10 - 8 * s, 6, 10 + 3 * s, 6);
+        line(p, 10 - 7 * s, 6.5, 10 + 3 * s, 6.5);
         [p curveToPoint:NSMakePoint(10 + 3 * s, 16.5)
             controlPoint1:NSMakePoint(10 + 10 * s, 6)
             controlPoint2:NSMakePoint(10 + 10 * s, 16.5)];
@@ -107,7 +181,7 @@ static void glyph(NSInteger tool) {
         break;
     }
     case RSSave:
-        line(p, 10, 2, 10, 13);
+        line(p, 10, 3, 10, 13);
         line(p, 5.5, 9, 10, 13.5);
         [p lineToPoint:NSMakePoint(14.5, 9)];
         line(p, 3, 15, 3, 17.5);
@@ -119,8 +193,8 @@ static void glyph(NSInteger tool) {
         line(p, 3.5, 16.5, 16.5, 3.5);
         break;
     case RSCopy:
-        line(p, 3, 10, 8, 15);
-        [p lineToPoint:NSMakePoint(17.5, 5.5)];
+        line(p, 3, 11, 8, 16.5);
+        [p lineToPoint:NSMakePoint(19, 4)];
         break;
     default:
         break;
@@ -173,8 +247,9 @@ typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RS
 - (void)drawRect:(NSRect)dirty {
     NSRect r = self.bounds;
     CGFloat x = NSMidX(r), y = NSMidY(r);
-    NSRect tile = NSMakeRect(x - 14, y - 14, 28, 28);
-    NSColor *tint = !self.enabled ? RSColor(0xc3c7ce) : _chosen ? blue() : ink();
+    CGFloat tileWidth = MIN(28, NSWidth(r) - 1);
+    NSRect tile = NSMakeRect(x - tileWidth / 2, y - 14, tileWidth, 28);
+    NSColor *tint = !self.enabled ? RSColor(0xbbbfc6) : _chosen ? blue() : ink();
     if (_kind == RSColorChoice) {
         NSRect swatch = NSMakeRect(x - 9, y - 9, 18, 18);
         NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect:swatch xRadius:2 yRadius:2];
@@ -229,9 +304,7 @@ typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RS
     }
     [NSGraphicsContext saveGraphicsState];
     NSAffineTransform *translate = [NSAffineTransform transform];
-    BOOL raised =
-        _kind == RSToolButton && (self.tag == RSBrush || self.tag == RSTag || self.tag == RSUndo || self.tag == RSCopy);
-    [translate translateXBy:x - 10 yBy:y - (raised ? 9 : 10)];
+    [translate translateXBy:x - 10 yBy:y - 10];
     [translate concat];
     if (_kind == RSMode) {
         [tint set];
@@ -278,7 +351,15 @@ typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RS
             respectFlipped:YES
                      hints:nil];
     } else {
-        [(self.tag == RSMore ? RSColor(0x646a73) : tint) set];
+        if (self.enabled) {
+            if (self.tag == RSMore)
+                tint = RSColor(0x5f6267);
+            if (self.tag == RSCancel)
+                tint = RSColor(0xff4d4f);
+            if (self.tag == RSCopy)
+                tint = RSColor(0x32ab45);
+        }
+        [tint set];
         glyph(self.tag);
     }
     [NSGraphicsContext restoreGraphicsState];
@@ -291,7 +372,7 @@ typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RS
 @property(nonatomic) NSRect crop, mainRect, optionsRect, menuRect;
 @property(nonatomic) NSPoint grab, origin;
 @property(nonatomic) BOOL manual, dragging, moved, more, sizeOpen, undo, redo;
-@property(nonatomic) CGFloat pointer, divider, optionDivider;
+@property(nonatomic) CGFloat pointer, firstDivider, divider, optionDivider;
 @property(nonatomic, weak) RSMarkupButton *grip;
 @property(nonatomic) NSUInteger nextButton;
 @end
@@ -373,6 +454,7 @@ typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RS
     }
     _pointer += dx;
     _divider += dx;
+    _firstDivider += dx;
     if (!NSIsEmptyRect(_optionsRect)) {
         _optionsRect = NSOffsetRect(_optionsRect, dx, dy);
         if (_optionDivider)
@@ -400,7 +482,7 @@ typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RS
     NSUInteger index = _nextButton++;
     NSArray *views = self.subviews;
     RSMarkupButton *b = index < views.count ? views[index] : nil;
-    if (!b || b.kind != kind || b.tag != tag || ![b.toolTip isEqual:title]) {
+    if (!b || b.kind != kind || b.tag != tag || ![b.accessibilityLabel isEqual:title]) {
         RSMarkupButton *old = b;
         b = [[RSMarkupButton alloc] initWithFrame:frame];
         b.kind = kind;
@@ -434,14 +516,17 @@ typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RS
 }
 - (RSMarkupButton *)toolButton:(RSTool)t x:(CGFloat)x y:(CGFloat)y width:(CGFloat)width {
     NSArray *keys = @[
-        @"选择区域", @"矩形", @"椭圆",       @"箭头", @"画笔",
-        @"马赛克",   @"模糊", @"文字",       @"标签", @"荧光笔",
-        @"水印",     @"序号", @"撤销",       @"重做", @"识别文字",
-        @"贴图",     @"保存", @"完成并复制", @"取消", @"拖动工具栏，单击查看更多工具"
+        @"选择区域", @"矩形", @"椭圆", @"直线", @"箭头", @"画笔",
+        @"马赛克", @"模糊", @"文字", @"标签", @"荧光笔",
+        @"水印", @"序号", @"撤销", @"重做", @"识别文字",
+        @"贴图", @"保存", @"完成并复制", @"取消", @"拖动工具栏，单击查看更多工具",
+        @"翻译截图", @"选择翻译语言", @"识别二维码", @"滚动截图"
     ];
     NSString *title = _canvas.labels[keys[t]];
     NSDictionary *shortcuts =
         @{@(RSUndo) : @"⌘Z", @(RSRedo) : @"⇧⌘Z", @(RSSave) : @"⌘S", @(RSCancel) : @"Esc", @(RSCopy) : @"↩"};
+    if (t == RSScroll && _undo)
+        title = _canvas.labels[@"请在标注前滚动截图"];
     if (title && shortcuts[@(t)])
         title = [NSString stringWithFormat:@"%@  %@", title, shortcuts[@(t)]];
     BOOL chosen = t == RSMore ? _more : (_style.tool == t && t != RSSelect);
@@ -451,15 +536,17 @@ typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RS
                                 size:NSMakeSize(width, 34)
                                label:title
                               chosen:chosen];
+    if (t == RSQR)
+        b.enabled = _canvas.qrText.length > 0;
+    if (t == RSScroll)
+        b.enabled = !_undo;
     if (t == RSUndo)
         b.enabled = _undo;
     if (t == RSRedo)
         b.enabled = _redo;
     NSString *symbol = @{
         @(RSSelect) : @"arrow.up.left.and.arrow.down.right",
-        @(RSWatermark) : @"textformat.abc.dottedunderline",
-        @(RSStep) : @"1.circle",
-        @(RSBlur) : @"drop"
+        @(RSStep) : @"1.circle"
     }[@(t)];
     if (symbol)
         [self setIcon:symbol button:b];
@@ -471,12 +558,45 @@ typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RS
         [image imageWithSymbolConfiguration:[NSImageSymbolConfiguration
                                                 configurationWithPaletteColors:@[ button.chosen ? blue() : ink() ]]];
 }
+- (void)updateQRButton:(NSString *)reason {
+    for (RSMarkupButton *b in self.subviews) {
+        if (b.kind != RSToolButton || b.tag != RSQR)
+            continue;
+        b.enabled = _canvas.qrText.length > 0;
+        b.accessibilityHelp = reason;
+        b.toolTip = reason ? [NSString stringWithFormat:@"%@ · %@", b.accessibilityLabel, reason] : b.accessibilityLabel;
+        return;
+    }
+}
+- (void)selectLanguage:(NSMenuItem *)item {
+    if (!self.window)
+        return;
+    _canvas.translationTarget = item.representedObject;
+    [_canvas performTool:RSTranslate];
+}
+- (NSMenu *)languageMenu {
+    NSArray *titles = @[@"自动选择目标语言", @"简体中文", @"繁体中文", @"英语", @"日语", @"韩语", @"法语", @"德语", @"西班牙语"];
+    NSArray *codes = @[@"", @"zh-Hans", @"zh-Hant", @"en", @"ja", @"ko", @"fr", @"de", @"es"];
+    NSMenu *menu = [NSMenu new];
+    for (NSUInteger i = 0; i < titles.count; i++) {
+        NSMenuItem *option = [menu addItemWithTitle:_canvas.labels[titles[i]] action:@selector(selectLanguage:)
+                                      keyEquivalent:@""];
+        option.target = self;
+        option.representedObject = i ? codes[i] : nil;
+        option.state = [(_canvas.translationTarget ?: @"") isEqual:codes[i]] ? NSControlStateValueOn : NSControlStateValueOff;
+        if (i == 0)
+            [menu addItem:NSMenuItem.separatorItem];
+    }
+    return menu;
+}
 - (void)choose:(RSMarkupButton *)button {
     NSInteger value = button.tag;
     switch (button.kind) {
     case RSToolButton:
         if (value == RSMore)
             [self toggleMore];
+        else if (value == RSLanguages)
+            [self.languageMenu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, NSHeight(button.bounds)) inView:button];
         else
             [_canvas performTool:value];
         return;
@@ -524,9 +644,10 @@ typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RS
     RSTool tool = _style.tool;
     BOOL mosaic = tool == RSMosaic || tool == RSBlur;
     BOOL text = tool == RSText || tool == RSTag || tool == RSStep || tool == RSWatermark;
-    CGFloat optionWidth = _more ? 232 : tool == RSSelect ? 0 : mosaic ? 174 : text ? 314 : 289;
+    CGFloat optionWidth = _more ? 160 : tool == RSSelect ? 0 : mosaic ? 174 : text ? 314 : 289;
     CGFloat w = NSWidth(self.bounds), h = NSHeight(self.bounds);
-    CGFloat step = MIN(36, floor((w - 76) / 13)), width = step * 13 + 60;
+    // 19 tools, a split translation button, two group gaps and room for the grip.
+    CGFloat step = MIN(40, floor((w - 101) / 19)), width = step * 19 + 85;
     NSPoint pos = _mainRect.origin;
     if (!_manual) {
         pos = NSMakePoint(NSMaxX(_crop) - width - 2, NSMaxY(_crop) + 14);
@@ -545,16 +666,31 @@ typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RS
     pos.y = round(MIN(MAX(8, pos.y), h - 48));
     _mainRect = (NSRect){pos, {width, 40}};
     CGFloat y = pos.y + 20;
-    _grip = [self toolButton:RSMore x:pos.x + 21 y:y width:24];
-    RSTool tools[] = {RSRect, RSOval, RSArrow, RSBrush, RSMosaic, RSText, RSTag,
-                      RSPin,  RSOCR,  RSUndo,  RSSave,  RSCancel, RSCopy};
-    _divider = pos.x + 41 + step * 9;
+    _grip = [self toolButton:RSMore x:pos.x + 20.5 y:y width:24];
+    RSTool tools[] = {RSRect, RSOval, RSLine, RSArrow, RSBrush, RSText, RSTag,
+                      RSMosaic, RSBlur, RSWatermark, RSPin, RSTranslate, RSOCR, RSQR, RSScroll,
+                      RSUndo, RSSave, RSCancel, RSCopy};
+    CGFloat left = pos.x + 35;
     _pointer = NSMidX(_grip.frame);
-    for (NSInteger i = 0; i < 13; i++) {
-        CGFloat cx = pos.x + 33 + (i + 0.5) * step + (i >= 9 ? 17 : 0);
-        [self toolButton:tools[i] x:cx y:y width:step];
-        if (!_more && tools[i] == tool)
+    for (NSUInteger i = 0; i < sizeof(tools) / sizeof(tools[0]); i++) {
+        RSTool item = tools[i];
+        if (item == RSMosaic || item == RSUndo) {
+            if (item == RSMosaic)
+                _firstDivider = left + 6.5;
+            else
+                _divider = left + 6.5;
+            left += 14;
+        }
+        CGFloat cx = left + step / 2;
+        CGFloat translationWidth = MIN(24, step);
+        [self toolButton:item x:cx y:y width:item == RSTranslate ? translationWidth : step];
+        if (!_more && item == tool)
             _pointer = cx;
+        left += step;
+        if (item == RSTranslate) {
+            [self toolButton:RSLanguages x:cx + translationWidth / 2 + 6.5 y:y width:13];
+            left += 14;
+        }
     }
     if (optionWidth) {
         CGFloat x = MAX(pos.x, MIN(_pointer - optionWidth / 2, NSMaxX(_mainRect) - optionWidth));
@@ -570,8 +706,8 @@ typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RS
 - (void)addOptionsForText:(BOOL)text mosaic:(BOOL)mosaic {
     CGFloat x = NSMinX(_optionsRect), y = NSMidY(_optionsRect);
     if (_more) {
-        RSTool extra[] = {RSSelect, RSHighlight, RSBlur, RSStep, RSWatermark, RSRedo};
-        for (int i = 0; i < 6; i++)
+        RSTool extra[] = {RSSelect, RSHighlight, RSStep, RSRedo};
+        for (int i = 0; i < 4; i++)
             [self toolButton:extra[i] x:x + 26 + 36 * i y:y width:36];
         return;
     }
@@ -656,9 +792,9 @@ typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RS
     [NSGraphicsContext saveGraphicsState];
     NSShadow *shadow = [NSShadow new];
     [NSColor.whiteColor setFill];
-    shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.08];
-    shadow.shadowBlurRadius = 2;
-    shadow.shadowOffset = NSMakeSize(0, -1);
+    shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.14];
+    shadow.shadowBlurRadius = 9;
+    shadow.shadowOffset = NSMakeSize(0, -4);
     [shadow set];
     [[NSBezierPath bezierPathWithRoundedRect:_mainRect xRadius:8 yRadius:8] fill];
     shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.16];
@@ -676,7 +812,8 @@ typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RS
     }
     [NSGraphicsContext restoreGraphicsState];
     [RSColor(0xdee0e3) setFill];
-    NSRectFill(NSMakeRect(_divider, NSMinY(_mainRect) + 10, 1, 20));
+    NSRectFill(NSMakeRect(_firstDivider, NSMinY(_mainRect) + 12, 1, 16));
+    NSRectFill(NSMakeRect(_divider, NSMinY(_mainRect) + 12, 1, 16));
     if (_optionDivider)
         NSRectFill(NSMakeRect(_optionDivider, NSMinY(_optionsRect) + 10, 1, 20));
     if (_sizeOpen) {

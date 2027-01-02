@@ -1,5 +1,7 @@
 #import "../shot.h"
 #import <ImageIO/ImageIO.h>
+#import <CoreImage/CoreImage.h>
+#import <Vision/Vision.h>
 #include <assert.h>
 
 bool goShotReady(uint64_t id) { abort(); }
@@ -17,7 +19,7 @@ void goShotClose(uint64_t owner, bool release) {
     assert(owner == 93 && release);
     closed++;
 }
-static uint64_t savedOwner;
+static _Atomic(uint64_t) savedOwner;
 static NSData *savedPNG;
 char *goShotSave(uint64_t owner, void *image) {
     assert(owner == 42 || owner == 93);
@@ -49,7 +51,7 @@ static RSOverlay *hiddenPanel(NSRect rect) {
 @interface RSCanvas (Test)
 @property(nonatomic) NSRect crop;
 @property(nonatomic, readonly) BOOL extract;
-@property(nonatomic, readonly) NSProgress *outputWork;
+@property(nonatomic, readonly) NSProgress *outputWork, *qrWork;
 @property(nonatomic, readonly) RSLayer *composite;
 @property(nonatomic, strong) NSView *modes;
 @property(nonatomic, strong) RSOCRCard *preview;
@@ -57,11 +59,14 @@ static RSOverlay *hiddenPanel(NSRect rect) {
 @property(nonatomic, strong) RSToolbar *toolbar;
 @property(nonatomic, strong) NSTextView *editor;
 - (void)finishText;
+- (void)finishOutput:(NSString *)error;
+- (void)showText:(NSString *)text title:(NSString *)title;
 - (void)performTool:(RSTool)tool;
 - (void)layoutToolbar;
 @end
 @interface RSToolbar (Test)
 @property(nonatomic, readonly) NSRect menuRect;
+- (NSMenu *)languageMenu;
 @end
 extern NSPanel *RSCreatePin(uint64_t, RSBitmap *, NSRect, NSDictionary *);
 
@@ -133,6 +138,56 @@ static void stackedRedactions(void) {
         assert(rep.pixelsWide == 2 && rep.pixelsHigh == 2 && CGImageGetBytesPerRow(image.image) == 8);
         assert([[rep colorAtX:0 y:0] colorUsingColorSpace:NSColorSpace.displayP3ColorSpace].greenComponent > 0.25);
     }
+}
+
+@interface FailingReader : RSBitmap
+@property NSUInteger attempts;
+@property NSInteger code;
+@property BOOL recover;
+@property(nonatomic, strong) NSProgress *cancelOnFailure;
+@end
+@implementation FailingReader
+- (BOOL)performRequest:(VNRequest *)request error:(NSError **)error {
+    VNRecognizeTextRequest *text = (VNRecognizeTextRequest *)request;
+    assert(text.recognitionLevel == VNRequestTextRecognitionLevelAccurate);
+    assert(([text.recognitionLanguages isEqual:@[ @"zh-Hans", @"zh-Hant", @"en-US" ]]));
+    _attempts++;
+    assert(_attempts <= 2);
+    if (_attempts == 2) {
+        assert(text.revision < VNRecognizeTextRequest.defaultRevision);
+        if (_recover)
+            return [super performRequest:request error:error];
+    }
+    [_cancelOnFailure cancel];
+    if (error)
+        *error = [NSError errorWithDomain:@"TextRecognition.CRImageReaderError" code:_code userInfo:nil];
+    return NO;
+}
+@end
+
+static void recognitionRecoveryTests(void) {
+    RSBitmap *image = fixture(YES);
+    FailingReader *reader = [[FailingReader alloc] initWithImage:image.image size:image.size];
+    NSArray *languages = @[ @"zh-Hans", @"zh-Hant", @"en-US" ];
+    NSString *failure = nil;
+    reader.code = 1;
+    reader.recover = YES;
+    NSString *text = RSRecognize(reader, languages, nil, &failure);
+    assert(reader.attempts == 2 && [text containsString:@"12345"] && !failure);
+    reader.attempts = 0;
+    reader.recover = NO;
+    assert(!RSRecognize(reader, languages, nil, &failure) && [failure isEqual:@"无法识别文字"]);
+    assert(reader.attempts == 2);
+    reader.attempts = 0;
+    reader.code = 2;
+    assert(!RSRecognize(reader, languages, nil, &failure) && reader.attempts == 1);
+    reader.attempts = 0;
+    reader.code = 1;
+    failure = nil;
+    reader.cancelOnFailure = [NSProgress discreteProgressWithTotalUnitCount:1];
+    assert(!RSRecognize(reader, languages, reader.cancelOnFailure, &failure) && !failure);
+    assert(reader.attempts == 1);
+    puts("PASS Vision reader failure recovery, retry limit, unrelated error and cancellation");
 }
 
 static void imageTests(void) {
@@ -304,11 +359,11 @@ static void snapshot(RSCanvas *canvas, const char *output, NSString *name) {
         return;
     [canvas.window.contentView layoutSubtreeIfNeeded];
     BOOL detail = [name isEqual:@"toolbar"];
-    NSRect area =
-        detail ? NSMakeRect(96 * 870.0 / 688, 24 * 625.0 / 494, 564 * 870.0 / 688, 395 * 625.0 / 494) : canvas.bounds;
+    NSRect area = detail ? NSInsetRect(canvas.toolbar.mainRect, -8, -10) : canvas.bounds;
+    CGFloat scale = [name hasPrefix:@"modes"] ? 1 : 2;
     NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
-                                                                    pixelsWide:detail ? 564 : 688
-                                                                    pixelsHigh:detail ? 395 : 494
+                                                                    pixelsWide:NSWidth(area) * scale
+                                                                    pixelsHigh:NSHeight(area) * scale
                                                                  bitsPerSample:8
                                                                samplesPerPixel:4
                                                                       hasAlpha:YES
@@ -344,6 +399,13 @@ static void choose(RSCanvas *canvas, NSString *key) {
 @property(nonatomic, strong) NSPasteboard *board;
 @end
 @implementation TestCanvas
+- (void)finishOutput:(NSString *)error {
+    if (error.length) {
+        fprintf(stderr, "Unexpected capture error: %s\n", error.UTF8String);
+        abort();
+    }
+    [super finishOutput:error];
+}
 - (NSPasteboard *)textPasteboard {
     return _board;
 }
@@ -351,10 +413,8 @@ static void choose(RSCanvas *canvas, NSString *key) {
 
 static void waitForOutput(id owner) {
     assert([owner busy]);
-    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:15];
-    while ([owner busy] && end.timeIntervalSinceNow > 0)
+    while ([owner busy])
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-    assert(![owner busy]);
 }
 
 static void waitForText(RSCanvas *canvas, NSString *word) {
@@ -379,13 +439,32 @@ static void interactionTests(const char *output) {
     [canvas mouseUp:mouse(canvas, NSEventTypeLeftMouseUp, NSMakePoint(752, 353))];
     assert(NSEqualRects(canvas.crop, NSMakeRect(324, 91, 428, 262)));
     RSToolbar *bar = canvas.toolbar;
-    assert(NSEqualRects(bar.mainRect, NSMakeRect(222, 367, 528, 40)));
+    assert(NSEqualRects(bar.mainRect, NSMakeRect(8, 367, 845, 40)));
     assert(NSIsEmptyRect(bar.optionsRect) && !button(canvas, @"撤销").enabled);
     assert([canvas hitTest:NSMakePoint(350, 420)] == canvas);
     snapshot(canvas, output, @"selection");
+    snapshot(canvas, output, @"toolbar");
+    assert([bar.languageMenu.itemArray.lastObject.representedObject isEqual:@"es"]);
+    assert(button(canvas, @"滚动截图").enabled && button(canvas, @"翻译截图").enabled);
+    NSArray *actions = @[@"矩形", @"椭圆", @"直线", @"箭头", @"画笔", @"文字", @"标签", @"马赛克", @"模糊", @"水印",
+                         @"贴图", @"翻译截图", @"选择翻译语言", @"识别文字", @"识别二维码", @"滚动截图", @"撤销", @"保存", @"取消", @"完成并复制"];
+    CGFloat centers[] = {55, 95, 135, 175, 215, 255, 295, 349, 389, 429, 469, 509, 527.5, 563, 603, 643, 697, 737, 777, 817};
+    for (NSUInteger i = 0; i < actions.count; i++) {
+        NSButton *action = button(canvas, actions[i]);
+        assert(NSMidX(action.frame) - NSMinX(bar.mainRect) == centers[i]);
+        assert(NSContainsRect(bar.mainRect, action.frame) && action.accessibilityLabel.length);
+    }
+    assert(!button(canvas, @"识别二维码").enabled);
+    choose(canvas, @"直线");
+    drag(canvas, NSMakePoint(375, 120), NSMakePoint(590, 120));
+    assert(canvas.edits.count == 1 && ((RSEdit *)canvas.edits[0]).tool == RSLine);
+    assert(!button(canvas, @"请在标注前滚动截图").enabled);
+    choose(canvas, @"撤销");
+    choose(canvas, @"直线");
+    assert(button(canvas, @"滚动截图").enabled);
     NSButton *rectangle = button(canvas, @"矩形");
     choose(canvas, @"矩形");
-    assert(NSEqualRects(bar.optionsRect, NSMakeRect(222, 420, 289, 40)));
+    assert(NSEqualRects(bar.optionsRect, NSMakeRect(8, 420, 289, 40)));
     NSButton *red = button(canvas, @"红色"), *yellow = button(canvas, @"黄色");
     choose(canvas, @"黄色");
     choose(canvas, @"细线");
@@ -393,7 +472,6 @@ static void interactionTests(const char *output) {
     assert(button(canvas, @"黄色") == yellow && [yellow.accessibilityValue boolValue]);
     assert(button(canvas, @"红色") == red && ![red.accessibilityValue boolValue]);
     snapshot(canvas, output, @"shapes");
-    snapshot(canvas, output, @"toolbar");
     choose(canvas, @"粗线");
     drag(canvas, NSMakePoint(365, 120), NSMakePoint(680, 184));
     assert(canvas.edits.count == 1);
@@ -479,8 +557,8 @@ static void interactionTests(const char *output) {
     grip = NSMakePoint(NSMinX(bar.mainRect) + 20, NSMidY(bar.mainRect));
     [bar mouseDown:mouse(canvas, NSEventTypeLeftMouseDown, grip)];
     [bar mouseUp:mouse(canvas, NSEventTypeLeftMouseUp, grip)];
-    assert(button(canvas, @"水印").image);
-    assert(button(canvas, @"模糊").image);
+    assert(button(canvas, @"水印").enabled);
+    assert(button(canvas, @"模糊").enabled);
     assert(button(canvas, @"序号").image);
     snapshot(canvas, output, @"more");
     choose(canvas, @"水印");
@@ -716,8 +794,8 @@ static void panelTests(const char *output) {
     puts("PASS previous frame released, localized pin saved unchanged during new capture and released on close");
     drag(canvas, NSMakePoint(540, 145), NSMakePoint(680, 120));
     assert(NSEqualRects(canvas.crop, NSMakeRect(68, 50, 612, 190)));
-    assert(canvas.toolbar.subviews.count == 14);
-    assert(NSWidth(canvas.toolbar.mainRect) == 528 && NSHeight(canvas.toolbar.mainRect) == 40);
+    assert(canvas.toolbar.subviews.count == 21);
+    assert(NSWidth(canvas.toolbar.mainRect) == 769 && NSHeight(canvas.toolbar.mainRect) == 40);
     for (RSTool tool = RSRect; tool <= RSArrow; tool++) {
         [canvas performTool:tool];
         NSPoint start = NSMakePoint(660, 80);
@@ -791,11 +869,243 @@ static void panelTests(const char *output) {
     puts("PASS offscreen canvas drag/resize, toolbar, undo/redo, CJK text, rendered mosaic, teardown and pin clamping");
 }
 
+static RSBitmap *page(NSUInteger offset, NSUInteger height) {
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, 320, height, 8, 1280, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    uint8_t *pixels = CGBitmapContextGetData(ctx);
+    for (NSUInteger y = 0; y < height; y++) {
+        for (NSUInteger x = 0; x < 320; x++) {
+            NSUInteger row = y < 8 ? 0 : y >= height - 8 ? 1 : y + offset;
+            uint8_t color = ((row * 53 + x / 8) ^ (row * 29)) % 251;
+            *pixels++ = color;
+            *pixels++ = color;
+            *pixels++ = color;
+            *pixels++ = 255;
+        }
+    }
+    CGImageRef image = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    RSBitmap *bitmap = [[RSBitmap alloc] initWithImage:image size:NSMakeSize(320, height)];
+    CGImageRelease(image);
+    return bitmap;
+}
+
+@interface TranslationFixture : TestCanvas
+@property(nonatomic, copy) void (^deliver)(NSString *);
+@property(nonatomic, copy) NSString *sourceText;
+@end
+@implementation TranslationFixture
+- (NSView *)translationForText:(NSString *)text completion:(void (^)(NSString *))completion {
+    self.sourceText = text;
+    self.deliver = completion;
+    return [NSView new];
+}
+@end
+
+static void translationTests(const char *output) {
+    RSBitmap *bitmap = example();
+    NSRect r = {NSZeroPoint, bitmap.size};
+    RSOverlay *panel = hiddenPanel(r);
+    TranslationFixture *canvas = [[TranslationFixture alloc] initWithFrame:r];
+    canvas.frameImage = bitmap;
+    canvas.labels = catalog(@"zh");
+    canvas.languages = @[@"en-US"];
+    canvas.board = [NSPasteboard pasteboardWithUniqueName];
+    canvas.owner = 42;
+    panel.contentView = canvas;
+    drag(canvas, NSMakePoint(355, 122), NSMakePoint(681, 179));
+    NSMenu *languages = canvas.toolbar.languageMenu;
+    [languages performActionForItemAtIndex:2];
+    assert([canvas.translationTarget isEqual:@"zh-Hans"]);
+    assert(canvas.busy && canvas.outputWork);
+    NSInteger before = canvas.board.changeCount;
+    while (canvas.busy && !canvas.deliver)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
+    assert(canvas.busy && canvas.deliver);
+    assert([canvas.sourceText localizedCaseInsensitiveContainsString:@"report"]);
+    canvas.deliver(@"完成周报");
+    assert([canvas.preview.text isEqual:@"完成周报"] && canvas.board.changeCount == before);
+    snapshot(canvas, output, @"translation-fixture");
+    [canvas clearPreview];
+    canvas.deliver(@"expired");
+    assert(!canvas.preview && !canvas.busy);
+    [canvas.board releaseGlobally];
+    panel.contentView = nil;
+    [panel close];
+    puts("PASS translation menu, real Vision input, simulated translation result and stale delivery rejection");
+}
+
+static void scrollTests(void) {
+    RSScrollStrip *strip = [[RSScrollStrip alloc] initWithLimit:320 * 360];
+    assert(!strip.result);
+    assert([strip appendImage:page(0, 65).image]);
+    assert(![strip appendImage:page(0, 200).image]);
+    assert(![strip appendImage:page(0, 200).image] && strip.height == 200);
+    assert([strip appendImage:page(171, 200).image] && strip.height == 200);
+    assert(![strip appendImage:page(67, 200).image] && strip.height == 267);
+    assert(![strip appendImage:page(158, 200).image] && strip.height == 358);
+    assert([[strip appendImage:page(165, 200).image] isEqual:@"已达长图上限"]);
+    assert([RSPNG(strip.result) isEqual:RSPNG(page(0, 358))]);
+    puts("PASS scroll overlap, stationary header/footer, duplicate frame, missed overlap, limit, all output pixels");
+}
+
+@interface RSScrollSession (Test)
+@property(nonatomic, weak) RSCanvas *canvas;
+@property(nonatomic, strong) RSScrollStrip *strip;
+@property(nonatomic, readonly) NSButton *save;
+@property(nonatomic, readonly) BOOL fetching;
+- (void)showControls:(NSRect)crop;
+- (void)sample;
+@end
+
+@interface ScrollFixture : RSScrollSession
+@property(nonatomic, copy) void (^deliverFrame)(CGImageRef, NSError *);
+@end
+@implementation ScrollFixture
+- (void)captureFrame:(void (^)(CGImageRef, NSError *))completion {
+    self.deliverFrame = completion;
+}
+- (void)sendPage:(NSUInteger)offset {
+    assert(self.fetching && _deliverFrame);
+    _deliverFrame(page(offset, 200).image, nil);
+    _deliverFrame = nil;
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
+}
+@end
+
+static void scrollOutputTests(void) {
+    NSRect r = NSMakeRect(0, 0, 800, 500);
+    RSOverlay *panel = hiddenPanel(r);
+    TestCanvas *canvas = [[TestCanvas alloc] initWithFrame:r];
+    NSMutableDictionary *labels = catalog(@"zh").mutableCopy;
+    labels[@"截图已保存"] = @"";
+    canvas.labels = labels;
+    canvas.owner = 42;
+    panel.contentView = canvas;
+    for (int cancel = 0; cancel <= 1; cancel++) {
+        savedOwner = 0;
+        ScrollFixture *scroll = [ScrollFixture new];
+        scroll.canvas = canvas;
+        scroll.strip = [[RSScrollStrip alloc] initWithLimit:320 * 600];
+        [scroll showControls:NSMakeRect(50, 10, 320, 200)];
+        assert(!scroll.save.window.visible && !scroll.save.enabled);
+        [scroll sample];
+        [scroll sendPage:0];
+        assert(scroll.save.enabled);
+        [scroll sample];
+        [scroll finish:RSSave];
+        if (cancel)
+            [scroll stop];
+        [scroll sendPage:67];
+        if (cancel) {
+            assert(!savedOwner && !scroll.deliverFrame);
+        } else {
+            [scroll sendPage:158];
+            NSDate *end = [NSDate dateWithTimeIntervalSinceNow:3];
+            while (savedOwner != 42 && end.timeIntervalSinceNow > 0)
+                [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+            assert(savedOwner == 42 && [savedPNG isEqual:RSPNG(page(0, 358))]);
+            [scroll stop];
+        }
+    }
+    panel.contentView = nil;
+    [panel close];
+    puts("PASS offscreen scroll controls, final in-flight frame, save and canceled late delivery");
+}
+
+static void textLayoutTests(const char *output) {
+    NSRect rect = NSMakeRect(0, 0, 870, 625);
+    RSOverlay *panel = hiddenPanel(rect);
+    TestCanvas *canvas = [[TestCanvas alloc] initWithFrame:rect];
+    canvas.labels = catalog(@"zh");
+    canvas.frameImage = example();
+    canvas.owner = 42;
+    panel.contentView = canvas;
+    drag(canvas, NSMakePoint(155, 400), NSMakePoint(780, 580));
+    NSString *seven = @"关闭窗口后仍会监控。异常提示\n软件更新\n版本\n启动后自动检查更新，默认确认\n请通过包管理器更新。\n更新时使用系统代理\n使用 macOS 网络设置中代理";
+    for (NSString *text in @[seven, [seven stringByPaddingToLength:1600 withString:seven startingAtIndex:0]]) {
+        [canvas showText:text title:canvas.labels[@"提取文字"]];
+        [canvas layoutSubtreeIfNeeded];
+        NSTextView *v = (NSTextView *)panel.firstResponder;
+        [v.layoutManager ensureLayoutForTextContainer:v.textContainer];
+        assert(NSContainsRect(canvas.bounds, canvas.preview.frame));
+        assert(NSMinY(v.visibleRect) == 0 && [v.string isEqual:text]);
+        NSRect used = [v.layoutManager usedRectForTextContainer:v.textContainer];
+        assert(NSWidth(used) <= NSWidth(v.visibleRect));
+        [v scrollRangeToVisible:NSMakeRange(text.length, 0)];
+        assert(NSMaxY(used) + v.textContainerOrigin.y <= NSMaxY(v.visibleRect) + 1);
+        if (text == seven) {
+            [v scrollRangeToVisible:NSMakeRange(28, 0)];
+            assert(NSMinY(v.visibleRect) == 0 && NSHeight(used) + 2 * v.textContainerOrigin.y <= NSHeight(v.visibleRect));
+            snapshot(canvas, output, @"ocr-seven");
+        } else {
+            assert(NSMinY(v.visibleRect) > 0);
+            [v scrollRangeToVisible:NSMakeRange(0, 0)];
+            assert(NSMinY(v.visibleRect) <= v.textContainerOrigin.y);
+            snapshot(canvas, output, @"ocr-long");
+        }
+        [canvas clearPreview];
+    }
+    panel.contentView = nil;
+    [panel close];
+    puts("PASS OCR seven Chinese lines, wrapped long text, top and bottom scroll positions");
+}
+
+static void qrTests(const char *output) {
+    CIFilter *code = [CIFilter filterWithName:@"CIQRCodeGenerator"];
+    [code setValue:[@"rockshinops-qr-42" dataUsingEncoding:NSUTF8StringEncoding] forKey:@"inputMessage"];
+    CIImage *scaled = [code.outputImage imageByApplyingTransform:CGAffineTransformMakeScale(8, 8)];
+    CIImage *white = [CIImage imageWithColor:CIColor.whiteColor];
+    CIImage *page = [scaled imageByCompositingOverImage:white];
+    CGImageRef image = [[CIContext contextWithOptions:nil] createCGImage:page fromRect:CGRectMake(-40, -48, 800, 380)];
+    NSRect r = NSMakeRect(0, 0, 800, 380);
+    RSOverlay *panel = hiddenPanel(r);
+    TestCanvas *canvas = [[TestCanvas alloc] initWithFrame:r];
+    canvas.frameImage = [[RSBitmap alloc] initWithImage:image size:r.size];
+    CGImageRelease(image);
+    canvas.owner = 42;
+    canvas.labels = catalog(@"zh");
+    canvas.board = [NSPasteboard pasteboardWithUniqueName];
+    panel.contentView = canvas;
+    drag(canvas, NSMakePoint(5, 5), NSMakePoint(332, 360));
+    NSInteger original = canvas.board.changeCount;
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:5];
+    while (!canvas.qrText && until.timeIntervalSinceNow > 0)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
+    assert([canvas.qrText isEqual:@"rockshinops-qr-42"]);
+    choose(canvas, @"识别二维码");
+    assert([canvas.preview.text isEqual:canvas.qrText] && original == canvas.board.changeCount);
+    snapshot(canvas, output, @"qr");
+    [canvas clearPreview];
+    choose(canvas, @"马赛克");
+    choose(canvas, @"框选涂抹");
+    choose(canvas, @"粗线");
+    drag(canvas, NSMakePoint(8, 15), NSMakePoint(328, 355));
+    assert(!canvas.qrText && !button(canvas, @"识别二维码").enabled);
+    until = [NSDate dateWithTimeIntervalSinceNow:5];
+    while (!canvas.qrWork.finished && until.timeIntervalSinceNow > 0)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
+    assert(canvas.qrWork.finished);
+    assert([button(canvas, @"识别二维码").toolTip containsString:@"未检测到二维码"]);
+    assert(!canvas.qrText && !button(canvas, @"识别二维码").enabled);
+    [canvas.board releaseGlobally];
+    panel.contentView = nil;
+    [panel close];
+    puts("PASS Vision QR detection, explicit preview, no auto-copy, invalidation after pixelation");
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         imageTests();
+        recognitionRecoveryTests();
+        scrollTests();
+        scrollOutputTests();
+        translationTests(argc > 1 ? argv[1] : NULL);
+        textLayoutTests(argc > 1 ? argv[1] : NULL);
+        qrTests(argc > 1 ? argv[1] : NULL);
         interactionTests(argc > 1 ? argv[1] : NULL);
         compactMenuTests();
         panelTests(argc > 1 ? argv[1] : NULL);

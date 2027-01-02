@@ -2,7 +2,7 @@ package screenshot
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc
-#cgo LDFLAGS: -framework Cocoa -framework ScreenCaptureKit -framework Vision -framework CoreImage -framework ImageIO -framework CoreGraphics -framework QuartzCore
+#cgo LDFLAGS: -L/usr/lib/swift -framework Cocoa -framework ScreenCaptureKit -framework Vision -framework CoreImage -framework ImageIO -framework CoreGraphics -framework QuartzCore
 #include <stdlib.h>
 #include "native.h"
 */
@@ -49,6 +49,13 @@ func (darwinAdapter) notice(msg string) {
 func captureLabels() map[string]string {
 	labels := map[string]string{}
 	for _, k := range []string{
+		"直线", "翻译截图", "选择翻译语言", "识别二维码",
+		"滚动截图", "未检测到二维码", "无法识别二维码", "翻译结果",
+		"正在翻译…", "翻译失败，请检查系统翻译语言包", "自动选择目标语言", "简体中文",
+		"繁体中文", "英语", "日语", "韩语",
+		"法语", "德语", "西班牙语", "请在标注前滚动截图",
+		"向下缓慢滚动", "未找到重叠内容，请向上滚动一些", "已达长图上限", "选区过小或过大，请重新框选",
+		"正在获取画面…", "滚动截图失败，请重试",
 		"标签", "荧光笔", "水印", "字号", "不透明度", "细线",
 		"中线", "粗线", "自由涂抹", "框选涂抹", "红色", "黄色",
 		"绿色", "蓝色", "黑色", "灰色", "白色", "完成并复制",
@@ -64,8 +71,11 @@ func captureLabels() map[string]string {
 	return labels
 }
 
-func (darwinAdapter) capture(id uint64, launcher uintptr, languages []string) {
-	data, _ := json.Marshal(map[string]any{"labels": captureLabels(), "languages": languages})
+func (darwinAdapter) capture(id uint64, launcher uintptr, cfg Config) {
+	data, _ := json.Marshal(map[string]any{
+		"labels": captureLabels(), "languages": cfg.OCRLanguages,
+		"maxScrollPixels": cfg.MaxScrollPixels, "scrollIntervalMs": cfg.ScrollIntervalMs,
+	})
 	payload := C.CString(string(data))
 	defer C.free(unsafe.Pointer(payload))
 	C.shotStart(C.uint64_t(id), C.uintptr_t(launcher), payload)

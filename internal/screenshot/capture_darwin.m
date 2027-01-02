@@ -18,6 +18,7 @@ bool shotPermission(bool request, bool declined) {
 @property(nonatomic) uint64_t owner;
 @property(nonatomic, copy) NSDictionary *labels;
 @property(nonatomic, copy) NSArray *languages;
+@property(nonatomic) NSUInteger maxScrollPixels, scrollIntervalMs;
 @property(nonatomic, strong) NSMutableArray<RSOverlay *> *panels;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, RSBitmap *> *frames;
 @property(nonatomic, copy) NSArray<NSValue *> *windows;
@@ -115,6 +116,8 @@ static void present(uint64_t owner) {
         view.owner = owner;
         view.labels = active.labels;
         view.languages = active.languages;
+        view.maxScrollPixels = active.maxScrollPixels;
+        view.scrollIntervalMs = active.scrollIntervalMs;
         view.frameImage = image;
         view.windows = active.windows;
         view.primaryTop = NSMaxY(NSScreen.screens.firstObject.frame);
@@ -208,6 +211,8 @@ void shotStart(uint64_t owner, uintptr_t launcher, const char *config) {
     active.owner = owner;
     active.labels = options[@"labels"];
     active.languages = options[@"languages"];
+    active.maxScrollPixels = [options[@"maxScrollPixels"] unsignedIntegerValue];
+    active.scrollIntervalMs = [options[@"scrollIntervalMs"] unsignedIntegerValue];
     active.panels = [NSMutableArray array];
     active.frames = [NSMutableDictionary dictionary];
     active.displayObserver =

@@ -10,3 +10,5 @@ release-files/
 
 .logs/
 *.test
+
+/internal/screenshot/translation_darwin_*.syso

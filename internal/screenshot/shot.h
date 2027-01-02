@@ -6,6 +6,7 @@ typedef NS_ENUM(NSInteger, RSTool) {
     RSSelect,
     RSRect,
     RSOval,
+    RSLine,
     RSArrow,
     RSBrush,
     RSMosaic,
@@ -22,14 +23,20 @@ typedef NS_ENUM(NSInteger, RSTool) {
     RSSave,
     RSCopy,
     RSCancel,
-    RSMore
+    RSMore,
+    RSTranslate,
+    RSLanguages,
+    RSQR,
+    RSScroll
 };
 
+@class VNRequest;
 @interface RSBitmap : NSObject
 @property(nonatomic, readonly) CGImageRef image;
 @property(nonatomic, readonly) NSSize size;
 - (instancetype)initWithImage:(CGImageRef)image size:(NSSize)size;
 - (NSRect)pixels:(NSRect)rect;
+- (BOOL)performRequest:(VNRequest *)request error:(NSError **)error;
 - (void)draw;
 @end
 
@@ -64,6 +71,8 @@ NSRect RSBox(NSPoint a, NSPoint b);
 NSRect RSSnap(NSArray<NSValue *> *windows, NSRect display, NSPoint local, CGFloat top);
 RSBitmap *RSRender(RSBitmap *frame, NSRect crop, NSArray<RSEdit *> *edits, NSProgress *work);
 NSString *RSRecognize(RSBitmap *image, NSArray<NSString *> *languages, NSProgress *work, NSString **failure);
+NSView *RSTranslateText(NSView *parent, NSString *text, NSString *target, void (^done)(NSString *result));
+NSString *RSReadQR(RSBitmap *image, NSProgress *work, NSString **failure);
 NSData *RSPNG(RSBitmap *image);
 BOOL RSWrite(NSPasteboard *board, NSData *image, NSString *text);
 NSButton *RSButton(NSString *symbol, NSString *label, id target, SEL action);
@@ -79,9 +88,13 @@ void RSExport(uint64_t owner, RSBitmap *image, BOOL save, NSDictionary *labels, 
 @property(nonatomic, copy) NSArray *languages;
 @property(nonatomic, copy) NSArray<NSValue *> *windows;
 @property(nonatomic) CGFloat primaryTop;
+@property(nonatomic) NSUInteger maxScrollPixels, scrollIntervalMs;
 @property(nonatomic, readonly) BOOL busy;
+@property(nonatomic, readonly) NSString *qrText;
+@property(nonatomic, copy) NSString *translationTarget;
 - (void)performTool:(RSTool)tool;
 - (void)styleChanged;
+- (void)endScroll:(NSString *)error;
 - (void)copyText;
 - (void)copyRecognized:(NSString *)text;
 - (void)clearPreview;
@@ -98,12 +111,26 @@ NSSet<NSNumber *> *RSExcludedWindows(void);
 @interface RSToolbar : NSView
 @property(nonatomic, readonly) NSRect mainRect, optionsRect;
 - (void)updateForCrop:(NSRect)crop style:(RSEdit *)style undo:(BOOL)undo redo:(BOOL)redo;
+- (void)updateQRButton:(NSString *)reason;
 - (void)resetPosition;
 - (BOOL)dismissMenu;
 @end
 
 @interface RSOCRCard : NSView
 @property(nonatomic, readonly) NSString *text;
-- (instancetype)initForCanvas:(RSCanvas *)canvas crop:(NSRect)crop text:(NSString *)text;
+- (instancetype)initForCanvas:(RSCanvas *)canvas crop:(NSRect)crop title:(NSString *)heading text:(NSString *)text;
 - (void)focusText;
+@end
+
+@interface RSScrollStrip : NSObject
+@property(nonatomic, readonly) NSUInteger height;
+- (instancetype)initWithLimit:(NSUInteger)limit;
+- (NSString *)appendImage:(CGImageRef)image;
+- (RSBitmap *)result;
+@end
+
+@interface RSScrollSession : NSObject
+- (void)start:(RSCanvas *)canvas crop:(NSRect)crop;
+- (void)finish:(RSTool)tool;
+- (void)stop;
 @end

@@ -14,6 +14,11 @@ case "$(go env GOOS)" in
   darwin)
     export CGO_ENABLED=1
     export MACOSX_DEPLOYMENT_TARGET=15.0
+    case " $* " in
+      *darwin/amd64*) sh scripts/build-screenshot-translation.sh amd64 ;;
+      *darwin/arm64*) sh scripts/build-screenshot-translation.sh arm64 ;;
+      *) sh scripts/build-screenshot-translation.sh ;;
+    esac
     ;;
   *) export CGO_ENABLED=0 ;;
 esac

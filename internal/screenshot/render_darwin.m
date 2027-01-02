@@ -42,6 +42,10 @@ static void drawImage(CGImageRef image, NSRect r) {
 - (void)dealloc {
     CGImageRelease(_image);
 }
+- (BOOL)performRequest:(VNRequest *)request error:(NSError **)error {
+    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:_image options:@{}];
+    return [handler performRequests:@[ request ] error:error];
+}
 - (NSRect)pixels:(NSRect)rect {
     if (NSIsEmptyRect(rect))
         return NSZeroRect;
@@ -262,6 +266,11 @@ static BOOL redact(RSBitmap *frame, NSRect r, BOOL blur, CGFloat strength, BOOL 
     case RSBrush:
         path = _stroke.copy;
         break;
+    case RSLine:
+        path = [NSBezierPath bezierPath];
+        [path moveToPoint:_from];
+        [path lineToPoint:_to];
+        break;
     case RSArrow: {
         CGFloat dx = _to.x - _from.x, dy = _to.y - _from.y;
         CGFloat length = hypot(dx, dy), w = self.brushSize;
@@ -468,32 +477,44 @@ BOOL RSWrite(NSPasteboard *board, NSData *image, NSString *text) {
     return [board writeObjects:@[ item ]];
 }
 
+static BOOL recognizeText(RSBitmap *image, VNRecognizeTextRequest *request, NSArray<NSString *> *languages,
+                          NSProgress *work, NSError **error, NSString **failure) {
+    request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    NSArray *available = [request supportedRecognitionLanguagesAndReturnError:nil];
+    if (!available)
+        return NO;
+    for (NSString *lang in languages) {
+        if (![available containsObject:lang]) {
+            if (failure)
+                *failure = @"不支持所选识别语言";
+            return NO;
+        }
+    }
+    request.recognitionLanguages = languages;
+    work.cancellationHandler = ^{ [request cancel]; };
+    return !work.cancelled && [image performRequest:request error:error];
+}
+
 NSString *RSRecognize(RSBitmap *image, NSArray<NSString *> *languages, NSProgress *work, NSString **failure) {
     if (work.cancelled)
         return nil;
     VNRecognizeTextRequest *request = [VNRecognizeTextRequest new];
-    request.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
     NSError *error = nil;
-    NSArray *available = [request supportedRecognitionLanguagesAndReturnError:&error];
-    if (!available) {
-        *failure = @"无法识别文字";
-        return nil;
-    }
-    for (NSString *lang in languages) {
-        if (![available containsObject:lang]) {
-            *failure = @"不支持所选识别语言";
-            return nil;
+    NSString *reason = @"无法识别文字";
+    BOOL ok = recognizeText(image, request, languages, work, &error, &reason);
+    // A cold Vision reader can fail creating its E5RT compute operation before reading any text.
+    if (!ok && !work.cancelled && [error.domain isEqual:@"TextRecognition.CRImageReaderError"] && error.code == 1) {
+        NSUInteger previous = [VNRecognizeTextRequest.supportedRevisions indexLessThanIndex:request.revision];
+        if (previous != NSNotFound) {
+            request = [VNRecognizeTextRequest new];
+            request.revision = previous;
+            ok = recognizeText(image, request, languages, work, nil, nil);
         }
     }
-    request.recognitionLanguages = languages;
-    VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:image.image options:@{}];
-    work.cancellationHandler = ^{
-        [request cancel];
-    };
     if (work.cancelled)
         return nil;
-    if (![handler performRequests:@[ request ] error:&error]) {
-        *failure = @"无法识别文字";
+    if (!ok) {
+        *failure = reason;
         return nil;
     }
     NSMutableArray *lines = [NSMutableArray array];
@@ -507,4 +528,25 @@ NSString *RSRecognize(RSBitmap *image, NSArray<NSString *> *languages, NSProgres
         return nil;
     }
     return [lines componentsJoinedByString:@"\n"];
+}
+
+NSString *RSReadQR(RSBitmap *image, NSProgress *work, NSString **failure) {
+    VNDetectBarcodesRequest *request = [VNDetectBarcodesRequest new];
+    request.symbologies = @[ VNBarcodeSymbologyQR ];
+    work.cancellationHandler = ^{ [request cancel]; };
+    if (work.cancelled)
+        return nil;
+    if (![image performRequest:request error:nil]) {
+        *failure = @"无法识别二维码";
+        return nil;
+    }
+    NSMutableOrderedSet *values = [NSMutableOrderedSet orderedSet];
+    for (VNBarcodeObservation *code in request.results)
+        if (code.payloadStringValue.length)
+            [values addObject:code.payloadStringValue];
+    if (!values.count) {
+        *failure = @"未检测到二维码";
+        return nil;
+    }
+    return [values.array componentsJoinedByString:@"\n"];
 }

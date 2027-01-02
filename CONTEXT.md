@@ -65,7 +65,7 @@ The global quick-search panel that queries local applications, indexed files, cl
 _Avoid_: Spotlight clone, command palette
 
 **Capture Session**
-One screenshot operation from the shortcut or tray through frozen display selection and annotation to copy, save, pin or cancellation. Local OCR previews stay within the session.
+One screenshot operation from the shortcut or tray through frozen display selection and annotation to copy, save, pin or cancellation. OCR, translation and QR previews stay within the session. Scrolling capture temporarily makes the selected area live and joins overlapping frames for copy or save.
 
 **Screen Pin**
 An independent floating bitmap of a rendered selection. It can be moved, saved or copied after its capture session ends.

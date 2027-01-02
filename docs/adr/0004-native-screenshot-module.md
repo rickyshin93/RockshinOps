@@ -10,7 +10,7 @@ Build an opt-in, offline screenshot workflow in the existing signed menu-bar app
 
 A **Capture Session** freezes all active displays for one selection. The user can snap to a window, drag or resize a region with a pixel loupe, annotate, copy a PNG, save a PNG or JPEG, pin the result or recognize text locally. A **Screen Pin** is an independent, movable floating copy of the rendered selection with Copy, Save and Close actions. It outlives its capture session.
 
-V1 excludes scrolling capture, video and GIF recording, background OCR and indexing, online recognition or translation, layer editing and native Windows or Linux capture.
+The original v0.6.0 scope excluded scrolling capture and translation. The toolbar extension adds manual scrolling capture, QR detection and Apple Translation. Video and GIF recording, background OCR and indexing, remote recognition or translation services, layer editing and Windows or Linux capture remain out of scope.
 
 ## Ownership and integration
 
@@ -29,6 +29,7 @@ Add `screenshot` to the embedded [rockshinops.json](../../rockshinops.json). Val
 | `defaultSaveDir`, `defaultFormat` | `~/Desktop`, `png` |
 | `captureTimeoutSeconds`, `trayCaptureDelayMs` | `5`, `150` |
 | `maxPins`, `maxPinMemoryBytes` | `8`, `67108864` (64 MiB) |
+| `maxScrollPixels`, `scrollIntervalMs` | `32000000`, `250` |
 | `ocrLanguages` | `zh-Hans`, `zh-Hant`, `en-US` |
 
 **Shortcuts.** Register after MenuBar and Launcher at startup. Register nothing while disabled. If the saved shortcut is taken at startup, show the error in Settings and leave tray capture available.
@@ -56,13 +57,21 @@ Track hover across screens. Take a front-to-back `CGWindowListCopyWindowInfo` sn
 
 Convert Quartz bounds to AppKit points using the primary display's top edge, then to top-left coordinates local to the chosen display. Request native pixel dimensions from the [filter's content rectangle and scale](https://developer.apple.com/documentation/screencapturekit/sccontentfilter). Use actual frame pixels per display point on each axis. Round lower edges down and upper edges up, clamp to the frame and reject empty crops. Share this mapping across the loupe, annotations and outputs.
 
-Use SDR output, clamp HDR highlights, preserve Display P3 where available and embed the rendered bitmap's matching ICC profile in PNG and JPEG. Keep rectangles, ellipses, arrows, brush and highlighter strokes, freehand or rectangular mosaic and blur, text, tags, watermarks and numbered steps as undoable vector edits in frame coordinates. Re-cropping clips edits without destroying them. Each display retains its edits and undo history until the session ends. Composite the visible selection before every output, including OCR.
+Use SDR output, clamp HDR highlights, preserve Display P3 where available and embed the rendered bitmap's matching ICC profile in PNG and JPEG. Keep rectangles, ellipses, straight lines, arrows, brush and highlighter strokes, freehand or rectangular mosaic and blur, text, tags, watermarks and numbered steps as undoable vector edits in frame coordinates. Re-cropping clips edits without destroying them. Each display retains its edits and undo history until the session ends. Composite the visible selection before every output, including OCR.
 
 ### Selection and markup
 
 Follow the [Lark desktop screenshot controls](https://www.larksuite.com/hc/en-US/articles/360046532894-take-and-edit-screenshots). Show the pixel dimensions and eight resize handles. Anchor a draggable light toolbar to the right edge of the selection. Keep the active tool’s options adjacent to its button and both rows on the same display. Clicking the active tool again restores selection mode. Clicking the drag grip exposes additional tools without displacing the primary actions.
 
 Keep styles within the capture session. Store the selected style with each edit, including line width, color, text size, tag direction and watermark opacity as applicable. Keep selection chrome and live input controls out of exports. Double-clicking the selection in selection mode or clicking the checkmark copies the image.
+
+### Toolbar extension
+
+Size the editable result card to the text within the available display bounds. Start at the first line and allow vertical scrolling. Detect QR codes locally only in a settled selection, using the same rendered edits as export. Invalidate earlier results on edits or crop changes. Never open a decoded link automatically.
+
+Translate only on request. Run Vision first and send its result to a view-scoped [Apple translation task](https://developer.apple.com/documentation/swiftui/view/translationtask%28source%3Atarget%3Aaction%3A%29). The system may offer to download language packs. The app does not bundle models. The Go and MyGo wrappers compile the Swift bridge for the active macOS target.
+
+Start scrolling capture before markup. Only the selected region becomes live. Exclude the overlay and controls from capture, sample one frame at a time and merge vertical overlaps locally. Pause export on ambiguous matches. Keep the original selection for cancellation and enforce the configured pixel limit before growing the image. Use the existing output owner for the user's explicit copy or save.
 
 ## Output contracts
 
@@ -74,7 +83,7 @@ Use `RockshinOps-YYYYMMDD-HHMMSS.<ext>` with `png` or `jpg`. Only `EEXIST` advan
 
 **Pin.** Reserve one slot and the bitmap’s actual storage (`bytesPerRow × height`, checked for overflow) before allocation. Reject either limit violation explicitly. Render into independent storage because a [Core Graphics subimage](https://developer.apple.com/documentation/coregraphics/cgimage/cropping%28to%3A%29) retains its parent. Transfer ownership to a unique pin ID before ending capture. Pins use `NSFloatingWindowLevel`, return to visible bounds after display changes and reuse Copy and Save across later sessions. Release the slot on failed or canceled creation or on close. Closing invalidates the ID and cancels uncommitted writes. Return the reserved bytes exactly once when no work retains the bitmap, or immediately if allocation fails.
 
-**OCR.** Run [VNRecognizeTextRequest](https://developer.apple.com/documentation/vision/vnrecognizetextrequest) locally at accurate level on an independent rendered crop. Check configured languages against those supported by the active request revision. Distinguish unsupported languages, empty results and errors. Follow the [Image to text workflow](https://www.larksuite.com/hc/en-US/articles/953212532471-extract-text-from-an-image). Start recognition on a completed crop when the user chose that mode before selection. Otherwise run it only on explicit request from the toolbar. Allow editing the text and copying the selection or full result. Closing the card returns to markup. Discard stale previews on selection or edit changes. No network calls, bundled model weights or automatic clipboard writes.
+**OCR.** Run [VNRecognizeTextRequest](https://developer.apple.com/documentation/vision/vnrecognizetextrequest) locally at accurate level on an independent rendered crop. Check configured languages against those supported by the active request revision. On the observed Vision reader initialization error, try the previous supported revision once at the same accuracy if it supports every configured language. Skip recovery on cancellation, unsupported languages, empty results and unrelated errors. Follow the [Image to text workflow](https://www.larksuite.com/hc/en-US/articles/953212532471-extract-text-from-an-image). Start recognition on a completed crop when the user chose that mode before selection. Otherwise run it only on explicit request from the toolbar. Allow editing the text and copying the selection or full result. Closing the card returns to markup. Discard stale previews on selection or edit changes. No network calls, bundled model weights or automatic clipboard writes.
 
 ## Alternatives and consequences
 

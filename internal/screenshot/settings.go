@@ -23,6 +23,8 @@ type Config struct {
 	CaptureTimeoutSeconds int               `json:"captureTimeoutSeconds"`
 	TrayCaptureDelayMs    int               `json:"trayCaptureDelayMs"`
 	MaxPins               int               `json:"maxPins"`
+	MaxScrollPixels       int64             `json:"maxScrollPixels"`
+	ScrollIntervalMs      int               `json:"scrollIntervalMs"`
 	MaxPinMemoryBytes     int64             `json:"maxPinMemoryBytes"`
 	OCRLanguages          []string          `json:"ocrLanguages"`
 }
@@ -68,8 +70,9 @@ func (c Config) defaults() ScreenshotSettings {
 func (c Config) Validate() error {
 	if c.CaptureTimeoutSeconds <= 0 || c.CaptureTimeoutSeconds > int((1<<63-1)/time.Second) ||
 		c.TrayCaptureDelayMs < 0 || c.TrayCaptureDelayMs > int((1<<63-1)/time.Millisecond) ||
+		c.MaxScrollPixels <= 0 || c.MaxScrollPixels > (1<<63-1)/4 || c.ScrollIntervalMs <= 0 ||
 		c.MaxPins <= 0 || c.MaxPinMemoryBytes <= 0 || len(c.OCRLanguages) == 0 || slices.Contains(c.OCRLanguages, "") {
-		return errors.New("invalid screenshot timeout, delay, pin limits or OCR languages")
+		return errors.New("invalid screenshot timeout, delay, scroll settings, pin limits or OCR languages")
 	}
 	return c.defaults().validate()
 }
