@@ -89,9 +89,64 @@ void RSExport(uint64_t owner, RSBitmap *image, BOOL save, NSDictionary *labels, 
     });
 }
 
-@interface RSPinImage : NSImageView
+@interface RSPinClose : NSButton
+@property(nonatomic) BOOL hovered;
+@end
+@implementation RSPinClose
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    return YES;
+}
+- (void)drawRect:(NSRect)dirtyRect {
+    BOOL hot = _hovered || self.highlighted;
+    [RSColor(hot ? 0xe22e28 : 0xdfe0e3) setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:self.bounds] fill];
+    CGFloat s = NSWidth(self.bounds) / 24;
+    NSBezierPath *cross = [NSBezierPath bezierPath];
+    cross.lineWidth = 1.4 * s;
+    cross.lineCapStyle = NSLineCapStyleRound;
+    [cross moveToPoint:NSMakePoint(8.25 * s, 8.25 * s)];
+    [cross lineToPoint:NSMakePoint(15.75 * s, 15.75 * s)];
+    [cross moveToPoint:NSMakePoint(8.25 * s, 15.75 * s)];
+    [cross lineToPoint:NSMakePoint(15.75 * s, 8.25 * s)];
+    [(hot ? NSColor.whiteColor : RSColor(0x2b2f37)) setStroke];
+    [cross stroke];
+}
+@end
+
+@interface RSPinImage : NSView
+@property(nonatomic, weak) RSBitmap *bitmap;
+@property(nonatomic, strong) RSPinClose *closeButton;
 @end
 @implementation RSPinImage
+- (void)layout {
+    [super layout];
+    CGFloat edge = MIN(NSWidth(self.bounds), NSHeight(self.bounds));
+    CGFloat side = MIN(24, ceil(edge * 0.65)), inset = MIN(13, floor((edge - side) / 2));
+    _closeButton.frame = NSMakeRect(NSWidth(self.bounds) - side - inset, NSHeight(self.bounds) - side - inset, side, side);
+}
+- (void)drawRect:(NSRect)dirtyRect {
+    NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:12 yRadius:12];
+    [outline addClip];
+    CGContextDrawImage(NSGraphicsContext.currentContext.CGContext, self.bounds, _bitmap.image);
+    [[NSColor colorWithWhite:0 alpha:0.28] setStroke];
+    outline.lineWidth = 2;
+    [outline stroke];
+}
+- (void)mouseEntered:(NSEvent *)event {
+    _closeButton.hidden = NO;
+    [self mouseMoved:event];
+}
+- (void)mouseMoved:(NSEvent *)event {
+    NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
+    BOOL hovered = NSPointInRect(point, _closeButton.frame);
+    if (_closeButton.hovered != hovered) {
+        _closeButton.hovered = hovered;
+        _closeButton.needsDisplay = YES;
+    }
+}
+- (void)mouseExited:(NSEvent *)event {
+    _closeButton.hidden = YES;
+}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
     return YES;
 }
@@ -116,8 +171,8 @@ static NSMutableSet<RSPinPanel *> *pins;
     if (!screen)
         return;
     NSRect visible = screen.visibleFrame, f = self.frame;
-    f.size.width = MIN(f.size.width, visible.size.width);
-    f.size.height = MIN(f.size.height, visible.size.height);
+    CGFloat scale = MIN(1, MIN(NSWidth(visible) / NSWidth(f), NSHeight(visible) / NSHeight(f)));
+    f.size = NSMakeSize(NSWidth(f) * scale, NSHeight(f) * scale);
     f.origin.x = MAX(NSMinX(visible), MIN(f.origin.x, NSMaxX(visible) - NSWidth(f)));
     f.origin.y = MAX(NSMinY(visible), MIN(f.origin.y, NSMaxY(visible) - NSHeight(f)));
     [self setFrame:f display:YES];
@@ -136,8 +191,8 @@ static NSMutableSet<RSPinPanel *> *pins;
     goShotClose(_owner, !_busy);
     [super close];
 }
-- (void)action:(NSButton *)button {
-    if (button.tag == RSCancel) {
+- (void)action:(id<NSValidatedUserInterfaceItem>)sender {
+    if (sender.tag == RSCancel) {
         [self close];
         return;
     }
@@ -145,7 +200,7 @@ static NSMutableSet<RSPinPanel *> *pins;
         return;
     _busy = YES;
     RSExport(
-        _owner, _bitmap, button.tag == RSSave, _labels,
+        _owner, _bitmap, sender.tag == RSSave, _labels,
         ^BOOL {
             return !self.closedPin;
         },
@@ -169,24 +224,16 @@ void shotLocalizePins(const char *json) {
                                                              error:nil];
     for (RSPinPanel *pin in pins) {
         pin.labels = labels;
-        for (NSButton *button in pin.contentView.subviews) {
-            if (![button isKindOfClass:NSButton.class])
-                continue;
-            NSString *title = pinTitle(labels, button.tag);
-            button.toolTip = title;
-            button.accessibilityLabel = title;
-            button.image.accessibilityDescription = title;
-        }
+        NSButton *close = [pin.contentView viewWithTag:RSCancel];
+        close.toolTip = close.accessibilityLabel = labels[@"关闭"];
+        for (NSMenuItem *item in pin.contentView.menu.itemArray)
+            item.title = pinTitle(labels, item.tag);
     }
 }
 
 RSPinPanel *RSCreatePin(uint64_t owner, RSBitmap *image, NSRect location, NSDictionary *labels) {
-    NSRect f = location;
-    f.size.width = MAX(f.size.width, 106);
-    f.origin.y -= 32;
-    f.size.height += 32;
     RSPinPanel *pin =
-        [[RSPinPanel alloc] initWithContentRect:f
+        [[RSPinPanel alloc] initWithContentRect:location
                                       styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
                                         backing:NSBackingStoreBuffered
                                           defer:NO];
@@ -196,24 +243,35 @@ RSPinPanel *RSCreatePin(uint64_t owner, RSBitmap *image, NSRect location, NSDict
     pin.releasedWhenClosed = NO;
     pin.hidesOnDeactivate = NO;
     pin.movableByWindowBackground = YES;
+    pin.acceptsMouseMovedEvents = YES;
     pin.level = NSFloatingWindowLevel;
     pin.hasShadow = YES;
-    pin.backgroundColor = NSColor.whiteColor;
+    pin.opaque = NO;
+    pin.backgroundColor = NSColor.clearColor;
     pin.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
-    NSImageView *view = [[RSPinImage alloc] initWithFrame:NSMakeRect(0, 32, NSWidth(f), NSHeight(f) - 32)];
-    view.image = [[NSImage alloc] initWithCGImage:image.image size:image.size];
-    view.imageScaling = NSImageScaleProportionallyDown;
-    view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    [pin.contentView addSubview:view];
-    NSArray *icons = @[ @"doc.on.doc", @"square.and.arrow.down", @"xmark" ];
+    RSPinImage *view = [[RSPinImage alloc] initWithFrame:(NSRect){NSZeroPoint, location.size}];
+    view.bitmap = image;
+    pin.contentView = view;
+    [view addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                      options:NSTrackingInVisibleRect | NSTrackingActiveAlways |
+                                                              NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved
+                                                        owner:view userInfo:nil]];
+    RSPinClose *close = [RSPinClose new];
+    close.bordered = NO;
+    close.title = @"";
+    close.tag = RSCancel;
+    close.target = pin;
+    close.action = @selector(action:);
+    close.toolTip = close.accessibilityLabel = labels[@"关闭"];
+    close.hidden = YES;
+    view.closeButton = close;
+    [view addSubview:close];
+    view.menu = [NSMenu new];
     NSInteger tags[] = {RSCopy, RSSave, RSCancel};
     for (NSUInteger i = 0; i < 3; i++) {
-        NSButton *button = RSButton(icons[i], pinTitle(labels, tags[i]), pin, @selector(action:));
-        button.tag = tags[i];
-        button.contentTintColor = RSColor(0x252a32);
-        button.autoresizingMask = NSViewMinXMargin;
-        button.frame = NSMakeRect(NSWidth(f) - 100 + 32 * i, 2, 28, 28);
-        [pin.contentView addSubview:button];
+        NSMenuItem *item = [view.menu addItemWithTitle:pinTitle(labels, tags[i]) action:@selector(action:) keyEquivalent:@""];
+        item.tag = tags[i];
+        item.target = pin;
     }
     [pin clamp];
     [NSNotificationCenter.defaultCenter addObserver:pin

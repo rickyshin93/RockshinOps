@@ -96,6 +96,48 @@ static RSBitmap *fixture(BOOL text) {
     return bitmap;
 }
 
+static NSInteger inkWidth(NSBitmapImageRep *image, NSInteger x) {
+    NSInteger width = 0;
+    for (NSInteger y = 0; y < image.pixelsHigh; ++y)
+        if ([image colorAtX:x y:y].redComponent < 0.5)
+            width++;
+    return width;
+}
+
+static void arrowTests(void) {
+    RSBitmap *frame = fixture(NO);
+    RSEdit *arrow = [RSEdit new];
+    arrow.tool = RSArrow;
+    arrow.colorIndex = 4;
+    arrow.from = NSMakePoint(30, 80);
+    NSInteger previousWidth = 0;
+    for (NSInteger weight = 0; weight < 3; ++weight) {
+        arrow.weight = weight;
+        arrow.to = NSMakePoint(370, 80);
+        RSLayer *preview = [[RSLayer alloc] initWithFrame:frame edits:@[]];
+        assert([preview append:arrow]);
+        RSBitmap *result = RSRender(frame, (NSRect){NSZeroPoint, frame.size}, @[ arrow ], nil);
+        assert([RSPNG(preview.image) isEqual:RSPNG(result)]);
+        NSBitmapImageRep *image = [[NSBitmapImageRep alloc] initWithCGImage:result.image];
+        // At 2x the medium reference measures 10 px at the tail, 31 at the neck and 64 across the head.
+        NSInteger head = 32 * (weight + 1), base = 740 - head;
+        assert(labs(inkWidth(image, 62) - 5 * (weight + 1)) <= 1);
+        assert(labs(inkWidth(image, base - 2) - head / 2) <= 2);
+        assert(labs(inkWidth(image, base + 3 * (weight + 1)) - head) <= 2);
+        assert(inkWidth(image, 739) > 0 && inkWidth(image, 740) == 0);
+        assert(NSHeight(arrow.drawingBounds) * 2 >= head);
+        arrow.to = NSMakePoint(10, 80);
+        result = RSRender(frame, (NSRect){NSZeroPoint, frame.size}, @[ arrow ], nil);
+        image = [[NSBitmapImageRep alloc] initWithCGImage:result.image];
+        NSInteger widest = 0;
+        for (NSInteger x = 20; x < 60; ++x)
+            widest = MAX(widest, inkWidth(image, x));
+        assert(widest > previousWidth && widest <= 30);
+        previousWidth = widest;
+    }
+    puts("PASS tapered arrows, three weights, tip position, redraw bounds and preview/export parity");
+}
+
 static void stackedRedactions(void) {
     RSBitmap *frame = fixture(NO);
     NSRect crop = NSMakeRect(22, 21, 354, 103);
@@ -277,7 +319,7 @@ static void imageTests(void) {
     printf("PASS mixed displays, clipping, orientation, P3 PNG/JPEG, annotations, Vision, private pasteboard\n");
 }
 
-static NSEvent *mouseWithFlags(RSCanvas *canvas, NSEventType type, NSPoint point, NSEventModifierFlags flags) {
+static NSEvent *mouseWithFlags(NSView *canvas, NSEventType type, NSPoint point, NSEventModifierFlags flags) {
     return [NSEvent mouseEventWithType:type
                               location:[canvas convertPoint:point toView:nil]
                          modifierFlags:flags
@@ -289,7 +331,7 @@ static NSEvent *mouseWithFlags(RSCanvas *canvas, NSEventType type, NSPoint point
                               pressure:1];
 }
 
-static NSEvent *mouse(RSCanvas *canvas, NSEventType type, NSPoint point) {
+static NSEvent *mouse(NSView *canvas, NSEventType type, NSPoint point) {
     return mouseWithFlags(canvas, type, point, 0);
 }
 
@@ -354,13 +396,8 @@ static RSBitmap *example(void) {
     CGContextRelease(ctx);
     return bitmap;
 }
-static void snapshot(RSCanvas *canvas, const char *output, NSString *name) {
-    if (!output)
-        return;
-    [canvas.window.contentView layoutSubtreeIfNeeded];
-    BOOL detail = [name isEqual:@"toolbar"];
-    NSRect area = detail ? NSInsetRect(canvas.toolbar.mainRect, -8, -10) : canvas.bounds;
-    CGFloat scale = [name hasPrefix:@"modes"] ? 1 : 2;
+static NSBitmapImageRep *snapshotView(NSView *view, NSRect area, CGFloat scale, const char *output, NSString *name) {
+    [view.window.contentView layoutSubtreeIfNeeded];
     NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
                                                                     pixelsWide:NSWidth(area) * scale
                                                                     pixelsHigh:NSHeight(area) * scale
@@ -373,10 +410,20 @@ static void snapshot(RSCanvas *canvas, const char *output, NSString *name) {
                                                                   bitsPerPixel:0];
     rep = [rep bitmapImageRepByRetaggingWithColorSpace:NSColorSpace.sRGBColorSpace];
     rep.size = area.size;
-    [canvas cacheDisplayInRect:area toBitmapImageRep:rep];
+    [view cacheDisplayInRect:area toBitmapImageRep:rep];
+    if (!output)
+        return rep;
     NSString *path = [[@(output) stringByDeletingLastPathComponent]
         stringByAppendingPathComponent:[name stringByAppendingString:@".png"]];
     assert([[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES]);
+    return rep;
+}
+
+static void snapshot(RSCanvas *canvas, const char *output, NSString *name) {
+    if (!output)
+        return;
+    NSRect area = [name isEqual:@"toolbar"] ? NSInsetRect(canvas.toolbar.mainRect, -8, -10) : canvas.bounds;
+    snapshotView(canvas, area, [name hasPrefix:@"modes"] ? 1 : 2, output, name);
 }
 
 static NSButton *button(RSCanvas *canvas, NSString *key) {
@@ -764,13 +811,32 @@ static void panelTests(const char *output) {
     }
     assert(!oldFrame);
     assert(!pin.visible && pin.level == NSFloatingWindowLevel && NSContainsRect(pin.screen.visibleFrame, pin.frame));
-    NSButton *save = [pin.contentView viewWithTag:RSSave];
-    assert([save.toolTip isEqual:labels[@"保存"]]);
+    NSView *view = pin.contentView;
+    assert(NSEqualSizes(view.bounds.size, pinImage.size) && !pin.opaque && pin.hasShadow);
+    NSButton *close = [view viewWithTag:RSCancel];
+    NSMenuItem *save = [view.menu itemWithTag:RSSave];
+    assert([save.title isEqual:labels[@"保存"]] && [[view.menu itemWithTag:RSCopy].title isEqual:labels[@"复制"]]);
+    NSBitmapImageRep *idle = snapshotView(view, view.bounds, 2, output, @"pin-idle");
+    assert([idle colorAtX:0 y:0].alphaComponent == 0 && [idle colorAtX:30 y:30].alphaComponent == 1);
+    assert(close.hidden && NSEqualRects(close.frame, NSMakeRect(283, 68, 24, 24)));
+    NSEvent *overImage = mouse(view, NSEventTypeMouseMoved, NSMakePoint(50, 50));
+    [view mouseEntered:overImage];
+    assert(!close.hidden && [close acceptsFirstMouse:overImage]);
+    assert([view hitTest:NSMakePoint(295, 80)] == close && [view hitTest:NSMakePoint(50, 50)] == view);
+    NSBitmapImageRep *shown = snapshotView(view, view.bounds, 2, output, @"pin-shown");
+    [view mouseMoved:mouse(view, NSEventTypeMouseMoved, NSMakePoint(295, 80))];
+    NSBitmapImageRep *hot = snapshotView(view, view.bounds, 2, output, @"pin-hover");
+    assert([shown colorAtX:577 y:50].greenComponent > 0.8 && [hot colorAtX:577 y:50].greenComponent < 0.4);
+    [view mouseExited:overImage];
+    assert(close.hidden);
+    [pin setFrame:NSMakeRect(NSMinX(pin.frame) + 10, NSMinY(pin.frame) + 10, 64, 21) display:NO];
+    [view layoutSubtreeIfNeeded];
+    assert(NSContainsRect(view.bounds, close.frame) && NSWidth(close.frame) > 0);
     NSMutableDictionary *english = catalog(@"en").mutableCopy;
     english[@"截图已保存"] = @"";
     NSData *json = [NSJSONSerialization dataWithJSONObject:english options:0 error:nil];
     shotLocalizePins([[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding].UTF8String);
-    assert([save.toolTip isEqual:english[@"保存"]] && [save.accessibilityLabel isEqual:save.toolTip]);
+    assert([save.title isEqual:english[@"保存"]] && [close.accessibilityLabel isEqual:english[@"关闭"]]);
     RSBitmap *bitmap = fixture(YES);
     NSRect rect = NSMakeRect(0, 0, 800, 320);
     RSOverlay *panel = hiddenPanel(rect);
@@ -784,14 +850,15 @@ static void panelTests(const char *output) {
     assert(NSEqualRects(canvas.crop, NSMakeRect(68, 50, 472, 190)));
     @autoreleasepool {
         assert(pinImage);
-        [save sendAction:save.action to:save.target];
+        [view.menu performActionForItemAtIndex:[view.menu indexOfItem:save]];
         waitForOutput(pin);
         assert(savedOwner == 93 && [savedPNG isEqual:expected] && !canvas.busy && canvas.window == panel);
-        [pin close];
+        [view mouseEntered:overImage];
+        [close sendAction:close.action to:close.target];
     }
     assert(closed == 1);
     assert(!pinImage);
-    puts("PASS previous frame released, localized pin saved unchanged during new capture and released on close");
+    puts("PASS rounded pin, hover, compact layout, localized menu, original PNG during new capture and close");
     drag(canvas, NSMakePoint(540, 145), NSMakePoint(680, 120));
     assert(NSEqualRects(canvas.crop, NSMakeRect(68, 50, 612, 190)));
     assert(canvas.toolbar.subviews.count == 21);
@@ -1103,6 +1170,7 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        arrowTests();
         imageTests();
         recognitionRecoveryTests();
         scrollTests();

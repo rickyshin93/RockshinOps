@@ -176,6 +176,8 @@ static BOOL redact(RSBitmap *frame, NSRect r, BOOL blur, CGFloat strength, BOOL 
     return [NSFont systemFontOfSize:_fontSize];
 }
 - (CGFloat)brushSize {
+    if (_tool == RSArrow)
+        return (CGFloat[]){16, 32, 48}[_weight];
     if (_tool == RSMosaic || _tool == RSBlur)
         return (CGFloat[]){12, 24, 40}[_weight];
     if (_tool == RSHighlight)
@@ -202,9 +204,6 @@ static BOOL redact(RSBitmap *frame, NSRect r, BOOL blur, CGFloat strength, BOOL 
     case RSStep:
         padding += MAX(_fontSize / 2 + 6, _fontSize * _text.length / 2);
         r = (NSRect){_from, NSZeroSize};
-        break;
-    case RSArrow:
-        padding += self.brushSize * 2;
         break;
     default:
         if (_stroke)
@@ -273,19 +272,29 @@ static BOOL redact(RSBitmap *frame, NSRect r, BOOL blur, CGFloat strength, BOOL 
         break;
     case RSArrow: {
         CGFloat dx = _to.x - _from.x, dy = _to.y - _from.y;
-        CGFloat length = hypot(dx, dy), w = self.brushSize;
+        CGFloat length = hypot(dx, dy);
+        if (!length)
+            return YES;
+        CGFloat headLimit = (CGFloat[]){0.4, 0.55, 0.7}[_weight];
+        CGFloat head = MIN(self.brushSize, length * headLimit);
+        CGFloat neck = length - head, radius = head * (3.0 / 32);
+        CGFloat tail = head * (2.5 / 32), shaft = head / 4;
+        // Extend the 2:1 slopes so the rounded tip still ends at the cursor.
+        CGFloat apex = length + radius * (sqrt(5) - 1);
+        CGFloat wing = (apex - neck) / 2;
+        NSPoint top = NSMakePoint(neck, -wing), tip = NSMakePoint(apex, 0), bottom = NSMakePoint(neck, wing);
         NSAffineTransform *t = [NSAffineTransform transform];
         [t translateXBy:_from.x yBy:_from.y];
         [t rotateByRadians:atan2(dy, dx)];
-        CGFloat neck = length - MIN(length * 0.55, w * 4.5);
         path = [NSBezierPath bezierPath];
-        [path moveToPoint:NSMakePoint(0, -w * 0.25)];
-        [path lineToPoint:NSMakePoint(neck, -w * 0.65)];
-        [path lineToPoint:NSMakePoint(neck, -w * 2)];
-        [path lineToPoint:NSMakePoint(length, 0)];
-        [path lineToPoint:NSMakePoint(neck, w * 2)];
-        [path lineToPoint:NSMakePoint(neck, w * 0.65)];
-        [path lineToPoint:NSMakePoint(0, w * 0.25)];
+        [path moveToPoint:NSMakePoint(0, -tail)];
+        [path lineToPoint:NSMakePoint(neck, -shaft)];
+        [path appendBezierPathWithArcFromPoint:top toPoint:tip radius:radius];
+        [path appendBezierPathWithArcFromPoint:tip toPoint:bottom radius:radius];
+        [path appendBezierPathWithArcFromPoint:bottom toPoint:NSMakePoint(neck, shaft) radius:radius];
+        [path lineToPoint:NSMakePoint(neck, shaft)];
+        [path lineToPoint:NSMakePoint(0, tail)];
+        [path closePath];
         [path transformUsingAffineTransform:t];
         [path fill];
         return YES;

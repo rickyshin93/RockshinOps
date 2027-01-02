@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.2
+
+- Screenshot arrows on macOS now have thicker, tapered shafts and larger, rounded heads. The three weights remain distinct even on short arrows.
+- Pinned screenshots now fill a rounded window. Drag the image to move it. Hover to reveal the close button in the upper-right corner.
+- Right-click a pin to copy, save or close it. Copy and Save preserve the entire screenshot, including the corners, without the border or close button.
+
+### 中文
+
+- macOS 截图箭头加粗，箭杆从尾部向前逐渐变宽，箭头更大，尖端和两侧改为圆角。短箭头也能区分细、中、粗三档。
+- 贴图取消底部工具栏，图片铺满圆角窗口。拖动图片可移动，鼠标移入时右上角显示关闭按钮，悬停按钮时变红。
+- 右键点击贴图可复制、保存或关闭。复制和保存保留截图的完整四角，不会带上边框或关闭按钮。
+
 ## 0.6.1
 
 - On macOS 15 or later, enable **Settings → Screenshots and pins** and press ⌥A. The redesigned toolbar adds a straight line, separate blur and pixelation controls, and a watermark. Drag the six-dot handle to move the toolbar or click it for more tools.
