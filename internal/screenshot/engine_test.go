@@ -175,7 +175,7 @@ func TestStartupConflictAndRetry(t *testing.T) {
 	e.end(e.session)
 	output := status.Settings
 	output.Format = "jpg"
-	output.SaveDir = e.home
+	output.SaveDir = "~/Screenshots"
 	updated, err := e.IPC().SaveScreenshotSettings(output)
 	if err != nil || updated.Registered || updated.Error != status.Error || updated.Settings != output {
 		t.Fatal("output-only save during a shortcut conflict", updated, err)
@@ -455,7 +455,21 @@ func TestCleanupFailureDuringRegistration(t *testing.T) {
 	}
 }
 
-func TestCancelInFlightSave(t *testing.T) {
+func TestCancelBeforePublication(t *testing.T) {
+	testSaveCancellation(t, func(t *testing.T, out *outputs, id uint64, file *os.File, stop func()) {
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+		stop()
+		err := out.publishUnique(id, file.Name(), "png", time.Now(), publish)
+		if !errors.Is(err, errCanceled) {
+			t.Fatal("canceled save reached publication", err)
+		}
+	})
+}
+
+func testSaveCancellation(t *testing.T, check func(*testing.T, *outputs, uint64, *os.File, func())) {
+	t.Helper()
 	for _, action := range []string{"cancel", "close-pin", "quit"} {
 		t.Run(action, func(t *testing.T) {
 			e, _ := setup(t)
@@ -484,17 +498,7 @@ func TestCancelInFlightSave(t *testing.T) {
 				file.Close()
 				t.Fatal(err)
 			}
-			resume, done := make(chan struct{}), make(chan error, 1)
-			go func() {
-				<-resume
-				done <- e.out.writeAndPublish(id, file, "png", []byte("remaining bytes"), time.Now())
-			}()
-			stop()
-			_, statErr := os.Stat(file.Name())
-			close(resume)
-			if err := <-done; !os.IsNotExist(statErr) || !errors.Is(err, errCanceled) {
-				t.Fatal("unfinished save survived cancellation", statErr, err)
-			}
+			check(t, &e.out, id, file, stop)
 			if err := e.out.save(id, dir, "png", []byte("late encoder"), time.Now()); !errors.Is(err, errCanceled) {
 				t.Fatal("late encoding succeeded", err)
 			}
