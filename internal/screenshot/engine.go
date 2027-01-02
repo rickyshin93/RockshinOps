@@ -12,7 +12,7 @@ import (
 
 type adapter interface {
 	permission(request, declined bool) bool
-	capture(uint64, uintptr, Config)
+	capture(uint64, uintptr, Config, Mode)
 	dismiss(uint64)
 	closePins()
 	localizePins()
@@ -24,6 +24,14 @@ type Hooks struct {
 	Tracking     func() bool
 	OnMain       func(func())
 }
+
+type Mode string
+
+const (
+	Screenshot Mode = "screenshot"
+	Record     Mode = "record"
+	Scroll     Mode = "scroll"
+)
 
 type phase uint8
 
@@ -44,23 +52,24 @@ type pin struct {
 // All engine transitions run on the host main thread. Only the output registry
 // is shared with encoders. Never wait for an encoder during teardown.
 type Engine struct {
-	cfg            Config
-	home, path     string
-	keys           shortcuts
-	hooks          Hooks
-	native         adapter
-	settings       ScreenshotSettings
-	active         string
-	startError     error
-	visible        func(bool)
-	paused, closed bool
-	declined       bool
-	seq, session   uint64
-	phase          phase
-	timer          *time.Timer
-	pins           map[uint64]*pin
-	pinBytes       int64
-	out            outputs
+	cfg               Config
+	home, path        string
+	keys              shortcuts
+	hooks             Hooks
+	native            adapter
+	settings          ScreenshotSettings
+	active, recording string
+	mode              Mode
+	startError        error
+	visible           func(bool)
+	paused, closed    bool
+	declined          bool
+	seq, session      uint64
+	phase             phase
+	timer             *time.Timer
+	pins              map[uint64]*pin
+	pinBytes          int64
+	out               outputs
 }
 
 func New(cfg Config, dir, home string, keys shortcuts, hooks Hooks) *Engine {
@@ -89,7 +98,8 @@ func (e *Engine) BindTrayVisibility(update func(bool)) {
 	update(e.native != nil && e.settings.Enabled)
 }
 
-func (e *Engine) Capture(tray bool) {
+func (e *Engine) Capture(tray bool) { e.CaptureMode(tray, Screenshot) }
+func (e *Engine) CaptureMode(tray bool, mode Mode) {
 	if e.native == nil || !e.settings.Enabled || e.paused || e.closed || e.phase != idle {
 		return
 	}
@@ -99,6 +109,7 @@ func (e *Engine) Capture(tray bool) {
 	}
 	e.seq++
 	e.session = e.seq
+	e.mode = mode
 	if tray {
 		e.phase = waitingMenu
 		e.MenuEnded()
@@ -146,7 +157,7 @@ func (e *Engine) begin() {
 			e.native.notice(localization.T("截图超时，请重试"))
 		}
 	})
-	e.native.capture(id, handle, e.cfg)
+	e.native.capture(id, handle, e.cfg, e.mode)
 }
 
 func (e *Engine) ready(id uint64) bool {
@@ -161,7 +172,7 @@ func (e *Engine) ready(id uint64) bool {
 }
 
 func (e *Engine) denied(id uint64) {
-	if e.session == id && e.phase == capturing {
+	if e.session == id && (e.phase == capturing || e.phase == interactive) {
 		e.declined = true
 	}
 }
@@ -263,6 +274,10 @@ func (e *Engine) Stop() {
 	// OnQuit runs after the event loop. No owners can start creating files now.
 	// Drain only the gap before a temporary path is tracked, never encoding or writes.
 	e.out.creating.Wait()
+	if e.recording != "" {
+		e.keys.Unregister(e.recording)
+		e.recording = ""
+	}
 	if e.active != "" {
 		e.keys.Unregister(e.active)
 		e.active = ""

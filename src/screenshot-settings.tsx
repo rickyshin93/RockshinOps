@@ -20,13 +20,17 @@ export function ScreenshotGroup({ store = screenshotStore }) {
   const message = error || value?.error;
   return <Group id="screenshot-title" title={t("截图与贴图")} note={t("文字识别在本机完成。主动复制的图片或文字可能保存在剪贴板历史中。")}>
     {settings && <>
-      <Row id="screenshot-enable" label={t("启用截图")} description={t("用快捷键或菜单栏截取屏幕，标注、贴图或识别文字。")}>
+      <Row id="screenshot-enable" label={t("启用截图")} description={t("支持截图、滚动截图、录屏、标注、贴图和文字识别。")}>
         <Switch on={settings.enabled} labelledBy="screenshot-enable" action="toggle-screenshot" disabled={busy}
           onClick={() => { void store.save({ enabled: !settings.enabled }); }} />
       </Row>
       <Row id="screenshot-shortcut" label={t("截图快捷键")} description={t("点击后按下新的快捷键，按 Esc 取消。")}>
         <ShortcutRecorder value={settings.shortcut} disabled={busy} isMacOS labelledBy="screenshot-shortcut"
           onChange={shortcut => { void store.save({ shortcut }); }} />
+      </Row>
+      <Row id="recording-shortcut" label={t("录屏快捷键")} description={t("框选后选择 MP4 或 GIF，点击开始录制。")}>
+        <ShortcutRecorder value={settings.recordingShortcut} disabled={busy} isMacOS labelledBy="recording-shortcut"
+          onChange={recordingShortcut => { void store.save({ recordingShortcut }); }} />
       </Row>
       {settings.enabled && <Row id="screenshot-permission" label={t("屏幕录制权限")}
         description={value.permission ? t("已允许") : t("首次授权后，请退出并重新打开 RockshinOps。")}>
@@ -56,7 +60,7 @@ export function ScreenshotGroup({ store = screenshotStore }) {
       </form>
     </>}
     {message && <div className="notice error" role="alert">{message}
-      {(!settings || (settings.enabled && !value.registered)) && <button type="button" className="secondary-button" disabled={busy}
+      {(!settings || (settings.enabled && (!value.registered || value.error))) && <button type="button" className="secondary-button" disabled={busy}
         onClick={() => { void (settings ? store.save({}) : store.refresh()); }}>{t("重试")}</button>}
     </div>}
     {!settings && !error && <p className="settings-note" role="status">{t("正在读取本机偏好…")}</p>}

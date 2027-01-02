@@ -14,7 +14,13 @@ bool shotPermission(bool request, bool declined) {
     return CGPreflightScreenCaptureAccess();
 }
 
+bool shotShiftPressed(void) {
+    return (NSEvent.modifierFlags & NSEventModifierFlagShift) != 0;
+}
+
 @interface RSCapture : NSObject
+@property(nonatomic) RSCaptureMode mode;
+@property(nonatomic, copy) NSDictionary *recording;
 @property(nonatomic) uint64_t owner;
 @property(nonatomic, copy) NSDictionary *labels;
 @property(nonatomic, copy) NSArray *languages;
@@ -115,6 +121,9 @@ static void present(uint64_t owner) {
         RSCanvas *view = [[RSCanvas alloc] initWithFrame:(NSRect){NSZeroPoint, f.size}];
         view.owner = owner;
         view.labels = active.labels;
+        view.capturePanels = active.panels;
+        view.captureMode = active.mode;
+        view.recording = active.recording;
         view.languages = active.languages;
         view.maxScrollPixels = active.maxScrollPixels;
         view.scrollIntervalMs = active.scrollIntervalMs;
@@ -209,6 +218,9 @@ void shotStart(uint64_t owner, uintptr_t launcher, const char *config) {
                                                               error:nil];
     active = [RSCapture new];
     active.owner = owner;
+    active.mode = [options[@"mode"] isEqual:@"record"] ? RSRecordMode :
+                  [options[@"mode"] isEqual:@"scroll"] ? RSScrollMode : RSStillMode;
+    active.recording = options[@"recording"];
     active.labels = options[@"labels"];
     active.languages = options[@"languages"];
     active.maxScrollPixels = [options[@"maxScrollPixels"] unsignedIntegerValue];
@@ -238,4 +250,67 @@ void shotStart(uint64_t owner, uintptr_t launcher, const char *config) {
                                                          requestFrames(owner, content, excluded);
                                                      });
                                                  }];
+}
+
+NSPanel *RSFloatingPanel(NSWindow *window, NSRect frame) {
+    NSPanel *panel = [[NSPanel alloc] initWithContentRect:frame
+        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO];
+    panel.level = window.level + 1;
+    panel.collectionBehavior = window.collectionBehavior;
+    panel.hidesOnDeactivate = NO;
+    panel.releasedWhenClosed = NO;
+    panel.opaque = NO;
+    panel.backgroundColor = NSColor.clearColor;
+    panel.animationBehavior = NSWindowAnimationBehaviorNone;
+    panel.contentView.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+    panel.contentView.wantsLayer = YES;
+    panel.contentView.layer.backgroundColor = NSColor.whiteColor.CGColor;
+    panel.contentView.layer.cornerRadius = 8;
+    return panel;
+}
+
+void RSRegion(RSCanvas *canvas, NSRect crop, NSArray<NSPanel *> *controls,
+              void (^ready)(SCContentFilter *, SCStreamConfiguration *)) {
+    uint64_t owner = canvas.owner;
+    NSScreen *screen = canvas.window.screen;
+    NSNumber *identifier = displayID(screen);
+    NSRect pixels = [canvas.frameImage pixels:crop];
+    NSMutableSet *overlays = [NSMutableSet setWithObject:@(canvas.window.windowNumber)];
+    for (NSPanel *panel in controls)
+        [overlays addObject:@(panel.windowNumber)];
+    [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:NO
+        completionHandler:^(SCShareableContent *content, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                NSMutableArray *skip = [NSMutableArray array];
+                NSSet *pins = RSExcludedWindows();
+                for (SCWindow *w in content.windows) {
+                    NSNumber *key = @(w.windowID);
+                    if ([overlays containsObject:key] || [pins containsObject:key])
+                        [skip addObject:w];
+                    [overlays removeObject:key];
+                }
+                SCDisplay *display = nil;
+                for (SCDisplay *d in content.displays)
+                    if (d.displayID == identifier.unsignedIntValue)
+                        display = d;
+                if (error || !display || overlays.count) {
+                    if ([error.domain isEqual:SCStreamErrorDomain] && error.code == SCStreamErrorUserDeclined)
+                        goShotDenied(owner);
+                    ready(nil, nil);
+                    return;
+                }
+                SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:skip];
+                filter.includeMenuBar = YES;
+                SCStreamConfiguration *cfg = [SCStreamConfiguration new];
+                cfg.sourceRect = crop;
+                cfg.width = NSWidth(pixels);
+                cfg.height = NSHeight(pixels);
+                cfg.showsCursor = NO;
+                cfg.captureDynamicRange = SCCaptureDynamicRangeSDR;
+                cfg.colorSpaceName = CGColorSpaceIsWideGamutRGB(screen.colorSpace.CGColorSpace)
+                                         ? kCGColorSpaceDisplayP3 : kCGColorSpaceSRGB;
+                ready(filter, cfg);
+            });
+        }];
 }

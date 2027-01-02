@@ -27,8 +27,11 @@ typedef NS_ENUM(NSInteger, RSTool) {
     RSTranslate,
     RSLanguages,
     RSQR,
-    RSScroll
+    RSScroll,
+    RSEditScroll
 };
+
+typedef NS_ENUM(NSInteger, RSCaptureMode) { RSStillMode, RSRecordMode, RSScrollMode, RSExtractMode };
 
 @class VNRequest;
 @interface RSBitmap : NSObject
@@ -89,6 +92,11 @@ void RSExport(uint64_t owner, RSBitmap *image, BOOL save, NSDictionary *labels, 
 @end
 
 @interface RSCanvas : NSView
+@property(nonatomic) RSCaptureMode captureMode;
+@property(nonatomic, weak) NSArray<NSPanel *> *capturePanels;
+@property(nonatomic, copy) NSDictionary *recording;
+- (void)beginCapture;
+- (void)endRecording:(NSString *)error;
 @property(nonatomic) uint64_t owner;
 @property(nonatomic, strong) RSBitmap *frameImage;
 @property(nonatomic, copy) NSDictionary *labels;
@@ -141,3 +149,44 @@ NSSet<NSNumber *> *RSExcludedWindows(void);
 - (void)finish:(RSTool)tool;
 - (void)stop;
 @end
+
+@class SCContentFilter, SCStreamConfiguration;
+void RSRegion(RSCanvas *canvas, NSRect crop, NSArray<NSPanel *> *controls,
+              void (^ready)(SCContentFilter *, SCStreamConfiguration *));
+@interface RSMarkupButton : NSButton
+@property(nonatomic) BOOL chosen, monochrome;
+@end
+RSMarkupButton *RSScrollButton(RSTool tool, NSString *label, id target, SEL action);
+NSPanel *RSFloatingPanel(NSWindow *window, NSRect frame);
+
+enum { RSCaptureBlue = 0x2955ed, RSRecordingPink = 0xcf408b };
+
+@interface RSCaptureOptions : NSView
+@property(nonatomic, readonly) NSString *cameraID, *microphoneID;
+@property(nonatomic, readonly) BOOL gif, camera, cursor, clicks, microphone, speaker;
+- (instancetype)initForCanvas:(RSCanvas *)canvas;
+- (void)place:(NSRect)crop;
+@end
+
+@interface RSRecorder : NSObject
+@property(nonatomic, readonly) BOOL previewing;
+- (void)start:(RSCanvas *)canvas crop:(NSRect)crop options:(RSCaptureOptions *)options;
+- (void)stop;
+- (BOOL)handleKey:(NSEvent *)event;
+@end
+
+@class AVAsset;
+void RSJoinClips(NSArray<NSURL *> *paths, void (^completion)(AVAsset *, double, NSString *));
+void RSExportClip(AVAsset *movie, NSURL *url, double start, double end, NSInteger fps, NSInteger edge,
+                  NSProgress *work, void (^completion)(NSString *));
+NSImage *RSPlaybackIcon(BOOL playing);
+NSButton *RSAction(NSString *title, unsigned color, id target, SEL action);
+NSString *RSTimestamp(double seconds);
+
+@interface RSClipPreview : NSView
+- (instancetype)initForCanvas:(RSCanvas *)canvas movie:(AVAsset *)movie duration:(double)duration
+                       folder:(NSURL *)folder gif:(BOOL)gif;
+- (void)play;
+- (void)stop;
+@end
+BOOL RSWriteClip(NSPasteboard *board, NSData *data, BOOL gif);

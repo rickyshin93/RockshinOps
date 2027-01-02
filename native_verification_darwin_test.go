@@ -264,15 +264,18 @@ func verifyDesktop(ctx context.Context, d *desktop, item objc.ID) {
 		settings := ipc.ScreenshotConfiguration().Settings
 		settings.Enabled = enabled
 		settings.Shortcut = "Ctrl+Alt+Shift+F18"
+		settings.RecordingShortcut = "Ctrl+Alt+Shift+F19"
 		state, err := ipc.SaveScreenshotSettings(settings)
-		requireNative(err == nil && state.Registered == enabled && mygo.GlobalShortcut.IsRegistered(settings.Shortcut) == enabled, "screenshot registration: %v", err)
+		requireNative(err == nil && state.Registered == enabled && mygo.GlobalShortcut.IsRegistered(settings.Shortcut) == enabled && mygo.GlobalShortcut.IsRegistered(settings.RecordingShortcut) == enabled, "screenshot registration: %v", err)
 		waitNative("screenshot menu visibility", func() bool {
-			return nativeMenuVisible(item.Send(objc.RegisterName("menu")), "截取屏幕…") == enabled
+			menu := item.Send(objc.RegisterName("menu"))
+			return nativeMenuVisible(menu, "截取屏幕…") == enabled && nativeMenuVisible(menu, "录屏…") == enabled &&
+				nativeMenuVisible(menu, "滚动截图…") == enabled
 		})
 	}
 	checkScreenshot(true)
 	checkScreenshot(false)
-	fmt.Println("native: Screenshot opt-in, Carbon register/unregister and tray visibility passed")
+	fmt.Println("native: Screenshot and recording shortcuts, all three capture menu entries, opt-in and removal passed")
 }
 
 // Deliver kEventHotKeyPressed to this application's Carbon target only. MyGo

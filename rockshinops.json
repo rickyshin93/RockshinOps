@@ -70,6 +70,10 @@
     "maxPinMemoryBytes": 67108864,
     "maxScrollPixels": 32000000,
     "scrollIntervalMs": 250,
+    "recording": {
+      "shortcut": "Alt+Shift+R", "maxSeconds": 3600, "countdown": 3,
+      "videoFPS": 30, "gifFPS": 10, "gifMaxEdge": 960
+    },
     "ocrLanguages": ["zh-Hans", "zh-Hant", "en-US"]
   },
   "clipboardHistory": {

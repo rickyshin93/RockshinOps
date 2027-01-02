@@ -590,6 +590,7 @@ export interface ScanTarget {
 }
 
 export interface ScreenshotSettings {
+  recordingShortcut: string;
   enabled: boolean;
   shortcut: string;
   saveDir: string;

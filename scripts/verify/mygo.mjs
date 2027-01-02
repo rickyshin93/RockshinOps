@@ -330,7 +330,7 @@ export function installMyGo({ language, defaults }) {
   };
   const screenshot = {
     supported: machine.platform === "darwin", permission: false, registered: false, error: "",
-    settings: { enabled: defaults.screenshot.enabled, shortcut: defaults.screenshot.defaultShortcut.darwin,
+    settings: { enabled: defaults.screenshot.enabled, shortcut: defaults.screenshot.defaultShortcut.darwin, recordingShortcut: defaults.screenshot.recording.shortcut,
       saveDir: defaults.screenshot.defaultSaveDir, format: defaults.screenshot.defaultFormat },
   };
   const handlers = {

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.3
+
+- On macOS 15 or later, enable screenshots in Settings and press ⌥⇧R to select a region for **MP4 or GIF recording**. Pause and resume, trim the recording in the preview, then save or copy it. MP4 supports system audio and microphone input. Camera and microphone access are optional and off by default.
+- Start a scrolling screenshot from the menu bar or the capture toolbar. Scroll in either direction or use automatic scrolling with Accessibility permission. Preview the stitched image and add arrows, shapes, brush strokes or pixelation before saving.
+- The magnifier follows the pointer more closely and long screenshots update the preview incrementally. GIF export now encodes one frame at a time to reduce peak memory use.
+- Changing displays keeps the selected capture mode. Ending a paused recording protects the clips while they are joined. Scrolling screenshots wait for you to finish drawing a redaction before allowing export.
+
+### 中文
+
+- macOS 15 及以上可在「设置 → 截图与贴图」启用截图，按 ⌥⇧R 框选区域，选择 **MP4 或 GIF 录屏**。录制中可暂停、继续，结束后可预览、裁剪、保存或复制。MP4 支持录入系统声音和麦克风，摄像头与麦克风默认关闭。
+- 从菜单栏或截图顶部选择「滚动截图」，可向上或向下手动滚动，授予辅助功能权限后也可自动向下滚动。侧边实时预览长图，保存前可添加箭头、形状、画笔或马赛克。
+- 放大镜跟随鼠标更及时，滚动截图只更新预览中变化的部分。GIF 改为逐帧编码，降低导出时的内存占用。
+- 跨屏重新框选时保留当前模式。结束暂停中的录屏时，合并过程会保护已录片段。长图打码期间会暂时禁用导出，防止遗漏正在绘制的遮挡。
+
 ## 0.6.2
 
 - Before selecting a region on macOS, use the magnifier to see the pixel coordinates and color. Press Shift to switch between RGB and HEX, then ⌘C to copy the color. After selection, ⌘C copies the screenshot. Dragging a selection now redraws only the areas that change.

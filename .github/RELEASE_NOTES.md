@@ -1,18 +1,18 @@
 RockshinOps is a local desktop system monitor with persistent menu bar metrics, English/Chinese UI, process and app inspection, disk space analysis, selected cleanup and macOS app removal.
 
-### Changes in v0.6.2
+### Changes in v0.6.3
 
-- Before selecting a region on macOS, use the magnifier to see the pixel coordinates and color. Press Shift to switch between RGB and HEX, then ⌘C to copy the color. After selection, ⌘C copies the screenshot. Dragging a selection now redraws only the areas that change.
-- Screenshot arrows on macOS now have thicker, tapered shafts and larger, rounded heads. The three weights remain distinct even on short arrows.
-- Pinned screenshots now fill a rounded window. Drag the image to move it. Hover to reveal the close button in the upper-right corner.
-- Right-click a pin to copy, save or close it. Copy and Save preserve the entire screenshot, including the corners, without the border or close button.
+- On macOS 15 or later, enable screenshots in Settings and press ⌥⇧R to select a region for **MP4 or GIF recording**. Pause and resume, trim the recording in the preview, then save or copy it. MP4 supports system audio and microphone input. Camera and microphone access are optional and off by default.
+- Start a scrolling screenshot from the menu bar or the capture toolbar. Scroll in either direction or use automatic scrolling with Accessibility permission. Preview the stitched image and add arrows, shapes, brush strokes or pixelation before saving.
+- The magnifier follows the pointer more closely and long screenshots update the preview incrementally. GIF export now encodes one frame at a time to reduce peak memory use.
+- Changing displays keeps the selected capture mode. Ending a paused recording protects the clips while they are joined. Scrolling screenshots wait for you to finish drawing a redaction before allowing export.
 
 ### 中文
 
-- macOS 框选前，放大镜显示十字线、像素坐标和色值。按 Shift 切换 RGB 与 HEX，按 ⌘C 复制色值。框选后按 ⌘C 仍然复制截图。拖动选区时只重绘变化区域，减少卡顿。
-- macOS 截图箭头加粗，箭杆从尾部向前逐渐变宽，箭头更大，尖端和两侧改为圆角。短箭头也能区分细、中、粗三档。
-- 贴图取消底部工具栏，图片铺满圆角窗口。拖动图片可移动，鼠标移入时右上角显示关闭按钮，悬停按钮时变红。
-- 右键点击贴图可复制、保存或关闭。复制和保存保留截图的完整四角，不会带上边框或关闭按钮。
+- macOS 15 及以上可在「设置 → 截图与贴图」启用截图，按 ⌥⇧R 框选区域，选择 **MP4 或 GIF 录屏**。录制中可暂停、继续，结束后可预览、裁剪、保存或复制。MP4 支持录入系统声音和麦克风，摄像头与麦克风默认关闭。
+- 从菜单栏或截图顶部选择「滚动截图」，可向上或向下手动滚动，授予辅助功能权限后也可自动向下滚动。侧边实时预览长图，保存前可添加箭头、形状、画笔或马赛克。
+- 放大镜跟随鼠标更及时，滚动截图只更新预览中变化的部分。GIF 改为逐帧编码，降低导出时的内存占用。
+- 跨屏重新框选时保留当前模式。结束暂停中的录屏时，合并过程会保护已录片段。长图打码期间会暂时禁用导出，防止遗漏正在绘制的遮挡。
 
 ### Upgrade notice / 升级说明
 
@@ -32,7 +32,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 - **macOS Apple Silicon:** the `arm64.dmg` file.
 - **macOS Intel:** the `amd64.dmg` file.
-- **Windows x86_64:** the `rockshinops-setup-0.6.2-amd64.exe` installer.
+- **Windows x86_64:** the `rockshinops-setup-0.6.3-amd64.exe` installer.
 - **Linux x86_64:** the `.deb` package or `.tar.gz` archive (extract and run `./rockshinops`; no install script is included).
 - `SHA256SUMS.txt` contains checksums for all packages. `update-*.json` and the macOS/Windows `.tar.gz` files are consumed by the updater; choose the installers above for manual installation.
 
@@ -40,7 +40,7 @@ macOS 从临时签名包升级后可能需要重新授予辅助功能和屏幕�
 
 System collectors are implemented for macOS, Windows and Linux. All four native CI runners sample CPU, memory, disk, network, processes and a known TCP socket. Interactive desktop acceptance has been performed on macOS Apple Silicon; interactive Windows/Linux desktop verification remains device-dependent.
 
-Screenshot tests used synthetic images and offscreen macOS windows with real Vision recognition and simulated translation responses. Pin shadows and pointer interaction on a live desktop, scrolling capture, translation with downloaded language packs, Screen Recording, multiple displays, input methods and focus changes still need device testing.
+Capture tests used synthetic images and video, offscreen macOS windows, real Vision recognition and simulated translation responses. Live camera and audio capture and pasting recorded clips into other apps still need device testing. Pin shadows and pointer interaction on a live desktop, scrolling capture, translation with downloaded language packs, Screen Recording, multiple displays, input methods and focus changes still need device testing.
 
 Restoring the saved limit after a real Mac restart, Low Power Mode switching and restoration on hardware, physical unplug and charge restart timing, repair of an installed public helper, one-time authorization on hardware, charging cutoff from below the target, sleep/wake, full or unplug recovery and permission changes require further hardware verification. This release has not completed interactive Windows/Linux acceptance, multi-display/fullscreen and sleep/wake coverage, or every macOS tray/third-party menu interaction.
 

@@ -1,11 +1,13 @@
 #import "shot.h"
+#import <QuartzCore/QuartzCore.h>
 
 // Use the same native pixel for magnification, the sRGB readout and the clipboard.
 @implementation RSLoupe {
     CGImageRef _tile;
     CGContextRef _sample;
     unsigned _rgb;
-    NSImage *_hints;
+    CALayer *_zoom, *_cell, *_readout, *_guide;
+    BOOL _displayedHex, _recording;
 }
 
 - (instancetype)init {
@@ -31,17 +33,25 @@
 - (void)follow:(NSPoint)cursor avoiding:(NSRect)avoid {
     RSCanvas *canvas = (RSCanvas *)self.superview;
     NSRect bounds = canvas.bounds;
-    CGFloat w = NSWidth(self.frame), h = NSHeight(self.frame);
-    CGFloat x = cursor.x + 20, y = cursor.y + 20;
+    BOOL recording = canvas.captureMode == RSRecordMode;
+    NSSize size = recording ? NSMakeSize(124, 160) : NSMakeSize(144, 232);
+    if (!NSEqualSizes(self.frame.size, size)) {
+        [self setFrameSize:size];
+        self.needsDisplay = YES;
+    }
+    CGFloat gap = recording ? 10 : 20;
+    CGFloat w = size.width, h = size.height;
+    CGFloat x = cursor.x + gap, y = cursor.y + gap;
     if (x + w > NSWidth(bounds))
-        x = cursor.x - w - 20;
+        x = cursor.x - w - gap;
     if (y + h > NSHeight(bounds))
-        y = cursor.y - h - 20;
+        y = cursor.y - h - gap;
     x = MAX(0, MIN(x, NSWidth(bounds) - w));
     y = MAX(0, MIN(y, NSHeight(bounds) - h));
     if (NSIntersectsRect(NSMakeRect(x, y, w, h), avoid) && NSMaxY(avoid) + 8 + h <= NSHeight(bounds))
         y = NSMaxY(avoid) + 8;
-    [self setFrameOrigin:NSMakePoint(round(x), round(y))];
+    CGFloat scale = self.window.backingScaleFactor;
+    [self setFrameOrigin:NSMakePoint(round(x * scale) / scale, round(y * scale) / scale)];
 
     CGImageRef image = canvas.frameImage.image;
     CGFloat width = CGImageGetWidth(image), height = CGImageGetHeight(image);
@@ -96,55 +106,95 @@ static void drawLine(NSString *line, CGFloat x, CGFloat y, NSDictionary *attrs) 
     [line drawAtPoint:NSMakePoint(x - size.width / 2, y - size.height / 2) withAttributes:attrs];
 }
 
-- (void)drawRect:(NSRect)dirty {
+- (BOOL)wantsUpdateLayer { return YES; }
+
+- (void)updateLayer {
+    BOOL recording = ((RSCanvas *)self.superview).captureMode == RSRecordMode;
+    if (_tile && _zoom.contents == (__bridge id)_tile && _displayedHex == _hex && recording == _recording)
+        return;
     NSDictionary *labels = ((RSCanvas *)self.superview).labels;
-    [RSColor(0x1d2025) setFill];
-    NSRectFill(self.bounds);
     NSDictionary *attrs = @{ NSFontAttributeName : [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold],
                              NSForegroundColorAttributeName : NSColor.whiteColor };
-    NSString *value = self.colorValue;
-    if (!value) {
-        drawLine(labels[@"无法读取色值"], 72, 157.5, attrs);
-        return;
+    CGFloat scale = self.window.backingScaleFactor;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!_zoom) {
+        self.layer.masksToBounds = YES;
+        _zoom = [CALayer layer];
+        _zoom.magnificationFilter = kCAFilterNearest;
+        [self.layer addSublayer:_zoom];
+
+        _guide = [CALayer layer];
+        _guide.contentsScale = scale;
+        [self.layer addSublayer:_guide];
+        // Match the copied sRGB value even if the compositor filters the zoomed texture.
+        _cell = [CALayer layer];
+        _cell.frame = NSMakeRect(69, 72, 6, 6);
+        _cell.borderWidth = 1 / scale;
+        _cell.borderColor = NSColor.blackColor.CGColor;
+        [self.layer addSublayer:_cell];
+        _readout = [CALayer layer];
+        _readout.contentsScale = scale;
+        [self.layer addSublayer:_readout];
     }
 
-    NSRect lens = NSMakeRect(0, 0, 144, 144), cell = NSMakeRect(69, 72, 6, 6);
-    CGFloat hairline = 1 / self.window.backingScaleFactor;
-    [NSGraphicsContext saveGraphicsState];
-    NSRectClip(lens);
-    CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
-    CGContextSetInterpolationQuality(ctx, kCGInterpolationNone);
-    CGContextTranslateCTM(ctx, NSMinX(cell) - 12 * NSWidth(cell), NSMaxY(cell) + 12 * NSHeight(cell));
-    CGContextScaleCTM(ctx, NSWidth(cell), -NSHeight(cell));
-    CGContextDrawImage(ctx, CGRectMake(0, 0, 25, 25), _tile);
-    [NSGraphicsContext restoreGraphicsState];
-
-    [[RSColor(0x456beb) colorWithAlphaComponent:0.45] setFill];
-    NSRectFillUsingOperation(NSMakeRect(69, 0, 6, 144), NSCompositingOperationSourceOver);
-    NSRectFillUsingOperation(NSMakeRect(0, 72, 144, 6), NSCompositingOperationSourceOver);
-    [RSColor(_rgb) setFill];
-    NSRectFill(cell);
-    [NSColor.blackColor setFill];
-    NSFrameRectWithWidth(cell, hairline);
-    [RSColor(0x90959d) setFill];
-    NSFrameRectWithWidth(self.bounds, hairline);
-
-    NSString *position = [NSString stringWithFormat:@"%@: %.0f,%.0f", labels[@"坐标"], _pixel.x, _pixel.y];
-    drawLine(position, 72, 157.5, attrs);
-    NSString *color = [(_hex ? @"HEX:" : @"RGB:") stringByAppendingString:value];
-    NSSize size = [color sizeWithAttributes:attrs];
-    CGFloat left = 78 - size.width / 2;
-    [RSColor(_rgb) setFill];
-    NSRectFill(NSMakeRect(left - 12, 172.5, 8, 8));
-    [color drawAtPoint:NSMakePoint(left, 176.5 - size.height / 2) withAttributes:attrs];
-
-    if (!_hints) {
-        _hints = [NSImage imageWithSize:NSMakeSize(142, 42) flipped:YES drawingHandler:^BOOL(NSRect rect) {
-            drawLine(labels[@"按 ⌘ + C 复制色值"], 71, 9.5, attrs);
-            drawLine(labels[@"按 Shift 切换 RGB/HEX"], 71, 28.5, attrs);
+    if (!_guide.contents || recording != _recording) {
+        _recording = recording;
+        self.layer.backgroundColor = RSColor(recording ? 0 : 0x1d2025).CGColor;
+        self.layer.borderWidth = recording ? 2 : 1 / scale;
+        self.layer.borderColor = RSColor(recording ? 0x9e9e9e : 0x90959d).CGColor;
+        // In both modes, the center of the guide points to source pixel (12,12).
+        _zoom.frame = recording ? NSMakeRect(2, 2, 120, 118) : NSMakeRect(0, 0, 144, 144);
+        _zoom.contentsRect = recording ? CGRectMake(0, 0, 1, 1) : CGRectMake(0.5 / 25, 0, 24.0 / 25, 24.0 / 25);
+        _guide.frame = self.bounds;
+        _cell.hidden = recording;
+        _readout.frame = recording ? NSMakeRect(2, 120, 120, 38) : NSMakeRect(1, 148, 142, 38);
+        _guide.contents = [NSImage imageWithSize:self.bounds.size flipped:YES drawingHandler:^BOOL(NSRect rect) {
+            if (recording) {
+                [RSColor(RSRecordingPink) setFill];
+                NSRectFill(NSMakeRect(61, 2, 2, 118));
+                NSRectFill(NSMakeRect(2, 61, 120, 2));
+                return YES;
+            }
+            [[RSColor(0x456beb) colorWithAlphaComponent:0.45] setFill];
+            NSRectFillUsingOperation(NSMakeRect(69, 0, 6, 144), NSCompositingOperationSourceOver);
+            NSRectFillUsingOperation(NSMakeRect(0, 72, 144, 6), NSCompositingOperationSourceOver);
+            drawLine(labels[@"按 ⌘ + C 复制色值"], 72, 195.5, attrs);
+            drawLine(labels[@"按 Shift 切换 RGB/HEX"], 72, 214.5, attrs);
             return YES;
         }];
     }
-    [_hints drawInRect:NSMakeRect(1, 186, 142, 42)];
+    NSString *value = self.colorValue;
+    _zoom.contents = (__bridge id)_tile;
+    if (!recording)
+        _cell.backgroundColor = value ? RSColor(_rgb).CGColor : NULL;
+    _displayedHex = _hex;
+    NSString *pattern = recording ? @"%@: (%.0f, %.0f)" : @"%@: %.0f,%.0f";
+    NSString *position = value ? [NSString stringWithFormat:pattern, labels[@"坐标"], _pixel.x, _pixel.y]
+                               : labels[@"无法读取色值"];
+    NSString *color = value ? [(_hex ? @"HEX:" : @"RGB:") stringByAppendingString:value] : nil;
+    unsigned rgb = _rgb;
+    _readout.contents = [NSImage imageWithSize:_readout.bounds.size flipped:YES drawingHandler:^BOOL(NSRect rect) {
+        if (recording) {
+            NSDictionary *coords = attrs;
+            if ([position sizeWithAttributes:attrs].width > 118)
+                coords = @{NSFontAttributeName:[NSFont systemFontOfSize:10 weight:NSFontWeightSemibold],
+                           NSForegroundColorAttributeName:NSColor.whiteColor};
+            drawLine(position, 60, 7, coords);
+            if (color)
+                drawLine(color, 60, 29, attrs);
+            return YES;
+        }
+        drawLine(position, 71, 9.5, attrs);
+        if (color) {
+            NSSize size = [color sizeWithAttributes:attrs];
+            CGFloat left = 77 - size.width / 2;
+            [RSColor(rgb) setFill];
+            NSRectFill(NSMakeRect(left - 12, 24.5, 8, 8));
+            [color drawAtPoint:NSMakePoint(left, 28.5 - size.height / 2) withAttributes:attrs];
+        }
+        return YES;
+    }];
+    [CATransaction commit];
 }
 @end

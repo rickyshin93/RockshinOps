@@ -11,6 +11,7 @@ import (
 	"rockshinops/internal/localization"
 	"rockshinops/internal/metrics"
 	"rockshinops/internal/prefs"
+	"rockshinops/internal/screenshot"
 	"rockshinops/internal/storage"
 	"rockshinops/internal/tray"
 	"rockshinops/internal/trayimage"
@@ -45,9 +46,23 @@ func (d *desktop) installTray(updateItem *mygo.MenuItem) {
 	activityItem := &mygo.MenuItem{Label: "正在采样…", Disabled: true}
 	trayItems := []*mygo.MenuItem{capacityItem, activityItem, updatedItem, mygo.Separator()}
 	if shots := service.screenshot; shots != nil && runtime.GOOS == "darwin" {
-		item := &mygo.MenuItem{Label: "截取屏幕…", Hidden: true, Click: func(*mygo.MenuItem, *mygo.Window) { shots.Capture(true) }}
-		trayItems = append(trayItems, item)
-		shots.BindTrayVisibility(item.SetVisible)
+		modes := []screenshot.Mode{screenshot.Screenshot, screenshot.Record, screenshot.Scroll}
+		var captureItems []*mygo.MenuItem
+		for i, label := range []string{"截取屏幕…", "录屏…", "滚动截图…"} {
+			item := &mygo.MenuItem{Label: label, Hidden: true, Click: func(*mygo.MenuItem, *mygo.Window) {
+				if screenshot.ShiftPressed() && d.mainWin != nil && d.mainWin.IsVisible() {
+					d.mainWin.Hide()
+				}
+				shots.CaptureMode(true, modes[i])
+			}}
+			captureItems = append(captureItems, item)
+		}
+		trayItems = append(trayItems, captureItems...)
+		shots.BindTrayVisibility(func(show bool) {
+			for _, item := range captureItems {
+				item.SetVisible(show)
+			}
+		})
 	}
 	awake := service.awake
 	batteryTray := &chargeTray{service: service}

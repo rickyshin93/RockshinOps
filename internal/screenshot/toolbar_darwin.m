@@ -34,6 +34,15 @@ static void glyph(NSInteger tool) {
             [p lineToPoint:NSMakePoint(17, 12)];
         }
         break;
+    case RSEditScroll:
+        line(p, 3, 13.5, 3.5, 10);
+        [p lineToPoint:NSMakePoint(12, 1.5)];
+        [p lineToPoint:NSMakePoint(15.5, 5)];
+        [p lineToPoint:NSMakePoint(7, 13)];
+        [p closePath];
+        line(p, 10, 4, 13, 7);
+        line(p, 3, 17, 18, 17);
+        break;
     case RSBrush:
     case RSHighlight:
         line(p, 2.8, 12, 3.5, 8.3);
@@ -204,9 +213,9 @@ static void glyph(NSInteger tool) {
 
 typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RSMode, RSSizeMenu, RSSizeItem };
 
-@interface RSMarkupButton : NSButton
+@interface RSMarkupButton ()
 @property(nonatomic) RSOption kind;
-@property(nonatomic) BOOL chosen, hovered;
+@property(nonatomic) BOOL hovered;
 @property(nonatomic, copy) NSString *caption;
 @end
 
@@ -351,7 +360,7 @@ typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RS
             respectFlipped:YES
                      hints:nil];
     } else {
-        if (self.enabled) {
+        if (self.enabled && !_monochrome) {
             if (self.tag == RSMore)
                 tint = RSColor(0x5f6267);
             if (self.tag == RSCancel)
@@ -365,6 +374,24 @@ typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RS
     [NSGraphicsContext restoreGraphicsState];
 }
 @end
+
+static RSMarkupButton *markupButton(NSRect frame, NSInteger tag, NSString *title, id target, SEL action) {
+    RSMarkupButton *button = [[RSMarkupButton alloc] initWithFrame:frame];
+    button.tag = tag;
+    button.bordered = NO;
+    button.title = @"";
+    button.target = target;
+    button.action = action;
+    button.toolTip = button.accessibilityLabel = title;
+    [button addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingActiveAlways | NSTrackingMouseEnteredAndExited | NSTrackingInVisibleRect
+        owner:button userInfo:nil]];
+    return button;
+}
+
+RSMarkupButton *RSScrollButton(RSTool tool, NSString *label, id target, SEL action) {
+    return markupButton(NSZeroRect, tool, label, target, action);
+}
 
 @interface RSToolbar ()
 @property(nonatomic, weak) RSCanvas *canvas;
@@ -484,21 +511,8 @@ typedef NS_ENUM(NSInteger, RSOption) { RSToolButton, RSWeight, RSColorChoice, RS
     RSMarkupButton *b = index < views.count ? views[index] : nil;
     if (!b || b.kind != kind || b.tag != tag || ![b.accessibilityLabel isEqual:title]) {
         RSMarkupButton *old = b;
-        b = [[RSMarkupButton alloc] initWithFrame:frame];
+        b = markupButton(frame, tag, title, self, @selector(choose:));
         b.kind = kind;
-        b.tag = tag;
-        b.bordered = NO;
-        b.title = @"";
-        b.target = self;
-        b.action = @selector(choose:);
-        b.toolTip = title;
-        b.accessibilityLabel = title;
-        [b addTrackingArea:[[NSTrackingArea alloc]
-                               initWithRect:NSZeroRect
-                                    options:NSTrackingActiveAlways | NSTrackingMouseEnteredAndExited |
-                                            NSTrackingInVisibleRect
-                                      owner:b
-                                   userInfo:nil]];
         if (old)
             [self replaceSubview:old with:b];
         else

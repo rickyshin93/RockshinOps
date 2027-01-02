@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
+bool shotShiftPressed(void);
 bool shotPermission(bool request, bool declined);
 void shotNotice(const char *text);
 void shotStart(uint64_t owner, uintptr_t launcher, const char *config);

@@ -2,7 +2,7 @@ package screenshot
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc
-#cgo LDFLAGS: -L/usr/lib/swift -framework Cocoa -framework ScreenCaptureKit -framework Vision -framework CoreImage -framework ImageIO -framework CoreGraphics -framework QuartzCore
+#cgo LDFLAGS: -L/usr/lib/swift -framework Cocoa -framework ScreenCaptureKit -framework Vision -framework CoreImage -framework ImageIO -framework CoreGraphics -framework QuartzCore -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework UniformTypeIdentifiers
 #include <stdlib.h>
 #include "native.h"
 */
@@ -49,12 +49,21 @@ func (darwinAdapter) notice(msg string) {
 func captureLabels() map[string]string {
 	labels := map[string]string{}
 	for _, k := range []string{
+		"帮助", "关闭摄像头", "关闭麦克风", "系统默认",
+		"下载", "仅框选滚动内容，避开滚动条、悬浮元素和动画。", "停止滚动", "复制到剪贴板",
+		"开始录制", "开始滚动截图", "录屏", "录屏失败，请重试",
+		"扬声器", "摄像头", "播放或暂停", "无法启动摄像头",
+		"显示鼠标", "显示鼠标和点击效果", "暂停录制", "未找到重叠内容，请往回滚动一些",
+		"框选录屏区域", "框选滚动截图区域", "结束录制", "继续录制",
+		"缓慢向上或向下滚动", "编辑", "自动滚动", "自动滚动需要辅助功能权限，仍可手动滚动",
+		"请允许摄像头访问或关闭摄像头", "请允许麦克风访问或关闭麦克风", "选择格式", "隐藏鼠标",
+		"麦克风", "鼠标设置",
 		"直线", "翻译截图", "选择翻译语言", "识别二维码",
 		"滚动截图", "未检测到二维码", "无法识别二维码", "翻译结果",
 		"正在翻译…", "翻译失败，请检查系统翻译语言包", "自动选择目标语言", "简体中文",
 		"繁体中文", "英语", "日语", "韩语",
 		"法语", "德语", "西班牙语", "请在标注前滚动截图",
-		"向下缓慢滚动", "未找到重叠内容，请向上滚动一些", "已达长图上限", "选区过小或过大，请重新框选",
+		"已达长图上限", "选区过小或过大，请重新框选",
 		"正在获取画面…", "滚动截图失败，请重试",
 		"标签", "荧光笔", "水印", "字号", "不透明度", "细线",
 		"中线", "粗线", "自由涂抹", "框选涂抹", "红色", "黄色",
@@ -72,9 +81,11 @@ func captureLabels() map[string]string {
 	return labels
 }
 
-func (darwinAdapter) capture(id uint64, launcher uintptr, cfg Config) {
+func ShiftPressed() bool { return bool(C.shotShiftPressed()) }
+
+func (darwinAdapter) capture(id uint64, launcher uintptr, cfg Config, mode Mode) {
 	data, _ := json.Marshal(map[string]any{
-		"labels": captureLabels(), "languages": cfg.OCRLanguages,
+		"labels": captureLabels(), "mode": mode, "recording": cfg.Recording, "languages": cfg.OCRLanguages,
 		"maxScrollPixels": cfg.MaxScrollPixels, "scrollIntervalMs": cfg.ScrollIntervalMs,
 	})
 	payload := C.CString(string(data))

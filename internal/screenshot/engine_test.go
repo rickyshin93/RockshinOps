@@ -15,6 +15,7 @@ type fakeDesktop struct {
 	permissionGranted, tracking     bool
 	requested, starts, ends, clears int
 	last                            string
+	mode                            Mode
 	shortcuts                       map[string]func()
 }
 
@@ -27,11 +28,11 @@ func (f *fakeDesktop) permission(request, declined bool) bool {
 	}
 	return f.permissionGranted
 }
-func (f *fakeDesktop) capture(_ uint64, _ uintptr, _ Config) { f.starts++ }
-func (f *fakeDesktop) dismiss(uint64)                        { f.ends++ }
-func (f *fakeDesktop) closePins()                            { f.clears++ }
-func (f *fakeDesktop) localizePins()                         {}
-func (f *fakeDesktop) notice(text string)                    { f.last = text }
+func (f *fakeDesktop) capture(_ uint64, _ uintptr, _ Config, m Mode) { f.starts++; f.mode = m }
+func (f *fakeDesktop) dismiss(uint64)                                { f.ends++ }
+func (f *fakeDesktop) closePins()                                    { f.clears++ }
+func (f *fakeDesktop) localizePins()                                 {}
+func (f *fakeDesktop) notice(text string)                            { f.last = text }
 func (f *fakeDesktop) Register(key string, fn func()) error {
 	if f.shortcuts[key] != nil {
 		return errors.New("occupied")
@@ -46,7 +47,7 @@ func setup(t *testing.T) (*Engine, *fakeDesktop) {
 	t.Helper()
 	f := &fakeDesktop{permissionGranted: true, shortcuts: map[string]func(){}}
 	dir := t.TempDir()
-	c := Config{DefaultShortcut: map[string]string{"darwin": "Alt+A"}, DefaultSaveDir: "~/Desktop", DefaultFormat: "png", CaptureTimeoutSeconds: 5, MaxPins: 2, MaxPinMemoryBytes: 64, MaxScrollPixels: 32000000, ScrollIntervalMs: 250, OCRLanguages: []string{"en-US"}}
+	c := Config{Recording: RecordingConfig{"Alt+Shift+R", 3600, 3, 30, 10, 960}, DefaultShortcut: map[string]string{"darwin": "Alt+A"}, DefaultSaveDir: "~/Desktop", DefaultFormat: "png", CaptureTimeoutSeconds: 5, MaxPins: 2, MaxPinMemoryBytes: 64, MaxScrollPixels: 32000000, ScrollIntervalMs: 250, OCRLanguages: []string{"en-US"}}
 	if err := c.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +140,7 @@ func TestShortcutTransaction(t *testing.T) {
 	f.shortcuts["Cmd+Space"] = func() {}
 	next := e.settings
 	next.Shortcut = "Cmd+Space"
-	if err := e.change(next, true); err == nil || e.active != "Alt+A" || len(f.shortcuts) != 2 {
+	if err := e.change(next, true); err == nil || e.active != "Alt+A" || len(f.shortcuts) != 3 {
 		t.Fatal("collision changed binding")
 	}
 	next.Shortcut = "Ctrl+Alt+B"
@@ -530,5 +531,67 @@ func TestUnsupportedPlatform(t *testing.T) {
 	}
 	if _, err := e.IPC().RequestScreenshotPermission(); !errors.Is(err, errors.ErrUnsupported) {
 		t.Fatal(err)
+	}
+}
+
+func TestRecordingBindingsAndLegacySettings(t *testing.T) {
+	e, f := setup(t)
+	if err := os.WriteFile(e.path, []byte(`{"enabled":true,"shortcut":"Alt+A"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.load(); err != nil || e.settings.RecordingShortcut != "Alt+Shift+R" {
+		t.Fatal("missing recording default", err)
+	}
+	e.Start()
+	f.shortcuts["Alt+Shift+R"]()
+	if f.mode != Record || !e.ready(e.session) {
+		t.Fatal("shortcut did not open recording selection")
+	}
+	e.denied(e.session)
+	if e.status(false).Permission {
+		t.Fatal("live capture permission denial ignored")
+	}
+	e.CaptureMode(false, Scroll)
+	if f.mode != Record || f.starts != 1 {
+		t.Fatal("live session was replaced")
+	}
+	e.end(e.session)
+	e.CaptureMode(false, Scroll)
+	if f.mode != Scroll || f.starts != 2 {
+		t.Fatal("scroll mode lost")
+	}
+	e.end(e.session)
+	next := e.settings
+	next.Shortcut = "Shift+Alt+R"
+	if e.change(next, true) == nil {
+		t.Fatal("accepted duplicate accelerator")
+	}
+	next.Shortcut, next.RecordingShortcut = "Cmd+B", "Cmd+R"
+	f.shortcuts["Cmd+R"] = func() {}
+	if e.change(next, true) == nil || f.shortcuts["Cmd+B"] != nil || e.active != "Alt+A" || e.recording != "Alt+Shift+R" {
+		t.Fatal("partial registration survived a conflict")
+	}
+	e.Stop()
+	if len(f.shortcuts) != 1 || f.shortcuts["Cmd+R"] == nil {
+		t.Fatal("shortcut leak or removed unrelated binding")
+	}
+}
+
+func TestRecordingStartupConflict(t *testing.T) {
+	e, f := setup(t)
+	e.settings.Enabled = true
+	f.shortcuts["Alt+Shift+R"] = func() {}
+	e.Start()
+	if e.startError == nil || e.active != "Alt+A" || e.recording != "" {
+		t.Fatal("recording conflict must preserve screenshot capture")
+	}
+	f.shortcuts["Alt+A"]()
+	if f.mode != Screenshot {
+		t.Fatal("wrong mode")
+	}
+	e.end(e.session)
+	delete(f.shortcuts, "Alt+Shift+R")
+	if err := e.change(e.settings, true); err != nil || e.startError != nil || e.recording != "Alt+Shift+R" {
+		t.Fatal("recording retry failed", err)
 	}
 }

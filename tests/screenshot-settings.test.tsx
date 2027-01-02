@@ -9,7 +9,7 @@ function setup(supported = true) {
   let requests = 0;
   let current: ScreenshotStatus = {
     supported, permission: false, registered: false, error: "",
-    settings: { enabled: false, shortcut: "Alt+A", saveDir: "~/Desktop", format: "png" },
+    settings: { enabled: false, shortcut: "Alt+A", recordingShortcut: "Alt+Shift+R", saveDir: "~/Desktop", format: "png" },
   };
   const store = createScreenshotStore({
     screenshotConfiguration: async () => current,
@@ -28,11 +28,13 @@ test("capture is opt-in, reports failed shortcuts and only requests access expli
   await store.refresh();
   expect(render()).toContain('data-action="toggle-screenshot"');
   expect(render()).not.toContain("request-screenshot-permission");
+  expect(render()).toContain('aria-labelledby="recording-shortcut"');
+  await store.save({ recordingShortcut: "Alt+Shift+P" });
   await store.save({ enabled: true, format: "jpg" });
   expect(render()).toContain("request-screenshot-permission");
   await store.save({ shortcut: "Cmd+Space" });
   expect(render()).toContain("Shortcut taken");
-  expect(store.get().value?.settings).toMatchObject({ enabled: true, shortcut: "Alt+A", format: "jpg" });
+  expect(store.get().value?.settings).toMatchObject({ enabled: true, shortcut: "Alt+A", recordingShortcut: "Alt+Shift+P", format: "jpg" });
   expect(requests()).toBe(0);
   await store.request();
   expect(requests()).toBe(1);
@@ -50,7 +52,7 @@ test("unsupported platforms expose no capture actions", async () => {
 test("returning from System Settings rechecks permission after an outstanding request", async () => {
   const status: ScreenshotStatus = {
     supported: true, permission: false, registered: true, error: "",
-    settings: { enabled: true, shortcut: "Alt+A", saveDir: "~/Desktop", format: "png" },
+    settings: { enabled: true, shortcut: "Alt+A", recordingShortcut: "Alt+Shift+R", saveDir: "~/Desktop", format: "png" },
   };
   let reads = 0;
   const store = createScreenshotStore({

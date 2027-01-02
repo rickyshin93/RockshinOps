@@ -45,10 +45,12 @@ func TestOffscreenMacContract(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "screenshot-fixtures")
 	cmd := exec.Command("clang", "-fobjc-arc", "-Wall", "-Werror", "-mmacosx-version-min=15.0",
 		"-framework", "Cocoa", "-framework", "ImageIO", "-framework", "QuartzCore", "-framework", "Vision",
+		"-framework", "AVFoundation", "-framework", "CoreMedia",
+		"-framework", "CoreVideo", "-framework", "UniformTypeIdentifiers",
 		"-framework", "CoreImage", "-framework", "ScreenCaptureKit", "-framework", "CoreGraphics",
 		"-L/usr/lib/swift", "translation_darwin_"+runtime.GOARCH+".syso",
 		"testdata/contract.m", "canvas_darwin.m", "loupe_darwin.m", "toolbar_darwin.m", "ocr_darwin.m",
-		"render_darwin.m", "scroll_darwin.m", "pins_darwin.m", "capture_darwin.m", "-o", bin)
+		"capture_ui_darwin.m", "record_darwin.m", "preview_darwin.m", "render_darwin.m", "scroll_darwin.m", "pins_darwin.m", "capture_darwin.m", "-o", bin)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("compile: %v\n%s", err, out)
 	}
